@@ -3,12 +3,14 @@ navegador de la misma red WiFi."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
 import socket
 import threading
 import webbrowser
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,26 @@ from .portapapeles import ESPERA_LARGA, Portapapeles
 
 WEB = carpeta_recursos() / "web"
 LIMITE_SUBIDA = 512 * 1024 * 1024  # 512 MB por archivo
+SUFIJO_MANIFIESTO = ".conexion.json"
+
+
+def _sha256_archivo(ruta: Path) -> str:
+    h = hashlib.sha256()
+    with ruta.open("rb") as f:
+        for bloque in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+def _quitar_extensiones_cuaderno(nombre: str) -> str:
+    bajo = nombre.lower()
+    if bajo.endswith(".xopp.bg.pdf"):
+        return nombre[:-12]
+    if bajo.endswith(".xopp"):
+        return nombre[:-5]
+    if bajo.endswith(".pdf"):
+        return nombre[:-4]
+    return Path(nombre).stem
 
 
 def _nombre_seguro(bruto: str) -> str:
@@ -213,6 +235,36 @@ def crear_manejador(cfg: Config, almacen: Almacen, papel: Portapapeles | None = 
                 )
                 return self._json([_fila_a_dict(f) for f in filas])
 
+            if ruta == "/api/notas/sync":
+                salida = []
+                for f in almacen.notas_sincronizables():
+                    ruta_xopp_rel = f["ruta_xopp"] or (
+                        f["ruta"] if f["tipo"] == "xopp" else ""
+                    )
+                    huella_xopp = ""
+                    mtime_xopp = 0
+                    if ruta_xopp_rel:
+                        p_xopp = (cfg.raiz / ruta_xopp_rel).resolve()
+                        if p_xopp.is_file() and cfg.raiz.resolve() in p_xopp.parents:
+                            try:
+                                huella_xopp = _sha256_archivo(p_xopp)
+                                mtime_xopp = int(p_xopp.stat().st_mtime * 1000)
+                            except OSError:
+                                pass
+                    salida.append(
+                        {
+                            "doc_id": f["doc_id"],
+                            "ruta": f["ruta"],
+                            "ruta_xopp": ruta_xopp_rel,
+                            "huella_xopp": huella_xopp,
+                            "mtime_xopp": mtime_xopp,
+                            "modificado_en": f["modificado_en"] or f["actualizado"],
+                            "titulo": f["titulo"],
+                            "materia": f["materia"],
+                        }
+                    )
+                return self._json(salida)
+
             if ruta.startswith("/archivo/"):
                 try:
                     id_nota = int(ruta.rsplit("/", 1)[1])
@@ -278,10 +330,14 @@ def crear_manejador(cfg: Config, almacen: Almacen, papel: Portapapeles | None = 
             """Recibe un archivo crudo de la tableta y lo deja en la bandeja.
 
             El nombre y la materia viajan en cabeceras porcentuales en vez de en
-            un multipart: la tableta lo genera con dos lineas y aqui no hace
-            falta parsear formularios."""
+            un multipart. Si vienen `X-Doc-Id`, `X-Rol` y `X-Modificado`, escribe
+            un micro-manifiesto `<archivo>.conexion.json` antes de renombrar `.part`
+            para que `ingesta.py` actualice el cuaderno en sitio sin duplicados."""
             nombre = _nombre_seguro(unquote(self.headers.get("X-Nombre", "")))
             materia = _nombre_seguro(unquote(self.headers.get("X-Materia", "")))
+            doc_id = _nombre_seguro(unquote(self.headers.get("X-Doc-Id", "")))
+            rol = _nombre_seguro(unquote(self.headers.get("X-Rol", ""))).lower()
+            modificado = unquote(self.headers.get("X-Modificado", "")).strip()
             try:
                 largo = int(self.headers.get("Content-Length", 0))
             except ValueError:
@@ -294,10 +350,11 @@ def crear_manejador(cfg: Config, almacen: Almacen, papel: Portapapeles | None = 
             carpeta = cfg.entrada / materia if materia else cfg.entrada
             carpeta.mkdir(parents=True, exist_ok=True)
             final = carpeta / nombre
-            n = 2
-            while final.exists():
-                final = carpeta / f"{Path(nombre).stem}-{n}{Path(nombre).suffix}"
-                n += 1
+            if not doc_id:
+                n = 2
+                while final.exists():
+                    final = carpeta / f"{Path(nombre).stem}-{n}{Path(nombre).suffix}"
+                    n += 1
 
             # Se escribe con extension temporal para que el vigilante no lo
             # recoja a medias, y se renombra al terminar.
@@ -313,8 +370,33 @@ def crear_manejador(cfg: Config, almacen: Almacen, papel: Portapapeles | None = 
             if restante > 0:
                 parcial.unlink(missing_ok=True)
                 return self._texto("Subida incompleta", HTTPStatus.BAD_REQUEST)
-            parcial.rename(final)
-            return self._json({"ok": True, "archivo": final.name, "materia": materia})
+
+            if doc_id:
+                manifiesto = carpeta / f"{final.name}{SUFIJO_MANIFIESTO}"
+                manifiesto_part = carpeta / f"{final.name}{SUFIJO_MANIFIESTO}.part"
+                meta = {
+                    "doc_id": doc_id,
+                    "rol": rol,
+                    "titulo": _quitar_extensiones_cuaderno(nombre),
+                    "materia": materia,
+                    "modificado": modificado or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "archivo": final.name,
+                }
+                manifiesto_part.write_text(
+                    json.dumps(meta, ensure_ascii=False), encoding="utf-8"
+                )
+                manifiesto_part.replace(manifiesto)
+
+            parcial.replace(final)
+            return self._json(
+                {
+                    "ok": True,
+                    "archivo": final.name,
+                    "materia": materia,
+                    "doc_id": doc_id,
+                    "rol": rol,
+                }
+            )
 
         def do_POST(self):  # noqa: N802
             url = urlparse(self.path)

@@ -10,22 +10,27 @@ from typing import Any, Iterable
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS notas (
-    id          INTEGER PRIMARY KEY,
-    ruta        TEXT NOT NULL UNIQUE,
-    titulo      TEXT NOT NULL,
-    materia     TEXT NOT NULL,
-    fecha       TEXT NOT NULL,
-    tipo        TEXT NOT NULL,
-    bytes       INTEGER NOT NULL,
-    huella      TEXT NOT NULL,
-    etiquetas   TEXT NOT NULL DEFAULT '',
-    texto       TEXT NOT NULL DEFAULT '',
-    ocr_estado  TEXT NOT NULL DEFAULT 'pendiente',
-    creado      TEXT NOT NULL,
-    actualizado TEXT NOT NULL
+    id            INTEGER PRIMARY KEY,
+    ruta          TEXT NOT NULL UNIQUE,
+    titulo        TEXT NOT NULL,
+    materia       TEXT NOT NULL,
+    fecha         TEXT NOT NULL,
+    tipo          TEXT NOT NULL,
+    bytes         INTEGER NOT NULL,
+    huella        TEXT NOT NULL,
+    etiquetas     TEXT NOT NULL DEFAULT '',
+    texto         TEXT NOT NULL DEFAULT '',
+    ocr_estado    TEXT NOT NULL DEFAULT 'pendiente',
+    creado        TEXT NOT NULL,
+    actualizado   TEXT NOT NULL,
+    doc_id        TEXT NOT NULL DEFAULT '',
+    rol           TEXT NOT NULL DEFAULT '',
+    ruta_xopp     TEXT NOT NULL DEFAULT '',
+    modificado_en TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_notas_huella  ON notas(huella);
 CREATE INDEX IF NOT EXISTS idx_notas_materia ON notas(materia, fecha DESC);
+CREATE INDEX IF NOT EXISTS idx_notas_doc_id  ON notas(doc_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS busqueda USING fts5(
     titulo, materia, etiquetas, texto,
@@ -64,7 +69,34 @@ class Almacen:
         self.cx = sqlite3.connect(ruta_bd, check_same_thread=False)
         self.cx.row_factory = sqlite3.Row
         self.cx.execute("PRAGMA journal_mode=WAL")
+        self._migrar_si_existe()
         self.cx.executescript(ESQUEMA)
+        self.cx.commit()
+
+    def _migrar_si_existe(self) -> None:
+        """Migración segura para bases `indice.sqlite3` anteriores sin perder notas."""
+        tablas = {
+            r["name"]
+            for r in self.cx.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "notas" not in tablas:
+            return
+        columnas = {
+            r["name"]
+            for r in self.cx.execute("PRAGMA table_info(notas)").fetchall()
+        }
+        nuevas = (
+            ("doc_id", "TEXT NOT NULL DEFAULT ''"),
+            ("rol", "TEXT NOT NULL DEFAULT ''"),
+            ("ruta_xopp", "TEXT NOT NULL DEFAULT ''"),
+            ("modificado_en", "TEXT NOT NULL DEFAULT ''"),
+        )
+        for nombre, definicion in nuevas:
+            if nombre not in columnas:
+                self.cx.execute(f"ALTER TABLE notas ADD COLUMN {nombre} {definicion}")
+        self.cx.execute("CREATE INDEX IF NOT EXISTS idx_notas_doc_id ON notas(doc_id)")
         self.cx.commit()
 
     def cerrar(self) -> None:
@@ -77,6 +109,30 @@ class Almacen:
             return self.cx.execute(
                 "SELECT * FROM notas WHERE huella = ? LIMIT 1", (huella,)
             ).fetchone()
+
+    def por_doc_id(self, doc_id: str) -> sqlite3.Row | None:
+        if not doc_id:
+            return None
+        with self._candado:
+            return self.cx.execute(
+                "SELECT * FROM notas WHERE doc_id = ? LIMIT 1", (doc_id,)
+            ).fetchone()
+
+    def por_ruta(self, ruta: str) -> sqlite3.Row | None:
+        if not ruta:
+            return None
+        with self._candado:
+            return self.cx.execute(
+                "SELECT * FROM notas WHERE ruta = ? OR ruta_xopp = ? LIMIT 1",
+                (ruta, ruta),
+            ).fetchone()
+
+    def notas_sincronizables(self) -> list[sqlite3.Row]:
+        with self._candado:
+            return self.cx.execute(
+                "SELECT * FROM notas WHERE doc_id != '' OR ruta_xopp != '' OR tipo = 'xopp' "
+                "ORDER BY actualizado DESC"
+            ).fetchall()
 
     def registrar(self, nota: dict[str, Any]) -> int:
         with self._candado:

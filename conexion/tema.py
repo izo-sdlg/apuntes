@@ -42,6 +42,7 @@ CLARO = {
 # Un color por tipo, para que la insignia del archivo se reconozca de un vistazo.
 COLOR_TIPO = {
     "pdf": "#e5484d",
+    "xopp": "#007aff",
     "imagen": "#3e9b4f",
     "texto": "#8e6cd8",
     "audio": "#d9822b",
@@ -51,6 +52,7 @@ COLOR_TIPO = {
 
 ETIQUETA_TIPO = {
     "pdf": "PDF",
+    "xopp": "XOP",
     "imagen": "IMG",
     "texto": "TXT",
     "audio": "AUD",

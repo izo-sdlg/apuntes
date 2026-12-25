@@ -16,15 +16,19 @@ tableta.
 
 from __future__ import annotations
 
+import base64
+import gzip
 import os
 import subprocess
 import threading
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # Lo que System.Drawing abre sin ayuda de nadie. HEIC se queda fuera a
 # propósito: depende de un códec que no todas las máquinas tienen.
 CONVERTIBLES = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff"}
 DOCUMENTOS = {".pdf"}
+CUADERNOS = {".xopp"}
 # La vista previa se hace un pelo más pequeña que el hueco del panel de
 # detalle, no exacta: si mide justo lo mismo, al panel no le queda margen.
 ANCHO = 268
@@ -114,7 +118,35 @@ if ({super} -gt 1) {{
 
 
 def se_puede(ruta: Path) -> bool:
-    return os.name == "nt" and ruta.suffix.lower() in (CONVERTIBLES | DOCUMENTOS)
+    ext = ruta.suffix.lower()
+    if ext in CUADERNOS:
+        return True
+    return os.name == "nt" and ext in (CONVERTIBLES | DOCUMENTOS)
+
+
+def extraer_preview_xopp(origen: Path, salida: Path) -> bool:
+    """Extrae el `<preview>` PNG Base64 de un `.xopp` usando solo stdlib Python
+    (gzip + xml.etree.ElementTree), sin lanzar PowerShell."""
+    try:
+        crudo = origen.read_bytes()
+        if crudo[:2] == b"\x1f\x8b":
+            xml_bytes = gzip.decompress(crudo)
+        else:
+            xml_bytes = crudo
+        raiz = ET.fromstring(xml_bytes)
+        nodo = raiz.find("preview")
+        if nodo is None or not (nodo.text or "").strip():
+            return False
+        png = base64.b64decode("".join(nodo.text.split()))
+        if not png.startswith(b"\x89PNG"):
+            return False
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        tmp = salida.with_suffix(".png.tmp")
+        tmp.write_bytes(png)
+        tmp.replace(salida)
+        return True
+    except Exception:  # noqa: BLE001 — .xopp corrupto o sin preview
+        return False
 
 
 def carpeta(cfg) -> Path:
@@ -137,7 +169,18 @@ def _entrecomillar(texto) -> str:
 def generar(origen: Path, salida: Path, ancho: int = ANCHO,
             alto: int = ALTO) -> bool:
     salida.parent.mkdir(parents=True, exist_ok=True)
-    if origen.suffix.lower() in DOCUMENTOS:
+    ext = origen.suffix.lower()
+    if ext in CUADERNOS:
+        if extraer_preview_xopp(origen, salida):
+            return True
+        pdf_hermano = origen.with_suffix(".pdf")
+        if pdf_hermano.is_file() and os.name == "nt":
+            origen = pdf_hermano
+            ext = ".pdf"
+        else:
+            return False
+
+    if ext in DOCUMENTOS:
         # Al doble solo cuando la salida es pequeña: en la vista grande no hace
         # falta y renderizar 2000 px de ancho es lento de más.
         guion = GUION_PDF.format(
@@ -180,7 +223,7 @@ class Cache:
     def de(self, fila, ancho: int = ANCHO, alto: int = ALTO):
         """Devuelve la PhotoImage si ya está lista; si no, la encarga y
         devuelve None para que se pinte la insignia mientras tanto."""
-        if fila["tipo"] not in ("imagen", "pdf"):
+        if fila["tipo"] not in ("imagen", "pdf", "xopp"):
             return None
         origen = self.cfg.raiz / fila["ruta"]
         if not se_puede(origen):
@@ -191,6 +234,9 @@ class Cache:
             return self._imagenes[clave]
 
         salida = destino(self.cfg, fila, ancho, alto)
+        if not salida.exists() and origen.suffix.lower() in CUADERNOS and origen.is_file():
+            # Extracción instantánea sin PowerShell para .xopp
+            extraer_preview_xopp(origen, salida)
         if salida.exists():
             import tkinter as tk
             try:
@@ -205,14 +251,23 @@ class Cache:
             if clave in self._encargadas:
                 return None
             self._encargadas.add(clave)
+        ruta_xopp = None
+        try:
+            rel_xopp = fila["ruta_xopp"]
+            if rel_xopp:
+                ruta_xopp = self.cfg.raiz / rel_xopp
+        except (IndexError, KeyError):
+            pass
         threading.Thread(target=self._trabajar,
-                         args=(origen, salida, clave, ancho, alto),
+                         args=(origen, salida, clave, ancho, alto, ruta_xopp),
                          daemon=True).start()
         return None
 
     def _trabajar(self, origen: Path, salida: Path, clave: str,
-                  ancho: int, alto: int) -> None:
+                  ancho: int, alto: int, ruta_xopp: Path | None = None) -> None:
         bien = origen.exists() and generar(origen, salida, ancho, alto)
+        if not bien and ruta_xopp is not None and ruta_xopp.is_file():
+            bien = extraer_preview_xopp(ruta_xopp, salida)
         with self._candado:
             self._encargadas.discard(clave)
         if bien and self.al_terminar is not None:

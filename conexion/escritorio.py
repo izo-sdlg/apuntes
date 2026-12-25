@@ -387,7 +387,12 @@ class Aplicacion(tk.Tk):
         pendientes = []
         for bandeja in self.cfg.bandejas:
             try:
-                pendientes.extend(p for p in bandeja.iterdir() if p.is_file())
+                pendientes.extend(
+                    p for p in bandeja.iterdir()
+                    if p.is_file()
+                    and not p.name.startswith(("~", "."))
+                    and not p.name.lower().endswith((".conexion.json", ".part", ".tmp"))
+                )
             except OSError:
                 pass
         return pendientes
@@ -911,15 +916,17 @@ class Aplicacion(tk.Tk):
             text=tema.recortar(fila["titulo"], 70), fill=c["texto"],
             font=("Segoe UI Semibold", 12))
         bajo_titulo = self.detalle.bbox(titulo)[3]
+        ruta_xopp = self._ruta_xopp_de(fila)
+        etq_xopp = "   ·   .xopp" if ruta_xopp is not None else ""
         self.detalle.create_text(
             20, bajo_titulo + 6, anchor="nw", fill=c["tenue"],
             font=("Segoe UI", 9),
             text=f"{self._corto(fila['materia'], 20)}   ·   "
                  f"{_fecha_legible(fila['fecha'])}   ·   "
-                 f"{tema.tamano_legible(fila['bytes'])}")
+                 f"{tema.tamano_legible(fila['bytes'])}{etq_xopp}")
 
         arriba = bajo_titulo + 30
-        alto_vista = max(150, min(300, alto - 300))
+        alto_vista = max(140, min(280, alto - 325))
         tema.rect_redondeado(self.detalle, 20, arriba, a - 20, arriba + alto_vista,
                              radio=10, fill=c["fondo"], outline=c["borde"])
         imagen = self.cache.de(fila)
@@ -942,7 +949,7 @@ class Aplicacion(tk.Tk):
         else:
             self._pegar_archivo(self.detalle, a // 2,
                                 arriba + alto_vista / 2 - 8, fila["tipo"], 52)
-            en_camino = fila["tipo"] in ("imagen", "pdf")
+            en_camino = fila["tipo"] in ("imagen", "pdf", "xopp")
             self.detalle.create_text(
                 a // 2, arriba + alto_vista / 2 + 48, fill=c["tenue"],
                 font=("Segoe UI", 9),
@@ -976,10 +983,20 @@ class Aplicacion(tk.Tk):
         self._entrada_etiquetas = entrada
 
         siguiente = y + 26 + ALTO_CAMPO
-        x, _ = self._boton_en(self.detalle, 20, siguiente, "Abrir", self._abrir)
-        x, _ = self._boton_en(self.detalle, x, siguiente, "Ver carpeta",
-                              self._ver_carpeta)
-        self._boton_en(self.detalle, x, siguiente, "Mover a…", self._mover)
+        if ruta_xopp is not None:
+            etq_abrir = "Abrir PDF" if fila["tipo"] == "pdf" else "Abrir"
+            x, _ = self._boton_en(self.detalle, 20, siguiente, etq_abrir, self._abrir)
+            self._boton_en(self.detalle, x, siguiente, "Editar en Xournal++",
+                           self._abrir_xournal)
+            fila2 = siguiente + ALTO_BOTON + 8
+            x2, _ = self._boton_en(self.detalle, 20, fila2, "Ver carpeta",
+                                   self._ver_carpeta)
+            self._boton_en(self.detalle, x2, fila2, "Mover a…", self._mover)
+        else:
+            x, _ = self._boton_en(self.detalle, 20, siguiente, "Abrir", self._abrir)
+            x, _ = self._boton_en(self.detalle, x, siguiente, "Ver carpeta",
+                                  self._ver_carpeta)
+            self._boton_en(self.detalle, x, siguiente, "Mover a…", self._mover)
 
     def _detalle_carpeta(self, nodo, a: int) -> None:
         c = self.c
@@ -1063,6 +1080,15 @@ class Aplicacion(tk.Tk):
     def _actual(self):
         return self.almacen.obtener(self.sel_nota) if self.sel_nota else None
 
+    def _ruta_xopp_de(self, fila) -> Path | None:
+        rel = _campo(fila, "ruta_xopp", "")
+        if not rel and _campo(fila, "tipo", "") == "xopp":
+            rel = _campo(fila, "ruta", "")
+        if not rel:
+            return None
+        ruta = self.cfg.raiz / rel
+        return ruta if ruta.is_file() else None
+
     def _abrir(self) -> None:
         fila = self._actual()
         if fila is None:
@@ -1070,6 +1096,16 @@ class Aplicacion(tk.Tk):
         ruta = self.cfg.raiz / fila["ruta"]
         if not ruta.exists():
             messagebox.showerror("No está", f"El archivo ya no existe:\n{ruta}")
+            return
+        _abrir_en_el_sistema(ruta)
+
+    def _abrir_xournal(self) -> None:
+        fila = self._actual()
+        if fila is None:
+            return
+        ruta = self._ruta_xopp_de(fila)
+        if ruta is None:
+            messagebox.showerror("No está", "Este apunte no tiene archivo .xopp editable.")
             return
         _abrir_en_el_sistema(ruta)
 
@@ -1095,7 +1131,7 @@ class Aplicacion(tk.Tk):
         menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
 
     def _mover_a(self, fila, materia: str | None) -> None:
-        """Mueve el archivo de carpeta además de corregir el índice."""
+        """Mueve el archivo (y sus hermanos .xopp / .xopp.bg.pdf) de carpeta además de corregir el índice."""
         if materia is None:
             materia = simpledialog.askstring(
                 "Materia", f"Materia de «{fila['titulo']}»",
@@ -1112,14 +1148,53 @@ class Aplicacion(tk.Tk):
         except OSError as e:
             messagebox.showerror("No se pudo mover", str(e))
             return
-        self.almacen.actualizar(
-            fila["id"], materia=materia,
-            ruta=destino.relative_to(self.cfg.raiz).as_posix())
+
+        campos = {
+            "materia": materia,
+            "ruta": destino.relative_to(self.cfg.raiz).as_posix(),
+        }
+        ruta_xopp_rel = _campo(fila, "ruta_xopp", "")
+        if ruta_xopp_rel:
+            xopp_origen = self.cfg.raiz / ruta_xopp_rel
+            if xopp_origen.exists() and xopp_origen != origen:
+                xopp_dest = destino_dir / xopp_origen.name
+                try:
+                    xopp_origen.replace(xopp_dest)
+                    campos["ruta_xopp"] = xopp_dest.relative_to(self.cfg.raiz).as_posix()
+                except OSError:
+                    pass
+                bg_origen = xopp_origen.parent / f"{xopp_origen.name}.bg.pdf"
+                if bg_origen.exists():
+                    try:
+                        bg_origen.replace(destino_dir / bg_origen.name)
+                    except OSError:
+                        pass
+            elif ruta_xopp_rel == fila["ruta"]:
+                campos["ruta_xopp"] = campos["ruta"]
+                bg_origen = origen.parent / f"{origen.name}.bg.pdf"
+                if bg_origen.exists():
+                    try:
+                        bg_origen.replace(destino_dir / bg_origen.name)
+                    except OSError:
+                        pass
+
+        self.almacen.actualizar(fila["id"], **campos)
         self._refrescar()
 
     def _menu_contextual(self, evento, id_nota: int) -> None:
         self._elegir_nota(id_nota)
-        self.menu.tk_popup(evento.x_root, evento.y_root)
+        fila = self._actual()
+        menu = tk.Menu(self, tearoff=0)
+        if fila is not None and self._ruta_xopp_de(fila) is not None:
+            etq_abrir = "Abrir PDF" if fila["tipo"] == "pdf" else "Abrir"
+            menu.add_command(label=etq_abrir, command=self._abrir)
+            menu.add_command(label="Editar en Xournal++", command=self._abrir_xournal)
+        else:
+            menu.add_command(label="Abrir", command=self._abrir)
+        menu.add_command(label="Ver la carpeta", command=self._ver_carpeta)
+        menu.add_separator()
+        menu.add_command(label="Mover a…", command=self._mover)
+        menu.tk_popup(evento.x_root, evento.y_root)
 
     def _copiar_direccion(self) -> None:
         direccion = f"{ip_local()}:{self.cfg.puerto}"

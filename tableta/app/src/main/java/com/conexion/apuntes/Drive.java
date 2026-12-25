@@ -16,20 +16,25 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.ProtocolException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * Subida directa a Google Drive, sin pasar por ninguna PC.
+ * Subida y actualización directa en Google Drive (`PATCH` sin duplicados),
+ * sin pasar por ninguna PC.
  *
  * El permiso pedido es `drive.file`: la app solo ve lo que ella misma crea.
- * Por eso no escribe en la carpeta Apuntes que ya existe (no puede verla) sino
- * en una propia, "Apuntes-tableta", que las PCs vigilan como segunda bandeja.
+ * Por eso escribe en su carpeta propia `"Apuntes-tableta"`, que las PCs vigilan
+ * como segunda bandeja. Cada cuaderno guarda su `fileId` por `(doc_id, rol)` y
+ * actualiza en sitio con `PATCH` + `appProperties` + micro-manifiesto `.conexion.json`.
  */
 public final class Drive {
 
@@ -41,17 +46,22 @@ public final class Drive {
     static final String CLAVE_CADUCA = "drive_caduca";
     static final String CLAVE_CARPETA = "drive_carpeta_";
     static final String CLAVE_CONECTADO = "drive_conectado_en";
+    static final String CLAVE_ARCHIVO_DOC = "drive_file_";
+    static final String CLAVE_META_DOC = "drive_meta_";
 
     /** Lo que dura un permiso emitido con el proyecto en modo Prueba. */
     public static final long DIAS_EN_PRUEBA = 7;
 
     static final String AUTORIZACION = "https://accounts.google.com/o/oauth2/v2/auth";
     static final String TOKEN = "https://oauth2.googleapis.com/token";
-    static final String SUBIDA = "https://www.googleapis.com/upload/drive/v3/files";
-    static final String ARCHIVOS = "https://www.googleapis.com/drive/v3/files";
+    static final String SUBIDA_DEFECTO = "https://www.googleapis.com/upload/drive/v3/files";
+    static final String ARCHIVOS_DEFECTO = "https://www.googleapis.com/drive/v3/files";
+    static volatile String SUBIDA = SUBIDA_DEFECTO;
+    static volatile String ARCHIVOS = ARCHIVOS_DEFECTO;
     static final String ALCANCE = "https://www.googleapis.com/auth/drive.file";
     static final String CARPETA = "application/vnd.google-apps.folder";
     public static final String RAIZ = "Apuntes-tableta";
+    public static final String SUFIJO_MANIFIESTO = ".conexion.json";
 
     private Drive() {
     }
@@ -102,6 +112,30 @@ public final class Drive {
             }
         }
         e.apply();
+    }
+
+    public static String fileIdGuardado(Context c, String docId, String rol) {
+        if (docId == null || docId.isEmpty() || rol == null || rol.isEmpty()) {
+            return "";
+        }
+        return prefs(c).getString(CLAVE_ARCHIVO_DOC + docId + "_" + rol, "");
+    }
+
+    public static void guardarFileId(Context c, String docId, String rol, String fileId) {
+        if (docId == null || docId.isEmpty() || rol == null || rol.isEmpty()) {
+            return;
+        }
+        prefs(c).edit().putString(CLAVE_ARCHIVO_DOC + docId + "_" + rol,
+                fileId == null ? "" : fileId).apply();
+    }
+
+    private static String metaIdGuardado(Context c, String docId, String rol) {
+        return prefs(c).getString(CLAVE_META_DOC + docId + "_" + rol, "");
+    }
+
+    private static void guardarMetaId(Context c, String docId, String rol, String fileId) {
+        prefs(c).edit().putString(CLAVE_META_DOC + docId + "_" + rol,
+                fileId == null ? "" : fileId).apply();
     }
 
     // --- autorizacion ------------------------------------------------------
@@ -225,10 +259,6 @@ public final class Drive {
         } catch (IOException e) {
             String fallo = e.getMessage() == null ? "" : e.getMessage();
             if (fallo.contains("invalid_grant")) {
-                // Google ha invalidado el permiso: pasa si el proyecto sigue en
-                // modo Prueba (caduca a los 7 dias), si se revoco a mano, o
-                // tras cambiar la contrasena. Se olvida para que la pantalla
-                // pida reconectar en vez de fallar en silencio cada vez.
                 p.edit().remove(CLAVE_REFRESCO).remove(CLAVE_ACCESO)
                         .remove(CLAVE_CADUCA).apply();
                 throw new IOException("el permiso de Drive caducó; vuelve a "
@@ -296,42 +326,406 @@ public final class Drive {
         return id;
     }
 
-    // --- subida ------------------------------------------------------------
+    // --- subida clasica y actualizacion PATCH sin duplicados ---------------
 
+    /** Subida clásica (compartir archivo suelto sin `doc_id`). */
     static void subir(Context c, File archivo, String nombre, String materiaCorta)
             throws IOException {
         String padre = carpeta(c, materiaCorta);
-        String frontera = "conexion" + System.nanoTime();
+        byte[] datos = leerArchivoBytes(archivo);
+        subirMultipartCrear(c, datos, nombre, padre, null, null, "application/octet-stream");
+    }
 
+    /**
+     * Sube o actualiza un artefacto de cuaderno (`xopp`, `pdf`, `bgpdf`) en Google Drive
+     * **sin crear duplicados**:
+     * - Si existe [driveFileIdExistente] (o una coincidencia por `appProperties`) y sigue activo,
+     *   actualiza contenido, nombre y carpeta de materia en sitio vía `PATCH`.
+     * - Si no existe o devolvió `404` / está en papelera, crea un archivo nuevo vía `POST`
+     *   con `appProperties: { doc_id, rol }`.
+     * - Además sincroniza en sitio el micro-manifiesto `<nombre>.conexion.json` para que
+     *   Windows (`ingesta.py`) identifique el `doc_id` al leer desde `Apuntes-tableta/`.
+     *
+     * @return el `fileId` vigente en Google Drive (el mismo si fue `PATCH` o el nuevo si fue `POST`).
+     */
+    public static String subirOActualizar(
+            Context c,
+            File archivo,
+            String nombre,
+            String materiaCorta,
+            String docId,
+            String rol,
+            String driveFileIdExistente
+    ) throws IOException {
+        return subirOActualizar(
+                c, archivo, nombre, materiaCorta, docId, rol,
+                quitarExtensionesCuaderno(nombre), "", driveFileIdExistente);
+    }
+
+    public static String subirOActualizar(
+            Context c,
+            File archivo,
+            String nombre,
+            String materiaCorta,
+            String docId,
+            String rol,
+            String titulo,
+            String modificadoIso,
+            String driveFileIdExistente
+    ) throws IOException {
+        String carpetaDestino = carpeta(c, materiaCorta);
+        byte[] bytesArchivo = leerArchivoBytes(archivo);
+
+        String idCandidato = (driveFileIdExistente != null && !driveFileIdExistente.isEmpty())
+                ? driveFileIdExistente
+                : fileIdGuardado(c, docId, rol);
+        if (idCandidato.isEmpty() && docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
+            idCandidato = buscarPorAppProperties(c, docId, rol);
+        }
+
+        String idFinal = subirOActualizarBytes(
+                c,
+                bytesArchivo,
+                nombre,
+                carpetaDestino,
+                docId,
+                rol,
+                idCandidato,
+                mimeParaRol(rol, nombre));
+        guardarFileId(c, docId, rol, idFinal);
+
+        // Micro-manifiesto ligero <nombre>.conexion.json para que ingesta.py de Windows
+        // reconozca el doc_id al recoger desde la carpeta sincronizada Apuntes-tableta/.
+        if (docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
+            String rolMeta = "meta_" + rol;
+            byte[] jsonManifiesto = construirManifiestoJson(
+                    docId, rol, titulo, materiaCorta, modificadoIso, nombre);
+            String metaIdPrevio = metaIdGuardado(c, docId, rol);
+            if (metaIdPrevio.isEmpty()) {
+                metaIdPrevio = buscarPorAppProperties(c, docId, rolMeta);
+            }
+            String metaIdFinal = subirOActualizarBytes(
+                    c,
+                    jsonManifiesto,
+                    nombre + SUFIJO_MANIFIESTO,
+                    carpetaDestino,
+                    docId,
+                    rolMeta,
+                    metaIdPrevio,
+                    "application/json; charset=UTF-8");
+            guardarMetaId(c, docId, rol, metaIdFinal);
+        }
+
+        return idFinal;
+    }
+
+    /**
+     * Núcleo puro de `PATCH` vs `POST` reutilizable (incluyendo pruebas unitarias con HTTP mock).
+     */
+    static String subirOActualizarBytes(
+            Context c,
+            byte[] contenido,
+            String nombre,
+            String carpetaDestino,
+            String docId,
+            String rol,
+            String fileIdExistente,
+            String mimeContenido
+    ) throws IOException {
+        return subirOActualizarBytesConToken(
+                token(c),
+                contenido,
+                nombre,
+                carpetaDestino,
+                docId,
+                rol,
+                fileIdExistente,
+                mimeContenido);
+    }
+
+    static String subirOActualizarBytesConToken(
+            String bearerToken,
+            byte[] contenido,
+            String nombre,
+            String carpetaDestino,
+            String docId,
+            String rol,
+            String fileIdExistente,
+            String mimeContenido
+    ) throws IOException {
+        if (fileIdExistente != null && !fileIdExistente.isEmpty()) {
+            EstadoArchivoDrive estado = consultarEstadoArchivoConToken(bearerToken, fileIdExistente);
+            if (estado != null && !estado.enPapelera) {
+                try {
+                    return subirMultipartPatchConToken(
+                            bearerToken,
+                            fileIdExistente,
+                            contenido,
+                            nombre,
+                            carpetaDestino,
+                            estado.padres,
+                            docId,
+                            rol,
+                            mimeContenido);
+                } catch (HttpStatusException e) {
+                    if (e.codigo != 404) {
+                        throw e;
+                    }
+                    // 404 entre consulta y PATCH: crear archivo nuevo debajo.
+                }
+            }
+        }
+        return subirMultipartCrearConToken(
+                bearerToken, contenido, nombre, carpetaDestino, docId, rol, mimeContenido);
+    }
+
+    private static final class EstadoArchivoDrive {
+        final boolean enPapelera;
+        final List<String> padres;
+
+        EstadoArchivoDrive(boolean enPapelera, List<String> padres) {
+            this.enPapelera = enPapelera;
+            this.padres = padres;
+        }
+    }
+
+    private static EstadoArchivoDrive consultarEstadoArchivoConToken(
+            String bearerToken, String fileId) throws IOException {
+        try {
+            byte[] resp = peticionConToken(bearerToken, "GET",
+                    ARCHIVOS + "/" + codificar(fileId) + "?fields=" + codificar("id,trashed,parents"),
+                    null, null);
+            JSONObject obj = json(resp);
+            boolean trashed = obj.optBoolean("trashed", false);
+            List<String> padres = new ArrayList<>();
+            JSONArray arr = obj.optJSONArray("parents");
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                String p = arr.optString(i);
+                if (!p.isEmpty()) {
+                    padres.add(p);
+                }
+            }
+            return new EstadoArchivoDrive(trashed, padres);
+        } catch (HttpStatusException e) {
+            if (e.codigo == 404) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private static String buscarPorAppProperties(Context c, String docId, String rol) {
+        try {
+            String q = "appProperties has { key='doc_id' and value='" + escaparConsulta(docId) + "' }"
+                    + " and appProperties has { key='rol' and value='" + escaparConsulta(rol) + "' }"
+                    + " and trashed=false";
+            JSONObject listado = json(peticion(c, "GET",
+                    ARCHIVOS + "?q=" + codificar(q) + "&fields="
+                            + codificar("files(id)") + "&pageSize=1",
+                    null, null));
+            JSONArray files = listado.optJSONArray("files");
+            if (files != null && files.length() > 0) {
+                return files.optJSONObject(0).optString("id", "");
+            }
+        } catch (Exception ignorada) {
+            // Si la búsqueda opcional falla, procedemos a crear normalmente.
+        }
+        return "";
+    }
+
+    private static String subirMultipartCrear(
+            Context c,
+            byte[] contenido,
+            String nombre,
+            String padre,
+            String docId,
+            String rol,
+            String mimeContenido
+    ) throws IOException {
+        return subirMultipartCrearConToken(
+                token(c), contenido, nombre, padre, docId, rol, mimeContenido);
+    }
+
+    private static String subirMultipartCrearConToken(
+            String bearerToken,
+            byte[] contenido,
+            String nombre,
+            String padre,
+            String docId,
+            String rol,
+            String mimeContenido
+    ) throws IOException {
         JSONObject metadatos = new JSONObject();
         try {
             metadatos.put("name", nombre);
-            metadatos.put("parents", new JSONArray().put(padre));
+            if (padre != null && !padre.isEmpty()) {
+                metadatos.put("parents", new JSONArray().put(padre));
+            }
+            agregarAppProperties(metadatos, docId, rol);
         } catch (Exception e) {
-            throw new IOException("No pude preparar la subida");
+            throw new IOException("No pude preparar los metadatos de subida");
+        }
+        String frontera = "conexion" + System.nanoTime();
+        byte[] cuerpo = construirCuerpoMultipart(frontera, metadatos, contenido, mimeContenido);
+        byte[] resp = peticionConToken(bearerToken, "POST", SUBIDA + "?uploadType=multipart&fields=id",
+                cuerpo, "multipart/related; boundary=" + frontera);
+        return json(resp).optString("id", "");
+    }
+
+    private static String subirMultipartPatchConToken(
+            String bearerToken,
+            String fileId,
+            byte[] contenido,
+            String nombre,
+            String carpetaDestino,
+            List<String> padresActuales,
+            String docId,
+            String rol,
+            String mimeContenido
+    ) throws IOException {
+        JSONObject metadatos = new JSONObject();
+        try {
+            metadatos.put("name", nombre);
+            agregarAppProperties(metadatos, docId, rol);
+        } catch (Exception e) {
+            throw new IOException("No pude preparar los metadatos de actualización");
         }
 
-        ByteArrayOutputStream cuerpo = new ByteArrayOutputStream();
+        StringBuilder url = new StringBuilder(SUBIDA)
+                .append('/').append(codificar(fileId))
+                .append("?uploadType=multipart&fields=id");
+
+        if (carpetaDestino != null && !carpetaDestino.isEmpty()) {
+            boolean yaEstaEnDestino = padresActuales.contains(carpetaDestino);
+            if (!yaEstaEnDestino) {
+                url.append("&addParents=").append(codificar(carpetaDestino));
+            }
+            List<String> quitar = new ArrayList<>();
+            for (String p : padresActuales) {
+                if (!p.equals(carpetaDestino)) {
+                    quitar.add(p);
+                }
+            }
+            if (!quitar.isEmpty()) {
+                url.append("&removeParents=").append(codificar(unirComas(quitar)));
+            }
+        }
+
+        String frontera = "conexion" + System.nanoTime();
+        byte[] cuerpo = construirCuerpoMultipart(frontera, metadatos, contenido, mimeContenido);
+        byte[] resp = peticionConToken(bearerToken, "PATCH", url.toString(),
+                cuerpo, "multipart/related; boundary=" + frontera);
+        String idDevuelto = json(resp).optString("id", "");
+        return idDevuelto.isEmpty() ? fileId : idDevuelto;
+    }
+
+    private static void agregarAppProperties(JSONObject metadatos, String docId, String rol)
+            throws org.json.JSONException {
+        if ((docId != null && !docId.isEmpty()) || (rol != null && !rol.isEmpty())) {
+            JSONObject props = new JSONObject();
+            if (docId != null && !docId.isEmpty()) props.put("doc_id", docId);
+            if (rol != null && !rol.isEmpty()) props.put("rol", rol);
+            metadatos.put("appProperties", props);
+        }
+    }
+
+    private static byte[] construirCuerpoMultipart(
+            String frontera,
+            JSONObject metadatos,
+            byte[] contenido,
+            String mimeContenido
+    ) throws IOException {
+        ByteArrayOutputStream cuerpo = new ByteArrayOutputStream(contenido.length + 512);
         cuerpo.write(("--" + frontera + "\r\n"
                 + "Content-Type: application/json; charset=UTF-8\r\n\r\n"
                 + metadatos + "\r\n"
                 + "--" + frontera + "\r\n"
-                + "Content-Type: application/octet-stream\r\n\r\n")
+                + "Content-Type: " + mimeContenido + "\r\n\r\n")
                 .getBytes(StandardCharsets.UTF_8));
+        cuerpo.write(contenido);
+        cuerpo.write(("\r\n--" + frontera + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        return cuerpo.toByteArray();
+    }
+
+    /** Construye el micro-manifiesto `.conexion.json` consumido y limpiado por `ingesta.py`. */
+    public static byte[] construirManifiestoJson(
+            String docId,
+            String rol,
+            String titulo,
+            String materiaCorta,
+            String modificadoIso,
+            String nombreArchivo
+    ) throws IOException {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("doc_id", docId == null ? "" : docId);
+            obj.put("rol", rol == null ? "" : rol);
+            obj.put("titulo", titulo == null ? "" : titulo);
+            obj.put("materia", materiaCorta == null ? "" : materiaCorta);
+            obj.put("modificado", modificadoIso == null ? "" : modificadoIso);
+            obj.put("archivo", nombreArchivo == null ? "" : nombreArchivo);
+            return obj.toString().getBytes(StandardCharsets.UTF_8);
+        } catch (org.json.JSONException e) {
+            throw new IOException("No pude construir el manifiesto de sincronización", e);
+        }
+    }
+
+    private static String mimeParaRol(String rol, String nombre) {
+        if (Envio.ROL_PDF.equals(rol) || Envio.ROL_BGPDF.equals(rol)
+                || (nombre != null && nombre.toLowerCase(Locale.ROOT).endsWith(".pdf"))) {
+            return "application/pdf";
+        }
+        if (Envio.ROL_XOPP.equals(rol)
+                || (nombre != null && nombre.toLowerCase(Locale.ROOT).endsWith(".xopp"))) {
+            return "application/x-xopp";
+        }
+        return "application/octet-stream";
+    }
+
+    private static String quitarExtensionesCuaderno(String nombre) {
+        if (nombre == null) return "";
+        String lower = nombre.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".xopp.bg.pdf")) return nombre.substring(0, nombre.length() - 12);
+        if (lower.endsWith(".xopp")) return nombre.substring(0, nombre.length() - 5);
+        if (lower.endsWith(".pdf")) return nombre.substring(0, nombre.length() - 4);
+        return nombre;
+    }
+
+    private static String escaparConsulta(String valor) {
+        return valor.replace("\\", "\\\\").replace("'", "\\'");
+    }
+
+    private static String unirComas(List<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(items.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static byte[] leerArchivoBytes(File archivo) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(archivo.length(), 1 << 20));
         try (InputStream in = new FileInputStream(archivo)) {
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) {
-                cuerpo.write(buf, 0, n);
+                out.write(buf, 0, n);
             }
         }
-        cuerpo.write(("\r\n--" + frontera + "--\r\n").getBytes(StandardCharsets.UTF_8));
-
-        peticion(c, "POST", SUBIDA + "?uploadType=multipart&fields=id",
-                cuerpo.toByteArray(), "multipart/related; boundary=" + frontera);
+        return out.toByteArray();
     }
 
     // --- utilidades HTTP ---------------------------------------------------
+
+    static final class HttpStatusException extends IOException {
+        final int codigo;
+
+        HttpStatusException(int codigo, String mensaje) {
+            super(mensaje);
+            this.codigo = codigo;
+        }
+    }
 
     static String codificar(String s) {
         try {
@@ -351,7 +745,7 @@ public final class Drive {
             con.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
             con.getOutputStream().write(cuerpo.getBytes(StandardCharsets.UTF_8));
             if (con.getResponseCode() != 200) {
-                throw new IOException(mensaje(con));
+                throw new HttpStatusException(con.getResponseCode(), mensaje(con));
             }
             return new JSONObject(new String(leer(con.getInputStream()),
                     StandardCharsets.UTF_8));
@@ -364,12 +758,29 @@ public final class Drive {
 
     private static byte[] peticion(Context c, String metodo, String url,
                                    byte[] cuerpo, String tipo) throws IOException {
+        return peticionConToken(token(c), metodo, url, cuerpo, tipo);
+    }
+
+    static byte[] peticionConToken(String bearerToken, String metodo, String url,
+                                   byte[] cuerpo, String tipo) throws IOException {
         HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
         try {
-            con.setRequestMethod(metodo);
+            try {
+                con.setRequestMethod(metodo);
+            } catch (ProtocolException e) {
+                if ("PATCH".equals(metodo)) {
+                    // Respaldo estándar de Google APIs para JVMs que no aceptan PATCH directo.
+                    con.setRequestMethod("POST");
+                    con.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+                } else {
+                    throw e;
+                }
+            }
             con.setConnectTimeout(15_000);
             con.setReadTimeout(120_000);
-            con.setRequestProperty("Authorization", "Bearer " + token(c));
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                con.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
             if (cuerpo != null) {
                 con.setDoOutput(true);
                 con.setFixedLengthStreamingMode(cuerpo.length);
@@ -378,7 +789,7 @@ public final class Drive {
             }
             int codigo = con.getResponseCode();
             if (codigo < 200 || codigo >= 300) {
-                throw new IOException(mensaje(con));
+                throw new HttpStatusException(codigo, mensaje(con));
             }
             return leer(con.getInputStream());
         } finally {

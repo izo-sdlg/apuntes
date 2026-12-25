@@ -2,47 +2,51 @@ package com.conexion.apuntes.ui.navegacion
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.conexion.apuntes.Envio
+import com.conexion.apuntes.datos.RepositorioApuntes
+import com.conexion.apuntes.documento.CodecXopp
+import com.conexion.apuntes.documento.Documento
+import com.conexion.apuntes.documento.OperacionJournal
+import com.conexion.apuntes.motor.ConfiguracionTrazoActivo
+import com.conexion.apuntes.motor.VistaLienzo
 import com.conexion.apuntes.ui.biblioteca.BibliotecaViewModel
 import com.conexion.apuntes.ui.biblioteca.CuadernoUi
 import com.conexion.apuntes.ui.biblioteca.PantallaBiblioteca
@@ -58,9 +62,12 @@ import com.conexion.apuntes.ui.tema.TextoCalmo
 import com.conexion.apuntes.ui.tema.TipografiaPapelCalmo
 import com.conexion.apuntes.ui.tema.appleGlass
 import com.conexion.apuntes.ui.tema.applePressScale
-import com.conexion.apuntes.ui.tema.sombraPapelCalmo
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed interface RutaApuntes {
     data object Biblioteca : RutaApuntes
@@ -75,6 +82,8 @@ sealed interface RutaApuntes {
  */
 @Composable
 fun AppApuntes(
+    docIdSolicitudExterna: String? = null,
+    onConsumirSolicitudExterna: () -> Unit = {},
     onActualizarBarrasSistema: (esOscuro: Boolean) -> Unit,
     onPedirPermisoNotificaciones: () -> Unit,
     registrarEscuchaTeclas: (((KeyEvent) -> Unit)?) -> Unit,
@@ -84,7 +93,16 @@ fun AppApuntes(
     val transferenciaVm: TransferenciaViewModel = viewModel()
 
     var ruta by remember { mutableStateOf<RutaApuntes>(RutaApuntes.Biblioteca) }
-    var docAbiertoId by remember { mutableStateOf("calc-1") }
+    var docAbiertoId by remember { mutableStateOf("") }
+
+    LaunchedEffect(docIdSolicitudExterna) {
+        if (!docIdSolicitudExterna.isNullOrBlank()) {
+            bibliotecaVm.recargar()
+            docAbiertoId = docIdSolicitudExterna
+            ruta = RutaApuntes.Editor(docIdSolicitudExterna)
+            onConsumirSolicitudExterna()
+        }
+    }
     var modoTema by remember {
         mutableStateOf(
             ModoTema.desdeCodigo(
@@ -124,23 +142,28 @@ fun AppApuntes(
                     docAbiertoId = id
                     ruta = RutaApuntes.Editor(id)
                 },
-                onNuevoCuaderno = {
-                    docAbiertoId = "calc-1"
-                    ruta = RutaApuntes.Editor("calc-1")
-                },
                 onAbrirTransferencia = {
                     ruta = RutaApuntes.Transferencia
                 },
             )
 
-            is RutaApuntes.Editor -> VistaPreviaEditorFase1(
+            is RutaApuntes.Editor -> VistaEditorLienzoReal(
                 cuaderno = bibliotecaVm.cuadernoPorId(actual.docId),
-                onVolverBiblioteca = { ruta = RutaApuntes.Biblioteca },
+                repositorio = bibliotecaVm.repositorio,
+                hayMultiplesDocs = bibliotecaVm.ui.value.cuadernos.count { !it.esRemoto } > 1,
+                onVolverBiblioteca = {
+                    bibliotecaVm.recargar()
+                    ruta = RutaApuntes.Biblioteca
+                },
                 onAbrirTransferencia = { ruta = RutaApuntes.Transferencia },
                 onAlternarDocumento = {
-                    val siguiente = if (actual.docId == "calc-1") "arqui-pdf" else "calc-1"
-                    docAbiertoId = siguiente
-                    ruta = RutaApuntes.Editor(siguiente)
+                    val locales = bibliotecaVm.ui.value.cuadernos.filter { !it.esRemoto }
+                    if (locales.size > 1) {
+                        val idx = locales.indexOfFirst { it.id == actual.docId }.coerceAtLeast(0)
+                        val siguiente = locales[(idx + 1) % locales.size].id
+                        docAbiertoId = siguiente
+                        ruta = RutaApuntes.Editor(siguiente)
+                    }
                 },
             )
 
@@ -150,7 +173,11 @@ fun AppApuntes(
                 onAbrirDiagnosticoLapiz = { ruta = RutaApuntes.DiagnosticoLapiz },
                 onCambiarTema = { nuevoModo -> modoTema = nuevoModo },
                 onPegarEnNotaAbierta = { _ ->
-                    ruta = RutaApuntes.Editor(docAbiertoId)
+                    if (docAbiertoId.isNotBlank()) {
+                        ruta = RutaApuntes.Editor(docAbiertoId)
+                    } else {
+                        ruta = RutaApuntes.Biblioteca
+                    }
                 },
                 onPedirPermisoNotificaciones = onPedirPermisoNotificaciones,
             )
@@ -164,97 +191,175 @@ fun AppApuntes(
 }
 
 /**
- * Vista de verificación visual de Fase 1 (`F1.3` + `F1.6`):
- * demuestra las cápsulas «Apple Glass» con desenfoque real de `26dp` (`Haze` + `RenderEffect`)
- * sobre una hoja cuadriculada «Papel Calmo» en Día y Noche.
+ * Contenedor del motor de lienzo real 120 Hz (`F3.2`) cargando el `.xopp` desde disco
+ * con sus dimensiones exactas en `pt`, teselas `512×512 px`, índice espacial `32×32 pt`,
+ * scroll multipágina y zoom continuo `0.15x`–`10x`, bajo las cápsulas «Apple Glass» con
+ * blur real de `26dp` (`Haze`).
  *
- * En Fase 3 (`F3.2`–`F3.4`) esta vista es reemplazada por `PantallaEditor.kt` + `VistaLienzo.kt` 120 Hz.
+ * En `F3.4` las cápsulas superiores/inferiores evolucionan a `PantallaEditor.kt`,
+ * `IslaDocumentosApple.kt`, `BarraFlotanteApple.kt` y `HaloPuntaQuieta.kt`.
  */
 @Composable
-private fun VistaPreviaEditorFase1(
+private fun VistaEditorLienzoReal(
     cuaderno: CuadernoUi,
+    repositorio: RepositorioApuntes,
+    hayMultiplesDocs: Boolean,
     onVolverBiblioteca: () -> Unit,
     onAbrirTransferencia: () -> Unit,
     onAlternarDocumento: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val hazeState = rememberHazeState()
     val interBack = remember { MutableInteractionSource() }
     val interSwap = remember { MutableInteractionSource() }
     val interSync = remember { MutableInteractionSource() }
+
+    var documentoCargado by remember(cuaderno.id) { mutableStateOf<Documento?>(null) }
+    var archivoXoppCargado by remember(cuaderno.id) { mutableStateOf<File?>(null) }
+    var paginaActual by remember(cuaderno.id) { mutableIntStateOf(cuaderno.paginaActual.coerceAtLeast(1)) }
+    var totalPaginas by remember(cuaderno.id) { mutableIntStateOf(cuaderno.paginas.coerceAtLeast(1)) }
+    var vistaLienzoRef by remember { mutableStateOf<VistaLienzo?>(null) }
+    var ultimoDocCargadoId by remember { mutableStateOf<String?>(null) }
+
+    val margenSuperiorPx = with(density) { WindowInsets.statusBars.getTop(this) + 56.dp.toPx() }
+    val margenInferiorPx = with(density) { WindowInsets.navigationBars.getBottom(this) + 18.dp.toPx() }
+    val margenHorizontalPx = with(density) { 20.dp.toPx() }
+
+    LaunchedEffect(cuaderno.id) {
+        val (doc, xopp) = withContext(Dispatchers.IO) {
+            val rutas = repositorio.journal.rutas(cuaderno.id)
+            val base = if (rutas.archivoXopp.isFile) {
+                try {
+                    CodecXopp.leerArchivo(
+                        archivo = rutas.archivoXopp,
+                        docId = cuaderno.id,
+                        tituloPorDefecto = cuaderno.titulo,
+                        materiaCorta = cuaderno.materiaCodigo.ifBlank { "General" },
+                    )
+                } catch (_: Exception) {
+                    Documento(
+                        docId = cuaderno.id,
+                        titulo = cuaderno.titulo,
+                        materiaCorta = cuaderno.materiaCodigo.ifBlank { "General" },
+                    )
+                }
+            } else {
+                Documento(
+                    docId = cuaderno.id,
+                    titulo = cuaderno.titulo,
+                    materiaCorta = cuaderno.materiaCodigo.ifBlank { "General" },
+                )
+            }
+            val rec = repositorio.journal.recuperar(cuaderno.id, base)
+            (rec.documento ?: base) to rutas.archivoXopp
+        }
+        documentoCargado = doc
+        archivoXoppCargado = xopp
+        totalPaginas = doc.cantidadPaginas.coerceAtLeast(1)
+        paginaActual = cuaderno.paginaActual.coerceIn(1, totalPaginas)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            vistaLienzoRef?.liberarRecursos()
+            vistaLienzoRef = null
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(c.desk),
     ) {
-        // Capa fuente del desenfoque real de 26dp: hoja cuadriculada debajo de las cápsulas
+        // Capa fuente del blur real de 26dp: lienzo real 120 Hz de borde a borde
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 56.dp, start = 20.dp, end = 20.dp, bottom = 18.dp),
-            contentAlignment = Alignment.Center,
+                .hazeSource(hazeState),
         ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 900.dp)
-                    .fillMaxSize()
-                    .sombraPapelCalmo(RoundedCornerShape(16.dp))
-                    .background(c.paper),
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    // Cuadrícula vectorial 28dp extendida hasta el borde superior para lucir el blur real
-                    val paso = 28.dp.toPx()
-                    var x = paso
-                    while (x < size.width) {
-                        drawLine(c.grid, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.dp.toPx())
-                        x += paso
+            AndroidView(
+                factory = { ctx ->
+                    VistaLienzo(ctx).also { lienzo ->
+                        vistaLienzoRef = lienzo
+                        lienzo.actualizarMargenesReposoPx(
+                            superiorPx = margenSuperiorPx,
+                            inferiorPx = margenInferiorPx,
+                            horizontalPx = margenHorizontalPx,
+                        )
+                        lienzo.actualizarTema(
+                            esOscuro = c.esOscuro,
+                            colorDeskArgb = c.desk.toArgb(),
+                            colorPapelArgb = c.paper.toArgb(),
+                            colorBordeArgb = c.border.toArgb(),
+                            colorSombraArgb = c.sombraPapelSpot.toArgb(),
+                        )
+                        lienzo.configuracionTrazo = ConfiguracionTrazoActivo(
+                            colorArgb = c.coloresRapidos.first().toArgb(),
+                        )
+                        lienzo.alCambiarCamara = { pag, total, _ ->
+                            paginaActual = pag
+                            totalPaginas = total
+                        }
+                        lienzo.alConsolidarTrazo = { pagIdx, capaIdx, trazo ->
+                            val idDoc = lienzo.documentoActual()?.docId
+                            if (idDoc != null) {
+                                scope.launch(Dispatchers.IO) {
+                                    try {
+                                        repositorio.journal.registrar(
+                                            idDoc,
+                                            OperacionJournal.AgregarElemento(
+                                                paginaIndice = pagIdx,
+                                                capaIndice = capaIdx,
+                                                elemento = trazo,
+                                            ),
+                                        )
+                                    } catch (_: Exception) {
+                                        // Tolerar fallos de escritura momentáneos sin bloquear el lienzo
+                                    }
+                                }
+                            }
+                        }
                     }
-                    var y = paso
-                    while (y < size.height) {
-                        drawLine(c.grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                        y += paso
+                },
+                update = { lienzo ->
+                    lienzo.actualizarMargenesReposoPx(
+                        superiorPx = margenSuperiorPx,
+                        inferiorPx = margenInferiorPx,
+                        horizontalPx = margenHorizontalPx,
+                    )
+                    lienzo.actualizarTema(
+                        esOscuro = c.esOscuro,
+                        colorDeskArgb = c.desk.toArgb(),
+                        colorPapelArgb = c.paper.toArgb(),
+                        colorBordeArgb = c.border.toArgb(),
+                        colorSombraArgb = c.sombraPapelSpot.toArgb(),
+                    )
+                    val doc = documentoCargado
+                    if (doc != null && ultimoDocCargadoId != doc.docId) {
+                        ultimoDocCargadoId = doc.docId
+                        lienzo.cargarDocumento(
+                            documento = doc,
+                            archivoXopp = archivoXoppCargado,
+                            conservarVista = false,
+                            paginaInicialCeroBased = (cuaderno.paginaActual - 1).coerceAtLeast(0),
+                        )
                     }
-
-                    // Bandas de muestra debajo de las cápsulas superiores para evidenciar blur real de 26dp
-                    drawRoundRect(
-                        color = Color(0xFFF6D365).copy(alpha = if (c.esOscuro) 0.22f else 0.44f),
-                        topLeft = Offset(56.dp.toPx(), 42.dp.toPx()),
-                        size = Size(260.dp.toPx(), 24.dp.toPx()),
-                        cornerRadius = CornerRadius(4.dp.toPx()),
-                    )
-                    val curva = Path().apply {
-                        moveTo(64.dp.toPx(), 130.dp.toPx())
-                        quadraticTo(190.dp.toPx(), 96.dp.toPx(), 320.dp.toPx(), 134.dp.toPx())
-                        quadraticTo(450.dp.toPx(), 170.dp.toPx(), 590.dp.toPx(), 118.dp.toPx())
-                    }
-                    drawPath(
-                        path = curva,
-                        color = c.accent,
-                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                    drawRoundRect(
-                        color = c.coloresRapidos[3].copy(alpha = 0.85f),
-                        topLeft = Offset(72.dp.toPx(), 184.dp.toPx()),
-                        size = Size(320.dp.toPx(), 56.dp.toPx()),
-                        cornerRadius = CornerRadius(8.dp.toPx()),
-                        style = Stroke(width = 1.8.dp.toPx()),
-                    )
-                }
-
-                // Contador de página minimalista (esquina inferior izquierda interna)
-                TextoCalmo(
-                    texto = "${cuaderno.paginaActual} / ${cuaderno.paginas}",
-                    estilo = TipografiaPapelCalmo.subtitulo11(c.muted.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 14.dp, bottom = 10.dp),
-                )
-            }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
+
+        // Contador de página minimalista (esquina inferior izquierda, 11sp muted alpha 0.70)
+        TextoCalmo(
+            texto = "$paginaActual / $totalPaginas",
+            estilo = TipografiaPapelCalmo.subtitulo11(c.muted.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 18.dp, bottom = 14.dp),
+        )
 
         // Isla Superior Izquierda Apple Glass (40dp, monocroma 1:1)
         Row(
@@ -303,21 +408,23 @@ private fun VistaPreviaEditorFase1(
                 IconoCalmo(IconosPapelCalmo.ChevDown, tint = c.muted, tamano = 14.dp)
             }
 
-            Box(modifier = Modifier.width(1.dp).height(16.dp).background(c.border))
+            if (hayMultiplesDocs) {
+                Box(modifier = Modifier.width(1.dp).height(16.dp).background(c.border))
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .applePressScale(interSwap)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = interSwap,
-                        indication = null,
-                        onClick = onAlternarDocumento,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                IconoCalmo(IconosPapelCalmo.Swap, tint = c.muted, tamano = 14.dp)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .applePressScale(interSwap)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = interSwap,
+                            indication = null,
+                            onClick = onAlternarDocumento,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Swap, tint = c.muted, tamano = 14.dp)
+                }
             }
         }
 

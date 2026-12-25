@@ -57,4 +57,6 @@ dependencies {
     implementation(libs.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kxml2)
+    testImplementation(libs.json)
 }

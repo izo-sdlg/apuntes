@@ -6,6 +6,10 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 
+import com.conexion.apuntes.datos.BaseDatosApuntes;
+import com.conexion.apuntes.datos.EstadoSync;
+import com.conexion.apuntes.datos.RegistroCuaderno;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -24,16 +28,19 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
 
 /**
- * Cola de salida con varios destinos.
+ * Cola de salida con varios destinos (`pc1`, `pc2`, `drive`).
  *
- * Todo lo compartido se copia primero a una carpeta propia y se anota a qué
- * destinos falta por llegar. Cada intento tacha los que consigue. Así la
- * captura nunca depende de la red, y un apunte puede acabar en la PC de casa,
- * en la segunda PC y en Drive sin mandarlo tres veces a mano.
+ * Soporta tanto el envío clásico de archivos compartidos (`encolar`) como el
+ * envío de lotes de cuadernos por `doc_id` (`encolarCuaderno`) con roles
+ * `xopp`, `pdf` y `bgpdf` para actualización sin duplicados en PC (`X-Doc-Id`,
+ * `X-Rol`, `X-Modificado`) y en Google Drive (`PATCH` in-place por `fileId`).
  */
 public final class Envio {
 
@@ -43,6 +50,10 @@ public final class Envio {
     public static final String DRIVE = "drive";
     public static final String CLAVE_MATERIAS = "materias";
     public static final String CLAVE_PC = "clave";
+
+    public static final String ROL_XOPP = "xopp";
+    public static final String ROL_PDF = "pdf";
+    public static final String ROL_BGPDF = "bgpdf";
 
     /** Se usan mientras no hayamos podido preguntarle a una PC. */
     public static final String[][] MATERIAS_POR_DEFECTO = {
@@ -109,7 +120,10 @@ public final class Envio {
 
     static File[] fichas(Context c) {
         File[] f = cola(c).listFiles((dir, nombre) -> nombre.endsWith(".json"));
-        return f == null ? new File[0] : f;
+        if (f == null) return new File[0];
+        // Orden determinista: bgpdf antes que xopp y pdf cuando comparten lote.
+        Arrays.sort(f, (a, b) -> a.getName().compareTo(b.getName()));
+        return f;
     }
 
     public static int pendientes(Context c) {
@@ -129,7 +143,7 @@ public final class Envio {
         return total;
     }
 
-    static String nombreDe(Context c, Uri uri) {
+    public static String nombreDe(Context c, Uri uri) {
         String nombre = null;
         try (Cursor cur = c.getContentResolver().query(uri, null, null, null, null)) {
             if (cur != null && cur.moveToFirst()) {
@@ -177,8 +191,19 @@ public final class Envio {
         }
     }
 
+    private static void copiarArchivo(File origen, File destino) throws IOException {
+        try (InputStream in = new FileInputStream(origen);
+             OutputStream out = new FileOutputStream(destino)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+    }
+
     /** Copia lo compartido y anota a qué destinos tiene que llegar. */
-    static void encolar(Context c, Uri uri, String materiaCorta) throws IOException {
+    public static void encolar(Context c, Uri uri, String materiaCorta) throws IOException {
         List<String> destinos = destinos(c);
         if (destinos.isEmpty()) {
             throw new IOException("No hay ningún destino configurado todavía");
@@ -207,6 +232,142 @@ public final class Envio {
             throw new IOException("No pude anotar el envío");
         }
         escribirFicha(new File(cola(c), id + ".json"), ficha);
+    }
+
+    /**
+     * Encola un lote completo de un cuaderno (`.xopp`, `.pdf` y opcional `.xopp.bg.pdf`)
+     * etiquetado con `doc_id`, `rol` y `modificado` para actualización en sitio sin duplicados
+     * tanto en PC (`X-Doc-Id`, `X-Rol`, `X-Modificado`) como en Google Drive (`PATCH`).
+     *
+     * Si ya había una versión anterior del mismo `(doc_id, rol)` pendiente en cola,
+     * se reemplaza en sitio para evitar envíos redundantes.
+     *
+     * @return cantidad de artefactos encolados (1 a 3).
+     */
+    public static int encolarCuaderno(
+            Context c,
+            String docId,
+            String nombreBase,
+            String materiaCorta,
+            String modificadoIso,
+            File archivoXopp,
+            File archivoPdf,
+            File archivoBgPdf
+    ) throws IOException {
+        List<String> destinos = destinos(c);
+        if (destinos.isEmpty()) {
+            throw new IOException("No hay ningún destino configurado todavía");
+        }
+        if (docId == null || docId.trim().isEmpty()) {
+            throw new IOException("Falta doc_id para encolar el cuaderno");
+        }
+        String baseLimpia = limpiarNombreBase(nombreBase);
+        String fechaIso = (modificadoIso == null || modificadoIso.trim().isEmpty())
+                ? ahoraIsoUtc()
+                : modificadoIso.trim();
+        String materia = materiaCorta == null ? "" : materiaCorta.trim();
+
+        int encolados = 0;
+        long sello = System.currentTimeMillis();
+        // Orden de envío: 1) bgpdf, 2) xopp, 3) pdf (así bg.pdf ya está junto al .xopp al llegar)
+        if (archivoBgPdf != null && archivoBgPdf.isFile()) {
+            encolarArtefactoCuaderno(c, docId, ROL_BGPDF, baseLimpia,
+                    baseLimpia + ".xopp.bg.pdf", materia, fechaIso, archivoBgPdf,
+                    destinos, sello + "-1-" + docId + "-bgpdf");
+            encolados++;
+        }
+        if (archivoXopp != null && archivoXopp.isFile()) {
+            encolarArtefactoCuaderno(c, docId, ROL_XOPP, baseLimpia,
+                    baseLimpia + ".xopp", materia, fechaIso, archivoXopp,
+                    destinos, sello + "-2-" + docId + "-xopp");
+            encolados++;
+        }
+        if (archivoPdf != null && archivoPdf.isFile()) {
+            encolarArtefactoCuaderno(c, docId, ROL_PDF, baseLimpia,
+                    baseLimpia + ".pdf", materia, fechaIso, archivoPdf,
+                    destinos, sello + "-3-" + docId + "-pdf");
+            encolados++;
+        }
+
+        if (encolados == 0) {
+            throw new IOException("No se proporcionó ningún archivo válido del cuaderno");
+        }
+
+        try {
+            BaseDatosApuntes.Companion.obtener(c)
+                    .actualizarEstadoSync(docId, EstadoSync.EN_COLA, null);
+        } catch (Exception ignorada) {
+            // Si la BD no tiene aún el doc_id (p. ej. prueba directa), no bloqueamos la cola.
+        }
+        return encolados;
+    }
+
+    private static void encolarArtefactoCuaderno(
+            Context c,
+            String docId,
+            String rol,
+            String titulo,
+            String nombreArchivo,
+            String materia,
+            String modificadoIso,
+            File origen,
+            List<String> destinos,
+            String idFicha
+    ) throws IOException {
+        // Reemplazar ficha previa pendiente del mismo (doc_id, rol) si existía
+        for (File vieja : fichas(c)) {
+            try {
+                JSONObject d = leerFicha(vieja);
+                if (docId.equals(d.optString("doc_id")) && rol.equals(d.optString("rol"))) {
+                    File viejoDat = new File(cola(c), d.optString("archivo"));
+                    viejoDat.delete();
+                    vieja.delete();
+                }
+            } catch (Exception ignorada) {
+                // Ficha ilegible: se limpiará en el siguiente envío.
+            }
+        }
+
+        File datos = new File(cola(c), idFicha + ".dat");
+        copiarArchivo(origen, datos);
+
+        JSONObject ficha = new JSONObject();
+        try {
+            ficha.put("archivo", datos.getName());
+            ficha.put("nombre", nombreArchivo);
+            ficha.put("titulo", titulo);
+            ficha.put("materia", materia);
+            ficha.put("doc_id", docId);
+            ficha.put("rol", rol);
+            ficha.put("modificado", modificadoIso);
+            ficha.put("pendientes", new JSONArray(destinos));
+        } catch (org.json.JSONException e) {
+            datos.delete();
+            throw new IOException("No pude anotar el lote del cuaderno");
+        }
+        escribirFicha(new File(cola(c), idFicha + ".json"), ficha);
+    }
+
+    static String limpiarNombreBase(String nombreBase) {
+        String s = nombreBase == null ? "" : nombreBase.trim();
+        s = s.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1F]", " ")
+                .replaceAll("\\s{2,}", " ")
+                .trim();
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".xopp.bg.pdf")) s = s.substring(0, s.length() - 12);
+        else if (lower.endsWith(".xopp")) s = s.substring(0, s.length() - 5);
+        else if (lower.endsWith(".pdf")) s = s.substring(0, s.length() - 4);
+        s = s.replaceAll("^[. ]+|[. ]+$", "");
+        if (s.isEmpty()) {
+            s = "Nota " + new SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(new Date());
+        }
+        return s.length() > 90 ? s.substring(0, 90).trim() : s;
+    }
+
+    public static String ahoraIsoUtc() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date());
     }
 
     // --- envio ------------------------------------------------------------
@@ -243,6 +404,9 @@ public final class Envio {
     /** Intenta llevar todo lo pendiente a todos sus destinos. */
     public static Resultado enviarPendientes(Context c) {
         Resultado r = new Resultado();
+        Set<String> docsTocados = new HashSet<>();
+        Set<String> docsConPendientes = new HashSet<>();
+
         for (File ficha : fichas(c)) {
             JSONObject datos;
             try {
@@ -257,14 +421,21 @@ public final class Envio {
                 continue;
             }
             String nombre = datos.optString("nombre", archivo.getName());
+            String titulo = datos.optString("titulo", "");
             String materia = datos.optString("materia", "");
+            String docId = datos.optString("doc_id", "");
+            String rol = datos.optString("rol", "");
+            String modificado = datos.optString("modificado", "");
+            if (!docId.isEmpty()) {
+                docsTocados.add(docId);
+            }
 
             JSONArray quedan = datos.optJSONArray("pendientes");
             JSONArray siguen = new JSONArray();
             for (int i = 0; quedan != null && i < quedan.length(); i++) {
                 String destino = quedan.optString(i);
                 try {
-                    entregar(c, destino, archivo, nombre, materia);
+                    entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
                     r.entregas++;
                     r.entregados.add(nombreDestino(destino));
                 } catch (IOException e) {
@@ -279,6 +450,9 @@ public final class Envio {
                 ficha.delete();
                 r.completados++;
             } else {
+                if (!docId.isEmpty()) {
+                    docsConPendientes.add(docId);
+                }
                 try {
                     datos.put("pendientes", siguen);
                     escribirFicha(ficha, datos);
@@ -288,35 +462,127 @@ public final class Envio {
                 r.pendientes += siguen.length();
             }
         }
+
+        // Marcar en BaseDatosApuntes los cuadernos cuyos lotes terminaron por completo.
+        for (String docId : docsTocados) {
+            try {
+                String nuevoEstado = docsConPendientes.contains(docId)
+                        ? EstadoSync.EN_COLA
+                        : EstadoSync.SINCRONIZADO;
+                BaseDatosApuntes.Companion.obtener(c)
+                        .actualizarEstadoSync(docId, nuevoEstado, null);
+            } catch (Exception ignorada) {
+                // Sin impacto sobre el resultado del envío.
+            }
+        }
         return r;
     }
 
-    private static void entregar(Context c, String destino, File archivo,
-                                 String nombre, String materia) throws IOException {
+    private static void entregar(
+            Context c,
+            String destino,
+            File archivo,
+            String nombre,
+            String materia,
+            String docId,
+            String rol,
+            String titulo,
+            String modificado
+    ) throws IOException {
         if (DRIVE.equals(destino)) {
-            Drive.subir(c, archivo, nombre, materia);
+            if (docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
+                String existente = leerDriveIdDeCatalogo(c, docId, rol);
+                String nuevoId = Drive.subirOActualizar(
+                        c, archivo, nombre, materia, docId, rol, titulo, modificado, existente);
+                guardarDriveIdEnCatalogo(c, docId, rol, nuevoId);
+            } else {
+                Drive.subir(c, archivo, nombre, materia);
+            }
             return;
         }
         String host = direccion(c, destino);
         if (host.isEmpty()) {
             throw new IOException("sin dirección configurada");
         }
-        subirAPc(c, host, archivo, nombre, materia);
+        subirAPc(c, host, archivo, nombre, materia, docId, rol, modificado);
     }
 
-    private static void subirAPc(Context c, String host, File archivo, String nombre,
-                                 String materia) throws IOException {
+    private static String leerDriveIdDeCatalogo(Context c, String docId, String rol) {
+        try {
+            RegistroCuaderno reg = BaseDatosApuntes.Companion.obtener(c).obtener(docId);
+            if (reg != null) {
+                if (ROL_XOPP.equals(rol) && !reg.getDriveXoppId().isEmpty()) return reg.getDriveXoppId();
+                if (ROL_PDF.equals(rol) && !reg.getDrivePdfId().isEmpty()) return reg.getDrivePdfId();
+                if (ROL_BGPDF.equals(rol) && !reg.getDriveBgId().isEmpty()) return reg.getDriveBgId();
+            }
+        } catch (Exception ignorada) {
+            // Respaldo en SharedPreferences gestionado por Drive.java
+        }
+        return Drive.fileIdGuardado(c, docId, rol);
+    }
+
+    private static void guardarDriveIdEnCatalogo(Context c, String docId, String rol, String fileId) {
+        if (fileId == null || fileId.isEmpty()) return;
+        try {
+            BaseDatosApuntes bd = BaseDatosApuntes.Companion.obtener(c);
+            if (ROL_XOPP.equals(rol)) {
+                bd.actualizarDriveIds(docId, fileId, null, null);
+            } else if (ROL_PDF.equals(rol)) {
+                bd.actualizarDriveIds(docId, null, fileId, null);
+            } else if (ROL_BGPDF.equals(rol)) {
+                bd.actualizarDriveIds(docId, null, null, fileId);
+            }
+        } catch (Exception ignorada) {
+            // Drive.guardarFileId ya guardó el respaldo en preferencias.
+        }
+    }
+
+    static void subirAPc(
+            Context c,
+            String host,
+            File archivo,
+            String nombre,
+            String materia,
+            String docId,
+            String rol,
+            String modificado
+    ) throws IOException {
+        subirAPcConClave(clave(c), host, archivo, nombre, materia, docId, rol, modificado);
+    }
+
+    /** Variante pura sin dependencias de Context para pruebas unitarias JVM. */
+    static void subirAPcConClave(
+            String clavePc,
+            String host,
+            File archivo,
+            String nombre,
+            String materia,
+            String docId,
+            String rol,
+            String modificado
+    ) throws IOException {
         HttpURLConnection con =
                 (HttpURLConnection) new URL("http://" + host + "/api/subir").openConnection();
         try {
             con.setRequestMethod("POST");
-            ponerClave(c, con);
+            if (clavePc != null && !clavePc.isEmpty()) {
+                con.setRequestProperty("X-Clave", clavePc);
+            }
             con.setDoOutput(true);
             con.setConnectTimeout(6000);
             con.setReadTimeout(60000);
             con.setFixedLengthStreamingMode(archivo.length());
             con.setRequestProperty("X-Nombre", codificar(nombre));
             con.setRequestProperty("X-Materia", codificar(materia));
+            if (docId != null && !docId.isEmpty()) {
+                con.setRequestProperty("X-Doc-Id", codificar(docId));
+            }
+            if (rol != null && !rol.isEmpty()) {
+                con.setRequestProperty("X-Rol", codificar(rol));
+            }
+            if (modificado != null && !modificado.isEmpty()) {
+                con.setRequestProperty("X-Modificado", codificar(modificado));
+            }
             try (InputStream in = new FileInputStream(archivo);
                  OutputStream out = con.getOutputStream()) {
                 byte[] buf = new byte[64 * 1024];
@@ -334,6 +600,7 @@ public final class Envio {
     }
 
     static String codificar(String s) {
+        if (s == null) return "";
         try {
             // URLEncoder usa '+' para el espacio; el servidor espera %20.
             return URLEncoder.encode(s, "UTF-8").replace("+", "%20");

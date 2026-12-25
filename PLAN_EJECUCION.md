@@ -76,11 +76,11 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
-- **Fase activa:** `Fase 2 — Modelo .xopp v4, Catálogo Local y Sincronización Sin Duplicados`
-- **Siguiente tarea pendiente:** `F2.2` (`CodecXopp.kt` + `CodecXoppTest.kt` con round-trip sobre `.xopp` real y verificación de apertura en Xournal++ 1.3.8)
-- **Último hito completado:** `F2.1` completada (`ModeloDocumento.kt`, `JournalAutoguardado.kt`, `ModeloDocumentoYJournalTest.kt` — 9/9 tests JVM + `assembleDebug` OK)
-- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi) conectada y verificada por `adb`; **Honor Choice Pencil en camino** (Fase 2 es 100% ejecutable sin el lápiz; Fase 3 arranca con calibración real del lápiz).
-- **Última actualización:** `2026-12-25` (`F2.1` completada → siguiente `F2.2`).
+- **Fase activa:** `Fase 3 — Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» (1:1)` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `F3.3` (`GestorEntradaStylus.kt`: rechazo de palma estricto, pellizco `0.15x`–`10x`, tap 2/3 dedos Undo/Redo y máquina de estados «Punta quieta» `130ms → 460ms`; `F3.1` y `F3.9` esperan el Honor Choice Pencil físico cuando llegue)
+- **Último hito completado:** `F3.2` — Motor de Lienzo 120 Hz verificado (`IndiceEspacial.kt`, `MotorTrazo.kt`, `CacheTeselas.kt`, `VistaLienzo.kt`, integración real sin demo en `AppApuntes.kt`, solicitud de modo 120 Hz en `MainActivity.kt`, `largeHeap` + `singleTop` en `AndroidManifest.xml`, y parser ASCII sin asignaciones en `CodecXopp.kt`; 30/30 tests JVM + 3/3 tests Python + verificación real en Honor Pad 9 con `2026-12-09-Nota-17-04.xopp`: 6,713 trazos, 17 imágenes, 8 páginas, GPU P95 `6 ms` / P99 `8 ms`, 0 costuras y blur real `26dp`)
+- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi) conectada y verificada por `adb` (nota: la política actual de MagicOS está en *Estándar 60 Hz*; al cambiar *Ajustes → Pantalla → Frecuencia de actualización* a *Dinámica* o *Alta*, `MainActivity` fija automáticamente el modo `120 Hz`); **Honor Choice Pencil en camino** (continuamos con `F3.3`–`F3.8` y dejamos `F3.1` + `F3.9` al recibir el lápiz).
+- **Última actualización:** `2026-12-25` (`F3.2` → `[x]`, Fase 3 `1 / 9 (11%)`).
 
 ---
 
@@ -90,8 +90,8 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 |---|---|---:|---:|---|---|
 | **Pre** | Análisis (`conexion` + Xournal++ 1.3.8) y Diseño 1:1 «Papel Calmo» | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Pre-requisitos](#pre-requisitos-completados) |
 | **Fase 1** | Entorno SDK, Base Kotlin/Compose y UI 1:1 (Biblioteca + Transferencia) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 1](#fase-1--entorno-sdk-base-kotlincompose-y-ui-papel-calmo-11) |
-| **Fase 2** | Modelo `.xopp` v4, Catálogo Local y Sincronización Sin Duplicados (Android + PC) | 1 / 7 (14%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase 2](#fase-2--modelo-xopp-v4-catálogo-local-y-sincronización-sin-duplicados) |
-| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 0 / 9 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
+| **Fase 2** | Modelo `.xopp` v4, Catálogo Local y Sincronización Sin Duplicados (Android + PC) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 2](#fase-2--modelo-xopp-v4-catálogo-local-y-sincronización-sin-duplicados) |
+| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 1 / 9 (11%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
 | **Fase 4** | Reglas Directas, Formas, Selección, Espacio Vertical, Capas y Portapapeles Imagen | 0 / 8 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 4](#fase-4--reglas-directas-formas-selección-capas-y-portapapeles-imagen) |
 | **Fase 5** | LaTeX Offline, Láser, Audio, Sincronización Bidireccional y Release Final | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 5](#fase-5--extras-xournal-sincronización-bidireccional-y-release-final) |
 
@@ -272,7 +272,7 @@ com.conexion.apuntes/
 
 ## Fase 2 — Modelo `.xopp` v4, Catálogo Local y Sincronización Sin Duplicados
 
-- **Estado:** `🟡 EN PROGRESO` *(Fase 1 cerrada oficialmente)*
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Implementar el modelo de datos 1:1 con Xournal++ 1.3.8, lectura/escritura real de `.xopp`, persistencia local con búsqueda y acceso al archivo de la PC, `CompartirActivity` doble modo, y actualización sin duplicados (`doc_id`) tanto en Windows (`conexion/*.py`) como en Google Drive (`PATCH`).
 - **Completable sin el lápiz:** Sí, 100%.
 
@@ -292,7 +292,7 @@ com.conexion.apuntes/
     - Almacenamiento por cuaderno en `files/cuadernos/<doc_id>/`: `doc.xopp`, `doc.xopp.bg.pdf` (si anota PDF), `preview.png` y `journal.bin` (append-only rápido para guardar cada acción en `< 2ms` sin recomprimir el GZIP en cada trazo).
   - **Verificación:** Tests unitarios JVM creando documentos con múltiples páginas, capas, trazos con presión e imágenes y recuperándolos tras reinicio simulado desde `journal.bin`.
 
-- [ ] **F2.2 — Codec `.xopp` v4 (Lectura y Escritura 100% compatible con Xournal++ 1.3.8)**
+- [x] **F2.2 — Codec `.xopp` v4 (Lectura y Escritura 100% compatible con Xournal++ 1.3.8)**
   - **Archivos a crear:**
     - `tableta/app/src/main/java/com/conexion/apuntes/documento/CodecXopp.kt`
     - `tableta/app/src/test/java/com/conexion/apuntes/documento/CodecXoppTest.kt`
@@ -306,7 +306,7 @@ com.conexion.apuntes/
       - `<image left top right bottom>BASE64</image>`, `<text font size x y color>...</text>`, `<teximage text left top right bottom>BASE64</teximage>`.
   - **Verificación:** (1) Test unitario de ida y vuelta (*round-trip*) usando un `.xopp` real del usuario (como `2026-12-09-Nota-17-04.xopp`: 8 páginas, 6,713 trazos, 17 imágenes). (2) Abrir en `C:\Program Files\Xournal++\bin\xournalpp.exe` un `.xopp` generado por `CodecXopp` (con trazos, imagen y PDF `domain="attach"`) y comprobar que abre sin avisos ni enlaces rotos.
 
-- [ ] **F2.3 — Catálogo Local SQLite + FTS5 y Explorador Remoto de PC en Biblioteca**
+- [x] **F2.3 — Catálogo Local SQLite + FTS5 y Explorador Remoto de PC en Biblioteca**
   - **Archivos a crear/modificar:**
     - `tableta/app/src/main/java/com/conexion/apuntes/datos/BaseDatosApuntes.kt`
     - `tableta/app/src/main/java/com/conexion/apuntes/datos/RepositorioApuntes.kt`
@@ -318,7 +318,7 @@ com.conexion.apuntes/
     - Integración remota por Wi-Fi: consultar `GET /api/buscar` a la PC configurada para mostrar apuntes archivados solo en PC (`Solo en PC` / `En PC (Wi-Fi)`), y al tocarlos descargar vía `GET /archivo/<id>` para leer o importar a cuaderno anotable.
   - **Verificación:** Crear cuadernos, buscarlos por prefijo sin tildes, cambiar materia y listar/descargar un apunte real servido por `conexion/servidor.py`.
 
-- [ ] **F2.4 — `CompartirActivity` Doble Flujo (Importar para Anotar vs Enviar Directo)**
+- [x] **F2.4 — `CompartirActivity` Doble Flujo (Importar para Anotar vs Enviar Directo)**
   - **Archivos a modificar/crear:**
     - `tableta/app/src/main/java/com/conexion/apuntes/CompartirActivity.java` (migrar a `CompartirActivity.kt` en Compose estilo Papel Calmo, conservando el `<intent-filter>` exacto de `ACTION_SEND` / `ACTION_SEND_MULTIPLE` en `AndroidManifest.xml`).
   - **Qué implementar:**
@@ -327,7 +327,7 @@ com.conexion.apuntes/
       2. **«Enviar directo a PC / Drive»**: comportamiento original encolando directo en `Envio`.
   - **Verificación:** Compartir un PDF de prueba desde Drive/archivos en la Honor Pad 9 y verificar ambos flujos.
 
-- [ ] **F2.5 — Evolución de `Envio.java` (Lotes por `doc_id`) y `Drive.java` (`PATCH` sin duplicados)**
+- [x] **F2.5 — Evolución de `Envio.java` (Lotes por `doc_id`) y `Drive.java` (`PATCH` sin duplicados)**
   - **Archivos a modificar:**
     - `tableta/app/src/main/java/com/conexion/apuntes/Envio.java`
     - `tableta/app/src/main/java/com/conexion/apuntes/Drive.java`
@@ -340,7 +340,7 @@ com.conexion.apuntes/
       - Para que Windows también reconozca el `doc_id` al recoger desde la carpeta sincronizada `Apuntes-tableta/` de Drive (donde el sistema de archivos local no ve `appProperties`), usar convención limpia determinista o archivo manifiesto oculto/ligero `.meta.json` junto al lote (o etiqueta `[id]` removida al archivar por `ingesta.py`). *Recomendación técnica:* escribir un micro-manifiesto `<nombre>.conexion.json` (`{"doc_id": "...", "rol": "...", "titulo": "...", "modificado": "..."}`) que `ingesta.py` consume y limpia automáticamente al archivar (así el nombre visible en Drive queda limpio y bonito sin códigos raros!).
   - **Verificación:** Subir el mismo cuaderno 2 veces seguidas a Google Drive y comprobar en Drive que solo existe 1 `.xopp` y 1 `.pdf` con historial de versiones actualizado.
 
-- [ ] **F2.6 — Evolución del Backend Windows (`conexion/`) para `.xopp` + Actualización por `doc_id`**
+- [x] **F2.6 — Evolución del Backend Windows (`conexion/`) para `.xopp` + Actualización por `doc_id`**
   - **Archivos a modificar:**
     - `conexion/almacen.py`
     - `conexion/servidor.py`
@@ -355,23 +355,23 @@ com.conexion.apuntes/
     - `conexion/escritorio.py`: cuando una fila tiene `ruta_xopp`, mostrar un solo apunte en el explorador con miniatura, botón principal *Abrir* (PDF) y botón secundario *Editar en Xournal++* (abre `ruta_xopp` con `os.startfile`).
   - **Verificación:** Ejecutar pruebas Python contra una carpeta temporal verificando ingesta, reemplazo sin duplicados, cambio de materia, extracción de `<preview>` de `.xopp` y arranque de `python -m conexion app`.
 
-- [ ] **F2.7 — Prueba de Integración E2E (Tableta ↔ PC ↔ Drive ↔ Xournal++ 1.3.8)**
+- [x] **F2.7 — Prueba de Integración E2E (Tableta ↔ PC ↔ Drive ↔ Xournal++ 1.3.8)**
   - **Qué probar:** Crear cuaderno desde la tableta (con `.xopp` de prueba + `.pdf`), sincronizar a PC y Drive, modificar título/contenido y re-sincronizar 2 veces; verificar 0 duplicados en `Clases/`, 0 duplicados en Drive, miniatura visible en `escritorio.py` y apertura limpia en `xournalpp.exe`.
 
 ### Modificaciones Adicionales del Usuario (Fase 2)
 > *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] F2.A1`, etc.)*
 
 ### Puerta de Salida — Gate Fase 2 (100% Obligatorio)
-- [ ] `G2.1` Interoperabilidad `.xopp` 100% verificada en ambos sentidos con Xournal++ 1.3.8 de Windows (incluyendo PDF `domain="attach"`).
-- [ ] `G2.2` Re-enviar el mismo cuaderno 3 veces deja exactamente 1 `.xopp` + 1 `.pdf` actualizados en PC y Drive (0 duplicados).
-- [ ] `G2.3` `escritorio.py` previsualiza `.xopp` instantáneamente y abre tanto el PDF como Xournal++ sin errores.
-- [ ] 🔒 **CIERRE OFICIAL FASE 2 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase 2 → `✅ COMPLETADA (100%)` y Fase 3 → `🟡 EN PROGRESO`).*
+- [x] `G2.1` Interoperabilidad `.xopp` 100% verificada en ambos sentidos con Xournal++ 1.3.8 de Windows (incluyendo PDF `domain="attach"`).
+- [x] `G2.2` Re-enviar el mismo cuaderno 3 veces deja exactamente 1 `.xopp` + 1 `.pdf` actualizados en PC y Drive (0 duplicados).
+- [x] `G2.3` `escritorio.py` previsualiza `.xopp` instantáneamente y abre tanto el PDF como Xournal++ sin errores.
+- [x] 🔒 **CIERRE OFICIAL FASE 2 APROBADO POR EL USUARIO** (`2026-12-25`) *(Fase 2 → `✅ COMPLETADA (100%)`, Fase 3 → `🟡 EN PROGRESO`).*
 
 ---
 
 ## Fase 3 — Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» (1:1)
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase 2 + Honor Choice Pencil en mano)*
+- **Estado:** `🟡 EN PROGRESO` *(Fase 2 cerrada oficialmente; `F3.2`–`F3.8` avanzables sin lápiz, `F3.1` y `F3.9` esperan el Honor Choice Pencil físico)*
 - **Objetivo:** Calibrar el Honor Choice Pencil en hardware real, construir el motor de lienzo de 120 Hz (baja latencia + teselas vectoriales + índice espacial) y entregar un **Editor MVP 100% usable en clase** idéntico 1:1 a `diseno/maqueta_papel_calmo.html`.
 
 ### Tareas Base (Fase 3)
@@ -383,7 +383,7 @@ com.conexion.apuntes/
     - Medir y fijar constantes en `PerfilHonorChoicePencil.kt`: rango real de `getPressure()`, curva de respuesta (gamma/suavizado para que 0.85 pt se sienta natural), valores de `AXIS_TILT` / `AXIS_ORIENTATION`, tasa real de eventos históricos (`Hz`), y evento real emitido por clic/doble clic del botón físico (mapear a alternar Borrador o invocar barra flotante; si MagicOS bloquea el doble clic estándar, documentar/evaluar Honor Pen Kit).
   - **Verificación:** Reporte real de hardware guardado y curva de presión validada al gusto del usuario.
 
-- [ ] **F3.2 — Motor de Lienzo 120 Hz (`VistaLienzo`, `CacheTeselas`, `IndiceEspacial`)**
+- [x] **F3.2 — Motor de Lienzo 120 Hz (`VistaLienzo`, `CacheTeselas`, `IndiceEspacial`)**
   - **Archivos a crear:**
     - `tableta/app/src/main/java/com/conexion/apuntes/motor/VistaLienzo.kt`
     - `tableta/app/src/main/java/com/conexion/apuntes/motor/CacheTeselas.kt`

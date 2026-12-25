@@ -1,14 +1,25 @@
 package com.conexion.apuntes.ui.biblioteca
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,20 +33,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,23 +61,50 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.conexion.apuntes.datos.NotaRemotaPc
+import com.conexion.apuntes.documento.EstiloFondoSolido
+import com.conexion.apuntes.documento.OrientacionPagina
+import com.conexion.apuntes.documento.TamanoHojaPreset
+import com.conexion.apuntes.documento.UnidadMedida
 import com.conexion.apuntes.ui.tema.ColoresPapelCalmo
 import com.conexion.apuntes.ui.tema.IconoCalmo
 import com.conexion.apuntes.ui.tema.IconosPapelCalmo
 import com.conexion.apuntes.ui.tema.LocalPapelCalmo
 import com.conexion.apuntes.ui.tema.TextoCalmo
 import com.conexion.apuntes.ui.tema.TipografiaPapelCalmo
+import com.conexion.apuntes.ui.tema.appleGlass
 import com.conexion.apuntes.ui.tema.applePressScale
+import com.conexion.apuntes.ui.tema.menuIn
+import com.conexion.apuntes.ui.tema.menuOut
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+private sealed interface ModalBiblioteca {
+    data object NuevoCuaderno : ModalBiblioteca
+    data class OpcionesCuaderno(val cuaderno: CuadernoUi) : ModalBiblioteca
+    data class AccionesRemoto(val cuaderno: CuadernoUi, val nota: NotaRemotaPc) : ModalBiblioteca
+}
 
 /**
  * Pantalla 2 — «Biblioteca Apuntes» (1:1 con diseno/maqueta_papel_calmo.html
@@ -67,17 +112,37 @@ import com.conexion.apuntes.ui.tema.applePressScale
  *
  * - Horizontal (`>= 640dp`): sidebar fija de `208dp` (`sidebar`, borde `1dp`) + área principal `desk` (3 cols).
  * - Vertical (`< 640dp`): cabecera compacta + fila horizontal de chips de materias + grid de 2 cols.
+ * - Conectada a SQLite + FTS5 local (`BaseDatosApuntes`) y explorador remoto de PC (`GET /api/buscar`).
  */
 @Composable
 fun PantallaBiblioteca(
     viewModel: BibliotecaViewModel,
     onAbrirCuaderno: (String) -> Unit,
-    onNuevoCuaderno: () -> Unit,
     onAbrirTransferencia: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
+    val contexto = LocalContext.current
     val estado by viewModel.ui.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val hazeState = rememberHazeState()
+
+    var modalActivo by remember { mutableStateOf<ModalBiblioteca?>(null) }
+    var materiaParaImportPdf by remember { mutableStateOf<MateriaUi?>(null) }
+    var tituloParaImportPdf by remember { mutableStateOf<String?>(null) }
+
+    val selectorPdf = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            modalActivo = null
+            viewModel.importarPdfDesdeUri(
+                uri = uri,
+                tituloOpcional = tituloParaImportPdf,
+                materia = materiaParaImportPdf,
+                onImportado = onAbrirCuaderno,
+            )
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
@@ -89,48 +154,187 @@ fun PantallaBiblioteca(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(c.desk),
     ) {
-        val esHorizontal = maxWidth >= maxHeight && maxWidth >= 640.dp
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(hazeState),
+        ) {
+            val esHorizontal = maxWidth >= maxHeight && maxWidth >= 640.dp
 
-        if (esHorizontal) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                SidebarBiblioteca(
-                    estado = estado,
-                    onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
-                    onAbrirTransferencia = onAbrirTransferencia,
-                )
-                AreaPrincipalBiblioteca(
-                    estado = estado,
-                    columnas = 3,
-                    esHorizontal = true,
-                    onBusqueda = { viewModel.actualizarBusqueda(it) },
-                    onAbrirCuaderno = onAbrirCuaderno,
-                    onNuevoCuaderno = onNuevoCuaderno,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                CabeceraCompactaVertical(
-                    estado = estado,
-                    onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
-                    onAbrirTransferencia = onAbrirTransferencia,
-                )
-                AreaPrincipalBiblioteca(
-                    estado = estado,
-                    columnas = 2,
-                    esHorizontal = false,
-                    onBusqueda = { viewModel.actualizarBusqueda(it) },
-                    onAbrirCuaderno = onAbrirCuaderno,
-                    onNuevoCuaderno = onNuevoCuaderno,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+            if (esHorizontal) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    SidebarBiblioteca(
+                        estado = estado,
+                        onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
+                        onAbrirTransferencia = onAbrirTransferencia,
+                    )
+                    AreaPrincipalBiblioteca(
+                        estado = estado,
+                        columnas = 3,
+                        esHorizontal = true,
+                        onBusqueda = { viewModel.actualizarBusqueda(it) },
+                        onAbrirCuaderno = { cuaderno ->
+                            if (cuaderno.esRemoto && cuaderno.notaRemota != null) {
+                                modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
+                            } else {
+                                onAbrirCuaderno(cuaderno.id)
+                            }
+                        },
+                        onOpcionesCuaderno = { cuaderno ->
+                            if (!cuaderno.esRemoto) {
+                                modalActivo = ModalBiblioteca.OpcionesCuaderno(cuaderno)
+                            } else if (cuaderno.notaRemota != null) {
+                                modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
+                            }
+                        },
+                        onNuevoCuaderno = { modalActivo = ModalBiblioteca.NuevoCuaderno },
+                        onCerrarMensaje = { viewModel.limpiarMensaje() },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    CabeceraCompactaVertical(
+                        estado = estado,
+                        onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
+                        onAbrirTransferencia = onAbrirTransferencia,
+                    )
+                    AreaPrincipalBiblioteca(
+                        estado = estado,
+                        columnas = 2,
+                        esHorizontal = false,
+                        onBusqueda = { viewModel.actualizarBusqueda(it) },
+                        onAbrirCuaderno = { cuaderno ->
+                            if (cuaderno.esRemoto && cuaderno.notaRemota != null) {
+                                modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
+                            } else {
+                                onAbrirCuaderno(cuaderno.id)
+                            }
+                        },
+                        onOpcionesCuaderno = { cuaderno ->
+                            if (!cuaderno.esRemoto) {
+                                modalActivo = ModalBiblioteca.OpcionesCuaderno(cuaderno)
+                            } else if (cuaderno.notaRemota != null) {
+                                modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
+                            }
+                        },
+                        onNuevoCuaderno = { modalActivo = ModalBiblioteca.NuevoCuaderno },
+                        onCerrarMensaje = { viewModel.limpiarMensaje() },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
             }
         }
+
+        // Capa de modales Apple Glass (26dp blur real, RoundedCornerShape(20.dp))
+        AnimatedVisibility(
+            visible = modalActivo != null,
+            enter = menuIn(),
+            exit = menuOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (c.esOscuro) 0.48f else 0.24f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { modalActivo = null },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (val m = modalActivo) {
+                    ModalBiblioteca.NuevoCuaderno -> ModalNuevoCuaderno(
+                        hazeState = hazeState,
+                        materias = estado.materias.filter { it.id != "Todas" },
+                        materiaInicialId = estado.materiaSeleccionada,
+                        onCrear = { titulo, materia, dimensiones, estilo ->
+                            modalActivo = null
+                            viewModel.crearCuaderno(
+                                titulo = titulo,
+                                materia = materia,
+                                dimensiones = dimensiones,
+                                estiloPapel = estilo,
+                                onCreado = onAbrirCuaderno,
+                            )
+                        },
+                        onImportarPdf = { titulo, materia ->
+                            tituloParaImportPdf = titulo.trim().takeIf { it.isNotEmpty() }
+                            materiaParaImportPdf = materia
+                            selectorPdf.launch(arrayOf("application/pdf"))
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    is ModalBiblioteca.OpcionesCuaderno -> ModalOpcionesCuaderno(
+                        hazeState = hazeState,
+                        cuaderno = m.cuaderno,
+                        materias = estado.materias.filter { it.id != "Todas" },
+                        onRenombrar = { nuevoTitulo ->
+                            viewModel.renombrarCuaderno(m.cuaderno.id, nuevoTitulo)
+                            modalActivo = null
+                        },
+                        onCambiarMateria = { nuevaMat ->
+                            viewModel.cambiarMateriaCuaderno(m.cuaderno.id, nuevaMat)
+                            modalActivo = null
+                        },
+                        onSincronizar = {
+                            modalActivo = null
+                            viewModel.sincronizarCuaderno(m.cuaderno.id)
+                        },
+                        onEliminar = {
+                            viewModel.eliminarCuaderno(m.cuaderno.id)
+                            modalActivo = null
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    is ModalBiblioteca.AccionesRemoto -> ModalAccionesRemotoPc(
+                        hazeState = hazeState,
+                        nota = m.nota,
+                        onImportarParaAnotar = {
+                            modalActivo = null
+                            viewModel.importarNotaRemota(m.nota, onImportado = onAbrirCuaderno)
+                        },
+                        onDescargarYAbrir = {
+                            modalActivo = null
+                            viewModel.descargarNotaRemotaParaAbrir(m.nota) { archivo ->
+                                abrirArchivoExterno(contexto, archivo)
+                            }
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    null -> Unit
+                }
+            }
+        }
+    }
+}
+
+private fun abrirArchivoExterno(contexto: android.content.Context, archivo: File) {
+    try {
+        val uri = FileProvider.getUriForFile(
+            contexto,
+            "${contexto.packageName}.archivos",
+            archivo,
+        )
+        val ext = archivo.extension.lowercase(Locale.ROOT)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (ext == "pdf") "application/pdf" else "*/*"
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        contexto.startActivity(Intent.createChooser(intent, archivo.name))
+    } catch (_: Exception) {
+        // Sin visor externo instalado para ese tipo
     }
 }
 
@@ -158,7 +362,6 @@ private fun SidebarBiblioteca(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Cabecera «Apuntes» + punto verde #2E9E6B
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -175,7 +378,6 @@ private fun SidebarBiblioteca(
                     )
                 }
 
-                // Lista MATERIAS
                 Column(modifier = Modifier.weight(1f)) {
                     TextoCalmo(
                         texto = "MATERIAS",
@@ -200,7 +402,6 @@ private fun SidebarBiblioteca(
 
             Spacer(Modifier.height(10.dp))
 
-            // Tarjeta inferior fija: PC + Drive · Online / Portapapeles activo
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -233,7 +434,13 @@ private fun SidebarBiblioteca(
                         )
                     }
                     TextoCalmo(
-                        texto = if (estado.enLinea) "Online" else "Local",
+                        texto = if (estado.hostPcConectado != null) {
+                            "Online"
+                        } else if (estado.enLinea) {
+                            "Listo"
+                        } else {
+                            "Local"
+                        },
                         estilo = TipografiaPapelCalmo.badge10(
                             if (estado.enLinea) c.verdeOk else c.muted,
                         ),
@@ -251,7 +458,6 @@ private fun SidebarBiblioteca(
             }
         }
 
-        // Borde derecho 1dp border
         Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(c.border))
     }
 }
@@ -351,7 +557,7 @@ private fun CabeceraCompactaVertical(
                     estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.Medium),
                 )
                 TextoCalmo(
-                    texto = if (estado.enLinea) "Online" else "Local",
+                    texto = if (estado.hostPcConectado != null) "Online" else if (estado.enLinea) "Listo" else "Local",
                     estilo = TipografiaPapelCalmo.badge10(
                         if (estado.enLinea) c.verdeOk else c.muted,
                     ),
@@ -406,13 +612,14 @@ private fun AreaPrincipalBiblioteca(
     columnas: Int,
     esHorizontal: Boolean,
     onBusqueda: (String) -> Unit,
-    onAbrirCuaderno: (String) -> Unit,
+    onAbrirCuaderno: (CuadernoUi) -> Unit,
+    onOpcionesCuaderno: (CuadernoUi) -> Unit,
     onNuevoCuaderno: () -> Unit,
+    onCerrarMensaje: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalPapelCalmo.current
     val interaccionNuevo = remember { MutableInteractionSource() }
-    val filtrados = estado.cuadernosFiltrados
 
     Column(
         modifier = modifier
@@ -420,7 +627,6 @@ private fun AreaPrincipalBiblioteca(
             .then(if (esHorizontal) Modifier.statusBarsPadding() else Modifier)
             .navigationBarsPadding(),
     ) {
-        // Cabecera principal (padding 14dp 20dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -439,7 +645,7 @@ private fun AreaPrincipalBiblioteca(
                     maxLines = 1,
                 )
                 TextoCalmo(
-                    texto = "Toca cualquier cuaderno para abrir el editor",
+                    texto = "Toca para abrir · mantén pulsado para renombrar o mover",
                     estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
                     maxLines = 1,
                 )
@@ -451,7 +657,6 @@ private fun AreaPrincipalBiblioteca(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Buscador redondeado (12dp)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -488,7 +693,6 @@ private fun AreaPrincipalBiblioteca(
                     }
                 }
 
-                // Botón + Nuevo (accent)
                 Row(
                     modifier = Modifier
                         .applePressScale(interaccionNuevo)
@@ -512,16 +716,72 @@ private fun AreaPrincipalBiblioteca(
             }
         }
 
-        // Cuadrícula de tarjetas (3 cols horizontal, 2 cols vertical, gap 14dp)
-        if (filtrados.isEmpty()) {
+        val mensaje = estado.mensajeEstado
+        if (!mensaje.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.card)
+                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo(
+                    texto = mensaje,
+                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onCerrarMensaje),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 11.dp)
+                }
+            }
+        }
+
+        if (estado.cuadernos.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                TextoCalmo(
-                    texto = "Sin cuadernos para este filtro.",
-                    estilo = TipografiaPapelCalmo.cuerpo12(c.muted),
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TextoCalmo(
+                        texto = if (estado.consultaBusqueda.isNotBlank()) {
+                            "Sin apuntes para «${estado.consultaBusqueda.trim()}»."
+                        } else {
+                            "Todavía no hay cuadernos aquí."
+                        },
+                        estilo = TipografiaPapelCalmo.cuerpo12(c.muted),
+                    )
+                    if (estado.consultaBusqueda.isBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.accentSoft)
+                                .clickable(onClick = onNuevoCuaderno)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconoCalmo(IconosPapelCalmo.Plus, tint = c.accent, tamano = 14.dp)
+                            TextoCalmo(
+                                texto = "Crear primer cuaderno",
+                                estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.Medium),
+                            )
+                        }
+                    }
+                }
             }
         } else {
             LazyVerticalGrid(
@@ -531,10 +791,11 @@ private fun AreaPrincipalBiblioteca(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(filtrados, key = { it.id }) { cuaderno ->
+                items(estado.cuadernos, key = { it.id }) { cuaderno ->
                     TarjetaCuaderno(
                         cuaderno = cuaderno,
-                        onClick = { onAbrirCuaderno(cuaderno.id) },
+                        onClick = { onAbrirCuaderno(cuaderno) },
+                        onLongClick = { onOpcionesCuaderno(cuaderno) },
                     )
                 }
             }
@@ -542,13 +803,33 @@ private fun AreaPrincipalBiblioteca(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TarjetaCuaderno(
     cuaderno: CuadernoUi,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     val interaccion = remember { MutableInteractionSource() }
+
+    var previewBitmap by remember(cuaderno.rutaPreview, cuaderno.modificadoMs) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    LaunchedEffect(cuaderno.rutaPreview, cuaderno.modificadoMs) {
+        previewBitmap = if (cuaderno.rutaPreview.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val f = File(cuaderno.rutaPreview)
+                    if (f.isFile) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -557,23 +838,33 @@ private fun TarjetaCuaderno(
             .clip(RoundedCornerShape(16.dp))
             .background(c.card)
             .border(1.dp, c.border, RoundedCornerShape(16.dp))
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaccion,
                 indication = null,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
     ) {
-        // Cabecera 3:2 con miniatura + píldora de formato en (top=8dp, start=8dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 2f),
         ) {
-            MiniaturaVectorial(
-                tipo = cuaderno.miniatura,
-                colores = c,
-                modifier = Modifier.fillMaxSize(),
-            )
+            val bmp = previewBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = cuaderno.titulo,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().background(c.paper),
+                )
+            } else {
+                MiniaturaVectorial(
+                    tipo = cuaderno.miniatura,
+                    colores = c,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -591,10 +882,8 @@ private fun TarjetaCuaderno(
             }
         }
 
-        // Borde inferior hairline de la miniatura
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
 
-        // Cuerpo de tarjeta (padding 12dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -617,8 +906,13 @@ private fun TarjetaCuaderno(
                             .clip(CircleShape)
                             .background(cuaderno.color),
                     )
+                    val sufijoPag = if (cuaderno.esRemoto && cuaderno.notaRemota != null) {
+                        "${cuaderno.notaRemota.kb} KB"
+                    } else {
+                        "${cuaderno.paginas} p."
+                    }
                     TextoCalmo(
-                        texto = "${cuaderno.materiaCortaVisible} · ${cuaderno.paginas} p.",
+                        texto = "${cuaderno.materiaCortaVisible} · $sufijoPag",
                         estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
                         maxLines = 1,
                     )
@@ -641,6 +935,629 @@ private fun TarjetaCuaderno(
                 )
             }
         }
+    }
+}
+
+// =============================================================================
+// MODALES PAPEL CALMO (Apple Glass 26dp blur · RoundedCornerShape(20.dp))
+// =============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModalNuevoCuaderno(
+    hazeState: HazeState,
+    materias: List<MateriaUi>,
+    materiaInicialId: String,
+    onCrear: (String, MateriaUi?, com.conexion.apuntes.documento.DimensionesPagina, EstiloFondoSolido) -> Unit,
+    onImportarPdf: (String, MateriaUi?) -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    var titulo by remember { mutableStateOf("") }
+    var materiaSel by remember(materias, materiaInicialId) {
+        mutableStateOf(
+            materias.firstOrNull { it.id == materiaInicialId } ?: materias.firstOrNull()
+        )
+    }
+    var presetSel by remember { mutableStateOf<TamanoHojaPreset?>(TamanoHojaPreset.A4) }
+    var orientacion by remember { mutableStateOf(OrientacionPagina.VERTICAL) }
+    var anchoCustom by remember { mutableStateOf("210") }
+    var altoCustom by remember { mutableStateOf("297") }
+    var unidadCustom by remember { mutableStateOf(UnidadMedida.MM) }
+    var estiloPapel by remember { mutableStateOf(EstiloFondoSolido.GRAPH) }
+    var errorDim by remember { mutableStateOf<String?>(null) }
+
+    val plantillas = remember {
+        listOf(
+            EstiloFondoSolido.GRAPH,
+            EstiloFondoSolido.LINED,
+            EstiloFondoSolido.RULED,
+            EstiloFondoSolido.DOTTED,
+            EstiloFondoSolido.PLAIN,
+            EstiloFondoSolido.ISODOTTED,
+            EstiloFondoSolido.ISOGRAPH,
+            EstiloFondoSolido.STAVES,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .padding(20.dp)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Nuevo cuaderno", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+            }
+        }
+
+        // Título
+        CampoBibliotecaCalmo(
+            etiqueta = "Título",
+            valor = titulo,
+            placeholder = "Ej. Integrales impropias",
+            onCambio = { titulo = it },
+        )
+
+        // Materia
+        if (materias.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextoCalmo("MATERIA", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    materias.forEach { mat ->
+                        val act = materiaSel?.id == mat.id
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (act) c.accentSoft else c.paperAlt)
+                                .border(
+                                    1.dp,
+                                    if (act) c.accent.copy(alpha = 0.45f) else c.border,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable { materiaSel = mat }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(mat.color))
+                            TextoCalmo(
+                                texto = mat.cortoVisible,
+                                estilo = TipografiaPapelCalmo.subtitulo11(
+                                    color = if (act) c.accent else c.ink,
+                                    peso = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tamaño de hoja (A1..A5, Carta, Legal, Personalizado) + Orientación
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo("TAMAÑO DE HOJA", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.rowHover)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    OrientacionPagina.entries.forEach { ori ->
+                        val act = orientacion == ori
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (act) c.card else Color.Transparent)
+                                .clickable { orientacion = ori }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            TextoCalmo(
+                                texto = ori.etiqueta,
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    color = if (act) c.ink else c.muted,
+                                    peso = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TamanoHojaPreset.entries.forEach { preset ->
+                    val act = presetSel == preset
+                    ChipOpcionCalmo(
+                        texto = preset.etiquetaCorta,
+                        activo = act,
+                        onClick = {
+                            presetSel = preset
+                            errorDim = null
+                        },
+                    )
+                }
+                ChipOpcionCalmo(
+                    texto = "Personalizado",
+                    activo = presetSel == null,
+                    onClick = {
+                        presetSel = null
+                        errorDim = null
+                    },
+                )
+            }
+
+            if (presetSel == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    CampoBibliotecaCalmo(
+                        etiqueta = "Ancho (${unidadCustom.etiqueta})",
+                        valor = anchoCustom,
+                        placeholder = "210",
+                        numerico = true,
+                        onCambio = {
+                            anchoCustom = it
+                            errorDim = null
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    CampoBibliotecaCalmo(
+                        etiqueta = "Alto (${unidadCustom.etiqueta})",
+                        valor = altoCustom,
+                        placeholder = "297",
+                        numerico = true,
+                        onCambio = {
+                            altoCustom = it
+                            errorDim = null
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.rowHover)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        UnidadMedida.entries.forEach { u ->
+                            val act = unidadCustom == u
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (act) c.card else Color.Transparent)
+                                    .clickable {
+                                        unidadCustom = u
+                                        errorDim = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                            ) {
+                                TextoCalmo(
+                                    texto = u.etiqueta,
+                                    estilo = TipografiaPapelCalmo.badge10(
+                                        color = if (act) c.ink else c.muted,
+                                        peso = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!errorDim.isNullOrBlank()) {
+                TextoCalmo(errorDim!!, TipografiaPapelCalmo.subtitulo11(c.peligro))
+            }
+        }
+
+        // Plantilla inicial
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextoCalmo("PLANTILLA INICIAL", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                plantillas.forEach { est ->
+                    ChipOpcionCalmo(
+                        texto = est.nombreUi,
+                        activo = estiloPapel == est,
+                        onClick = { estiloPapel = est },
+                    )
+                }
+            }
+        }
+
+        // Botones de acción
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonModalCalmo(
+                texto = "Importar PDF",
+                fondo = c.paperAlt,
+                textoColor = c.ink,
+                onClick = { onImportarPdf(titulo, materiaSel) },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotonModalCalmo(
+                    texto = "Cancelar",
+                    fondo = c.rowHover,
+                    textoColor = c.muted,
+                    onClick = onCerrar,
+                )
+                BotonModalCalmo(
+                    texto = "Crear cuaderno",
+                    fondo = c.accent,
+                    textoColor = Color.White,
+                    peso = FontWeight.Medium,
+                    onClick = {
+                        val dim = if (presetSel != null) {
+                            presetSel!!.dimensiones(orientacion)
+                        } else {
+                            val w = anchoCustom.replace(',', '.').toFloatOrNull()
+                            val h = altoCustom.replace(',', '.').toFloatOrNull()
+                            if (w == null || h == null || w <= 0f || h <= 0f) {
+                                errorDim = "Introduce ancho y alto válidos mayores que 0"
+                                return@BotonModalCalmo
+                            }
+                            try {
+                                TamanoHojaPreset.personalizado(w, h, unidadCustom, orientacion)
+                            } catch (e: IllegalArgumentException) {
+                                errorDim = e.message ?: "Tamaño fuera de rango"
+                                return@BotonModalCalmo
+                            }
+                        }
+                        onCrear(titulo, materiaSel, dim, estiloPapel)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModalOpcionesCuaderno(
+    hazeState: HazeState,
+    cuaderno: CuadernoUi,
+    materias: List<MateriaUi>,
+    onRenombrar: (String) -> Unit,
+    onCambiarMateria: (MateriaUi) -> Unit,
+    onSincronizar: () -> Unit,
+    onEliminar: () -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    var tituloEditado by remember(cuaderno.id) { mutableStateOf(cuaderno.titulo) }
+    var confirmarBorrado by remember(cuaderno.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 440.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Opciones del cuaderno", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            CampoBibliotecaCalmo(
+                etiqueta = "Renombrar",
+                valor = tituloEditado,
+                placeholder = "Título del cuaderno",
+                onCambio = { tituloEditado = it },
+                modifier = Modifier.weight(1f),
+            )
+            BotonModalCalmo(
+                texto = "Guardar",
+                fondo = c.accentSoft,
+                textoColor = c.accent,
+                peso = FontWeight.Medium,
+                onClick = { onRenombrar(tituloEditado) },
+            )
+        }
+
+        if (materias.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextoCalmo("MOVER A MATERIA", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    materias.forEach { mat ->
+                        val act = cuaderno.materiaNombre.equals(mat.nombreCompleto, ignoreCase = true) ||
+                            cuaderno.materiaCodigo.equals(mat.codigoCorto, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (act) c.accentSoft else c.paperAlt)
+                                .border(
+                                    1.dp,
+                                    if (act) c.accent.copy(alpha = 0.45f) else c.border,
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable { onCambiarMateria(mat) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(mat.color))
+                            TextoCalmo(
+                                texto = mat.cortoVisible,
+                                estilo = TipografiaPapelCalmo.subtitulo11(
+                                    color = if (act) c.accent else c.ink,
+                                    peso = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
+
+        BotonModalCalmo(
+            texto = "Sincronizar ahora (.xopp + PDF)",
+            fondo = c.accent,
+            textoColor = Color.White,
+            peso = FontWeight.Medium,
+            onClick = onSincronizar,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!confirmarBorrado) {
+                BotonModalCalmo(
+                    texto = "Eliminar cuaderno",
+                    fondo = c.peligroSuave,
+                    textoColor = c.peligro,
+                    peso = FontWeight.Medium,
+                    onClick = { confirmarBorrado = true },
+                )
+            } else {
+                BotonModalCalmo(
+                    texto = "Confirmar eliminación",
+                    fondo = c.peligro,
+                    textoColor = Color.White,
+                    peso = FontWeight.Medium,
+                    onClick = onEliminar,
+                )
+            }
+            BotonModalCalmo(
+                texto = "Cerrar",
+                fondo = c.rowHover,
+                textoColor = c.ink,
+                onClick = onCerrar,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModalAccionesRemotoPc(
+    hazeState: HazeState,
+    nota: NotaRemotaPc,
+    onImportarParaAnotar: () -> Unit,
+    onDescargarYAbrir: () -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Apunte en PC (Wi-Fi)", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.paperAlt)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextoCalmo(nota.titulo, TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold), maxLines = 2)
+            TextoCalmo(
+                texto = "${nota.materia} · ${nota.tipo.uppercase(Locale.ROOT)} · ${nota.kb} KB · ${nota.fecha.take(10)}",
+                estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+            )
+            TextoCalmo(
+                texto = "Servidor: ${nota.hostPc}",
+                estilo = TipografiaPapelCalmo.badge10(c.muted, FontWeight.Normal),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BotonModalCalmo(
+                texto = "Descargar y abrir",
+                fondo = c.paperAlt,
+                textoColor = c.ink,
+                onClick = onDescargarYAbrir,
+                modifier = Modifier.weight(1f),
+            )
+            BotonModalCalmo(
+                texto = "Importar para anotar",
+                fondo = c.accent,
+                textoColor = Color.White,
+                peso = FontWeight.Medium,
+                onClick = onImportarParaAnotar,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChipOpcionCalmo(
+    texto: String,
+    activo: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (activo) c.accentSoft else c.paperAlt)
+            .border(
+                1.dp,
+                if (activo) c.accent.copy(alpha = 0.45f) else c.border,
+                RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        TextoCalmo(
+            texto = texto,
+            estilo = TipografiaPapelCalmo.subtitulo11(
+                color = if (activo) c.accent else c.ink,
+                peso = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun CampoBibliotecaCalmo(
+    etiqueta: String,
+    valor: String,
+    placeholder: String,
+    onCambio: (String) -> Unit,
+    numerico: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val c = LocalPapelCalmo.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextoCalmo(etiqueta, TipografiaPapelCalmo.subtitulo11(c.muted, FontWeight.Medium))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.paperAlt)
+                .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+        ) {
+            if (valor.isEmpty()) {
+                TextoCalmo(placeholder, TipografiaPapelCalmo.cuerpo12(c.muted))
+            }
+            BasicTextField(
+                value = valor,
+                onValueChange = onCambio,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (numerico) KeyboardType.Decimal else KeyboardType.Text,
+                ),
+                textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotonModalCalmo(
+    texto: String,
+    fondo: Color,
+    textoColor: Color,
+    peso: FontWeight = FontWeight.Normal,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val inter = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .applePressScale(inter)
+            .clip(RoundedCornerShape(12.dp))
+            .background(fondo)
+            .clickable(interactionSource = inter, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextoCalmo(texto, TipografiaPapelCalmo.cuerpo12(textoColor, peso), maxLines = 1)
     }
 }
 
@@ -672,7 +1589,7 @@ private fun BadgeEstadoCuaderno(
 
 /**
  * Miniatura vectorial fiel 1:1 a `renderThumbSvg` de diseno/maqueta_papel_calmo.html
- * (viewBox 180×120 escalado exactamente al contenedor 3:2).
+ * (viewBox 180×120 escalado exactamente al contenedor 3:2) usada como respaldo.
  */
 @Composable
 private fun MiniaturaVectorial(

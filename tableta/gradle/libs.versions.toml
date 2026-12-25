@@ -10,6 +10,8 @@ graphics-core = "1.0.4"
 ink = "1.0.0"
 coroutines = "1.10.2"
 junit = "4.13.2"
+kxml2 = "2.3.0"
+json = "20240303"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
@@ -28,6 +30,8 @@ ink-strokes = { group = "androidx.ink", name = "ink-strokes", version.ref = "ink
 ink-rendering = { group = "androidx.ink", name = "ink-rendering", version.ref = "ink" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+kxml2 = { group = "net.sf.kxml", name = "kxml2", version.ref = "kxml2" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

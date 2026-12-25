@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Mis apuntes</title>
+<link rel="stylesheet" href="/visor.css">
+</head>
+<body>
+
+<header>
+  <div class="marca">
+    <span class="punto"></span>
+    <h1>Mis apuntes</h1>
+    <span id="contador" class="contador"></span>
+  </div>
+  <div class="buscador">
+    <input id="q" type="search" placeholder="Buscar por titulo, materia, etiqueta..."
+           autocomplete="off" enterkeyhint="search">
+    <button id="limpiar" type="button" aria-label="Limpiar" hidden>&times;</button>
+  </div>
+  <nav id="materias" class="materias"></nav>
+</header>
+
+<section id="papel" class="papel" hidden>
+  <div class="papel-cabecera">
+    <strong>Portapapeles</strong>
+    <span id="p-origen" class="papel-origen"></span>
+  </div>
+  <textarea id="p-texto" rows="2" spellcheck="false"
+            placeholder="Lo que copies en la PC sale aqui. Para el otro sentido: pega algo y toca Enviar."></textarea>
+  <div class="papel-acciones">
+    <button id="p-copiar" class="boton primario" type="button">Copiar</button>
+    <button id="p-enviar" class="boton" type="button">Enviar a la PC</button>
+    <span id="p-aviso" class="papel-aviso"></span>
+  </div>
+</section>
+
+<main id="resultados" class="rejilla" aria-live="polite"></main>
+
+<p id="vacio" class="vacio" hidden></p>
+
+<dialog id="visor">
+  <div class="visor-barra">
+    <div>
+      <strong id="v-titulo"></strong>
+      <small id="v-meta"></small>
+    </div>
+    <div class="visor-acciones">
+      <a id="v-descargar" class="boton" download>Descargar</a>
+      <button id="v-cerrar" class="boton" type="button">Cerrar</button>
+    </div>
+  </div>
+  <div id="v-cuerpo" class="visor-cuerpo"></div>
+  <form class="etiquetador" id="v-form">
+    <input id="v-etiquetas" placeholder="etiquetas separadas por comas (examen, formulario...)">
+    <button class="boton primario" type="submit">Guardar</button>
+    <span id="v-guardado" class="guardado" hidden>Guardado</span>
+  </form>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let estado = { q: "", materia: "", notas: [], actual: null };
+
+const ICONOS = { pdf: "PDF", imagen: "IMG", audio: "AUD", texto: "TXT", documento: "DOC", otro: "ARC" };
+
+function fechaLarga(iso) {
+  const [a, m, d] = iso.split("-").map(Number);
+  return new Date(a, m - 1, d).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function tarjeta(n) {
+  const el = document.createElement("article");
+  el.className = "tarjeta";
+  el.tabIndex = 0;
+  el.dataset.id = n.id;
+  const esImagen = n.tipo === "imagen";
+  el.innerHTML = `
+    <div class="miniatura ${esImagen ? "con-foto" : ""}">
+      ${esImagen ? `<img loading="lazy" src="/archivo/${n.id}" alt="">`
+                 : `<span class="ext">${ICONOS[n.tipo] || "ARC"}</span>`}
+    </div>
+    <div class="cuerpo">
+      <span class="chip">${n.materia}</span>
+      <h2>${n.titulo}</h2>
+      <p class="meta">${fechaLarga(n.fecha)} · ${n.kb} KB</p>
+      ${n.extracto ? `<p class="extracto">${n.extracto}</p>` : ""}
+      ${n.etiquetas.length ? `<p class="etiquetas">${n.etiquetas.map(e => `#${e}`).join(" ")}</p>` : ""}
+    </div>`;
+  const abrir = () => abrirNota(n);
+  el.addEventListener("click", abrir);
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") abrir(); });
+  return el;
+}
+
+function abrirNota(n) {
+  estado.actual = n;
+  $("#v-titulo").textContent = n.titulo;
+  $("#v-meta").textContent = `${n.materia} · ${fechaLarga(n.fecha)}`;
+  $("#v-descargar").href = `/archivo/${n.id}?descargar=1`;
+  $("#v-etiquetas").value = n.etiquetas.join(", ");
+  $("#v-guardado").hidden = true;
+
+  const cuerpo = $("#v-cuerpo");
+  const url = `/archivo/${n.id}`;
+  if (n.tipo === "imagen") cuerpo.innerHTML = `<img src="${url}" alt="${n.titulo}">`;
+  else if (n.tipo === "audio") cuerpo.innerHTML = `<audio controls src="${url}"></audio>`;
+  else if (n.tipo === "pdf" || n.tipo === "texto") cuerpo.innerHTML = `<iframe src="${url}"></iframe>`;
+  else cuerpo.innerHTML = `<p class="aviso">Este formato no se previsualiza. Usa Descargar.</p>`;
+  $("#visor").showModal();
+}
+
+async function cargar() {
+  const p = new URLSearchParams({ q: estado.q, materia: estado.materia });
+  const notas = await (await fetch(`/api/buscar?${p}`)).json();
+  estado.notas = notas;
+  const cont = $("#resultados");
+  cont.replaceChildren(...notas.map(tarjeta));
+  $("#contador").textContent = notas.length ? `${notas.length}` : "";
+  const vacio = $("#vacio");
+  vacio.hidden = notas.length > 0;
+  vacio.textContent = estado.q
+    ? `Nada coincide con "${estado.q}".`
+    : "Todavia no hay apuntes. Suelta un PDF o una foto en la carpeta Entrada de Drive.";
+}
+
+async function cargarMaterias() {
+  const est = await (await fetch("/api/estado")).json();
+  const nav = $("#materias");
+  nav.replaceChildren();
+  const botones = [{ nombre: "Todo", n: est.total, valor: "" },
+                   ...est.materias.map(m => ({ ...m, valor: m.nombre }))];
+  for (const b of botones) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "filtro" + (b.valor === estado.materia ? " activo" : "");
+    btn.textContent = `${b.nombre} ${b.n}`;
+    btn.onclick = () => { estado.materia = b.valor; cargarMaterias(); cargar(); };
+    nav.append(btn);
+  }
+}
+
+let temporizador;
+$("#q").addEventListener("input", (e) => {
+  estado.q = e.target.value.trim();
+  $("#limpiar").hidden = !estado.q;
+  clearTimeout(temporizador);
+  temporizador = setTimeout(cargar, 180);
+});
+$("#limpiar").onclick = () => { $("#q").value = ""; estado.q = ""; $("#limpiar").hidden = true; cargar(); };
+$("#v-cerrar").onclick = () => $("#visor").close();
+$("#v-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const etiquetas = $("#v-etiquetas").value.split(",").map(s => s.trim()).filter(Boolean).join(",");
+  await fetch(`/api/nota/${estado.actual.id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ etiquetas }),
+  });
+  $("#v-guardado").hidden = false;
+  cargar();
+});
+
+// --- portapapeles compartido ---------------------------------------------
+// El navegador solo deja tocar el portapapeles por su cuenta en paginas
+// seguras (https o localhost), y aqui se entra por IP. Asi que copiar va por
+// execCommand sobre el propio cuadro, que sigue funcionando en http, y pegar
+// lo haces tu con el menu del sistema.
+let papelN = 0, papelEditando = false;
+
+function avisarPapel(texto) {
+  const el = $("#p-aviso");
+  el.textContent = texto;
+  clearTimeout(avisarPapel.t);
+  avisarPapel.t = setTimeout(() => { el.textContent = ""; }, 2600);
+}
+
+function pintarPapel(d) {
+  if (papelEditando) return;   // no pisar lo que se esta escribiendo
+  $("#p-texto").value = d.texto;
+  $("#p-origen").textContent = d.origen === "pc" ? "copiado en la PC"
+                                                 : "enviado desde aqui";
+}
+
+$("#p-texto").addEventListener("focus", () => { papelEditando = true; });
+$("#p-texto").addEventListener("blur", () => { papelEditando = false; });
+
+$("#p-copiar").onclick = async () => {
+  const caja = $("#p-texto");
+  caja.focus();
+  caja.setSelectionRange(0, caja.value.length);
+  let bien = false;
+  try { bien = document.execCommand("copy"); } catch (e) { bien = false; }
+  if (!bien && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(caja.value); bien = true; } catch (e) {}
+  }
+  avisarPapel(bien ? "Copiado: ya puedes pegarlo" : "Esta seleccionado: copialo a mano");
+};
+
+$("#p-enviar").onclick = async () => {
+  const texto = $("#p-texto").value;
+  if (!texto.trim()) return avisarPapel("No hay nada que enviar");
+  try {
+    const r = await fetch("/api/portapapeles", { method: "POST", body: texto });
+    avisarPapel(r.ok ? "Enviado: pegalo en la PC" : "No se pudo enviar");
+  } catch (e) { avisarPapel("Sin conexion con la PC"); }
+};
+
+async function escucharPapel() {
+  for (;;) {
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`/api/portapapeles?desde=${papelN}&espera=25`);
+      if (r.status === 404 || r.status === 401) return;  // apagado, o sin clave
+      $("#papel").hidden = false;
+      if (r.status === 200) {
+        const d = await r.json();
+        papelN = d.n;
+        pintarPapel(d);
+      }
+    } catch (e) {
+      // La PC se durmio o cambiaste de red: se reintenta sin prisa.
+    }
+    // Si la vuelta fue inmediata (un error, o un 204 que no espero), se frena
+    // aqui: sin esto seria un bucle de peticiones a toda velocidad.
+    const tardo = Date.now() - t0;
+    if (tardo < 1000) await new Promise(r => setTimeout(r, 1000 - tardo));
+  }
+}
+
+escucharPapel();
+cargarMaterias();
+cargar();
+setInterval(() => { if (!$("#visor").open) { cargarMaterias(); cargar(); } }, 30000);
+</script>
+</body>
+</html>

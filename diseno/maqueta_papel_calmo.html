@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Papel Calmo — Maqueta Oficial 1:1 (Honor Pad 9)</title>
+  <style>
+    /* =========================================================================
+       MAQUETA OFICIAL AUTOCONTENIDA (100% OFFLINE — CERO DEPENDENCIAS EXTERNAS)
+       Referencia visual 1:1 para la implementación Android (Honor Pad 9 · 12.1")
+       ========================================================================= */
+    :root {
+      --shell-bg: #0f1115;
+      --shell-card: #171a21;
+      --shell-border: #262b36;
+      --shell-fg: #eceef2;
+      --shell-muted: #949ba8;
+      --shell-accent: #007AFF;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--shell-bg);
+      color: var(--shell-fg);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { background: none; border: none; cursor: pointer; }
+
+    .page { max-width: 1220px; margin: 0 auto; padding: 20px 24px 36px; display: flex; flex-direction: column; gap: 16px; }
+    .header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--shell-border); }
+    .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--shell-muted); margin-bottom: 4px; }
+    .badge-pill { padding: 2px 10px; border-radius: 999px; background: var(--shell-card); border: 1px solid var(--shell-border); font-weight: 500; }
+    h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+    .subtitle { font-size: 13px; color: var(--shell-muted); max-width: 760px; margin-top: 4px; line-height: 1.5; }
+    .subtitle strong { color: var(--shell-fg); }
+
+    .controls-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+    .seg-group { display: inline-flex; padding: 4px; border-radius: 10px; background: var(--shell-card); border: 1px solid var(--shell-border); gap: 2px; }
+    .seg-btn { padding: 6px 12px; border-radius: 7px; font-weight: 500; color: var(--shell-muted); transition: all 0.15s ease; }
+    .seg-btn:hover { color: var(--shell-fg); }
+    .seg-btn.active { background: var(--shell-accent); color: #fff; }
+    .quick-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .q-btn { padding: 6px 11px; border-radius: 8px; background: var(--shell-card); border: 1px solid var(--shell-border); color: var(--shell-fg); font-size: 12px; transition: border-color 0.15s ease; }
+    .q-btn:hover { border-color: var(--shell-accent); }
+    .q-btn.muted { color: var(--shell-muted); }
+
+    /* MARCO HONOR PAD 9 (12.1", 16:10) */
+    .stage { display: flex; justify-content: center; padding: 4px 0; }
+    .tablet-bezel {
+      width: 100%;
+      max-width: 1050px;
+      border-radius: 26px;
+      padding: 11px;
+      background: #17181b;
+      position: relative;
+      user-select: none;
+      box-shadow: 0 28px 65px -18px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.08) inset;
+      transition: max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .tablet-bezel.portrait { max-width: 560px; }
+    .tablet-cam { width: 8px; height: 8px; border-radius: 999px; background: #2a2c32; position: absolute; top: 3px; left: 50%; transform: translateX(-50%); }
+    .tablet-screen {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 17px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .tablet-bezel.portrait .tablet-screen { aspect-ratio: 10 / 15.5; }
+
+    /* SUPERFICIES PAPEL CALMO (EXACTAS) */
+    .apple-glass-light {
+      background: rgba(255, 254, 252, 0.80);
+      backdrop-filter: blur(26px) saturate(160%);
+      -webkit-backdrop-filter: blur(26px) saturate(160%);
+      border: 1px solid rgba(28, 30, 34, 0.085);
+      box-shadow: 0 12px 32px -10px rgba(20,18,15,0.12), 0 2px 6px -1px rgba(20,18,15,0.05), 0 1px 0 rgba(255,255,255,0.75) inset;
+    }
+    .apple-glass-dark {
+      background: rgba(34, 36, 41, 0.82);
+      backdrop-filter: blur(26px) saturate(150%);
+      -webkit-backdrop-filter: blur(26px) saturate(150%);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 16px 40px -10px rgba(0,0,0,0.62), 0 2px 6px -1px rgba(0,0,0,0.35), 0 1px 0 rgba(255,255,255,0.06) inset;
+    }
+    .paper-light { box-shadow: 0 3px 20px -6px rgba(30,27,22,0.09), 0 0 0 0.5px rgba(30,27,22,0.07); }
+    .paper-dark { box-shadow: 0 8px 28px -6px rgba(0,0,0,0.55), 0 0 0 0.5px rgba(255,255,255,0.07); }
+
+    .tool-btn { transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease; display: flex; align-items: center; justify-content: center; }
+    .tool-btn:active { transform: scale(0.92); }
+    .bloom-in { animation: bloomIn 0.20s cubic-bezier(0.22, 1, 0.36, 1); }
+    @keyframes bloomIn { from { opacity: 0; transform: scale(0.92) translateY(5px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+    .menu-in { animation: menuIn 0.17s cubic-bezier(0.22, 1, 0.36, 1); transform-origin: top left; }
+    @keyframes menuIn { from { opacity: 0; transform: scale(0.95) translateY(-4px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
+    .ic { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+    .ic-sm { width: 14px; height: 14px; display: block; flex-shrink: 0; }
+    .ic-xs { width: 12px; height: 12px; display: block; flex-shrink: 0; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .no-scroll::-webkit-scrollbar { display: none; }
+    .no-scroll { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* EDITOR */
+    .editor-root { flex: 1; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+    .pill-bar { position: absolute; z-index: 20; border-radius: 999px; display: flex; align-items: center; }
+    .island-left { top: 14px; left: 14px; height: 40px; padding: 0 6px; gap: 2px; }
+    .island-right { top: 14px; right: 14px; height: 40px; padding: 0 6px; gap: 2px; }
+    .btn-32 { width: 32px; height: 32px; border-radius: 999px; }
+    .btn-36 { width: 36px; height: 36px; border-radius: 999px; position: relative; }
+    .v-div { width: 1px; height: 16px; margin: 0 2px; flex-shrink: 0; }
+    .v-div-lg { width: 1px; height: 20px; margin: 0 6px; flex-shrink: 0; }
+    .doc-trigger { height: 32px; padding: 0 10px; border-radius: 999px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+    .popover { position: absolute; z-index: 30; border-radius: 20px; font-size: 12px; }
+    .doc-row { padding: 6px 8px; border-radius: 13px; display: flex; align-items: center; gap: 10px; cursor: pointer; transition: background 0.14s ease; }
+    .doc-row .row-close { opacity: 0; transition: opacity 0.14s ease; width: 24px; height: 24px; border-radius: 999px; display: flex; align-items: center; justify-content: center; }
+    .doc-row:hover .row-close { opacity: 0.7; }
+    .doc-row .row-close:hover { opacity: 1 !important; }
+
+    .floating-toolbar { position: absolute; z-index: 20; border-radius: 999px; height: 48px; padding: 0 8px; display: flex; align-items: center; gap: 2px; }
+    .micro-pill { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 20; border-radius: 999px; height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 8px; transition: transform 0.15s ease; }
+    .micro-pill:hover { transform: translateX(-50%) scale(1.03); }
+    .paper-stage { flex: 1; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 56px 20px 18px; }
+    .paper-stage.pinned { padding-top: 112px; }
+    .paper-sheet { width: 100%; height: 100%; max-width: 850px; border-radius: 16px; overflow: hidden; position: relative; }
+    #note-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    .page-counter { position: absolute; bottom: 10px; left: 14px; font-size: 11px; opacity: 0.7; pointer-events: none; }
+
+    /* BIBLIOTECA (MAQUETA 1 EXACTA) */
+    .lib-root { flex: 1; display: flex; overflow: hidden; }
+    .lib-sidebar { width: 208px; flex-shrink: 0; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+    .tablet-bezel.portrait .lib-sidebar { display: none; }
+    .lib-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .lib-header { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .lib-search { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 12px; font-size: 12px; }
+    .lib-search input { background: transparent; border: none; outline: none; width: 150px; font-size: 12px; }
+    .lib-grid-wrap { flex: 1; overflow-y: auto; padding: 0 20px 20px; }
+    .lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .tablet-bezel.portrait .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .nb-card { text-align: left; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.16s ease; }
+    .nb-card:hover { transform: translateY(-2px); }
+    .nb-thumb { aspect-ratio: 3 / 2; width: 100%; position: relative; overflow: hidden; }
+    .nb-fmt { position: absolute; top: 8px; left: 8px; font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 999px; }
+    .nb-body { padding: 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; flex: 1; }
+
+    /* TRANSFERENCIA & PORTAPAPELES (MAQUETA 1 EXACTA) */
+    .sync-root { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .sync-header { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .sync-grid { flex: 1; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; }
+    .tablet-bezel.portrait .sync-grid { grid-template-columns: 1fr; }
+    .sync-card { border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .sync-row { padding: 12px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+
+    /* NOTAS INFERIORES */
+    .notes-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; font-size: 12px; }
+    @media (max-width: 820px) { .notes-grid { grid-template-columns: 1fr; } }
+    .note-box { padding: 14px 16px; border-radius: 12px; background: var(--shell-card); border: 1px solid var(--shell-border); line-height: 1.6; color: var(--shell-muted); }
+    .note-box strong.title { display: block; color: var(--shell-fg); margin-bottom: 4px; font-size: 12.5px; }
+    .note-box strong { color: var(--shell-fg); }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <div>
+        <div class="badges">
+          <span class="badge-pill">Referencia Visual Oficial 1:1 · Papel Calmo</span>
+          <span>Honor Pad 9 (12.1" · 16:10) · Honor Choice Pencil · Xournal++ 1.3.8</span>
+        </div>
+        <h1>Papel Calmo — Maqueta Oficial Autocontenida</h1>
+        <p class="subtitle">
+          Copia local 100% offline. <strong>Editor:</strong> Isla Apple superior izquierda, barra desplegable al mantener la punta quieta (~0.46 s), Regla/Escuadra/Compás con manijas directas (sin barras externas). <strong>Biblioteca</strong> y <strong>Transferencia/Portapapeles</strong> integrados en una sola app.
+        </p>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <div class="seg-group">
+          <button id="btn-theme-light" class="seg-btn" onclick="setTheme('light')">Papel Cálido</button>
+          <button id="btn-theme-dark" class="seg-btn" onclick="setTheme('dark')">Noche Mate</button>
+        </div>
+        <div class="seg-group">
+          <button id="btn-orient-land" class="seg-btn" onclick="setOrientation('landscape')">Horizontal</button>
+          <button id="btn-orient-port" class="seg-btn" onclick="setOrientation('portrait')">Vertical</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="controls-row">
+      <div class="seg-group">
+        <button id="tab-editor" class="seg-btn" onclick="setScreen('editor')">Editor (Lienzo)</button>
+        <button id="tab-library" class="seg-btn" onclick="setScreen('library')">Biblioteca Apuntes</button>
+        <button id="tab-sync" class="seg-btn" onclick="setScreen('sync')">Sincronización & Portapapeles</button>
+      </div>
+
+      <div id="editor-quick-bar" class="quick-group">
+        <button class="q-btn" onclick="demoSummonBar()">Invocar barra</button>
+        <button class="q-btn" onclick="setInstrument('ruler')">Regla recta</button>
+        <button class="q-btn" onclick="setInstrument('setsquare')">Escuadra</button>
+        <button class="q-btn" onclick="setInstrument('compass')">Compás</button>
+        <button class="q-btn muted" onclick="clearStrokes()">Limpiar trazos</button>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div id="tablet-shell" class="tablet-bezel">
+        <div class="tablet-cam"></div>
+        <div id="tablet-screen" class="tablet-screen"></div>
+      </div>
+    </div>
+
+    <section class="notes-grid">
+      <div class="note-box">
+        <strong class="title">Regla Recta (Xournal++ 1.3.8)</strong>
+        • <strong>Cuerpo:</strong> arrastra para mover.<br/>
+        • <strong>Manija circular ↻:</strong> gira suave sobre la propia regla (snap 15°).<br/>
+        • <strong>Extremos |:</strong> alarga o acorta la regla.<br/>
+        • <strong>Filo sup/inf:</strong> traza rectas imantadas con longitud en cm.
+      </div>
+      <div class="note-box">
+        <strong class="title">Escuadra (Setsquare)</strong>
+        • <strong>Cuerpo triangular:</strong> arrastra para mover.<br/>
+        • <strong>Manija circular ↻:</strong> rota alrededor del 0.<br/>
+        • <strong>Vértice inferior ↕:</strong> escala el tamaño.<br/>
+        • <strong>Hipotenusa:</strong> traza rectas imantadas + guía 90°.
+      </div>
+      <div class="note-box">
+        <strong class="title">Compás (Compass)</strong>
+        • <strong>Pin central ⊕:</strong> mueve el centro.<br/>
+        • <strong>Manija azul ↔:</strong> ajusta el radio exacto en cm.<br/>
+        • <strong>Borde punteado:</strong> pasa el lápiz sobre el aro para dibujar el arco o círculo real en vivo.
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const PALETTE = {
+      light: {
+        desk: '#EBE8E1', paper: '#FAF8F4', paperAlt: '#F3EFE7', grid: '#E4E0D8', margin: '#E5B5B5',
+        ink: '#1D1F24', muted: '#73767C', sidebar: '#F4F2EC', card: '#FCFBF8',
+        rowHover: 'rgba(29, 31, 36, 0.048)', border: 'rgba(29, 31, 36, 0.09)',
+        accent: '#007AFF', accentSoft: 'rgba(0, 122, 255, 0.11)',
+        glass: 'apple-glass-light', paperShadow: 'paper-light',
+        rulerFill: 'rgba(252, 250, 246, 0.78)', rulerStroke: 'rgba(29, 31, 36, 0.26)',
+        swatches: ['#1D1F24', '#007AFF', '#D9383A', '#2A8C55']
+      },
+      dark: {
+        desk: '#111214', paper: '#1B1C20', paperAlt: '#23252B', grid: '#282B32', margin: '#543539',
+        ink: '#EAE8E3', muted: '#8E929B', sidebar: '#16171B', card: '#212328',
+        rowHover: 'rgba(255, 255, 255, 0.06)', border: 'rgba(255, 255, 255, 0.09)',
+        accent: '#5AA9FF', accentSoft: 'rgba(90, 169, 255, 0.16)',
+        glass: 'apple-glass-dark', paperShadow: 'paper-dark',
+        rulerFill: 'rgba(42, 45, 52, 0.78)', rulerStroke: 'rgba(234, 232, 227, 0.30)',
+        swatches: ['#EAE8E3', '#5AA9FF', '#FF6961', '#65C486']
+      }
+    };
+
+    const SUBJECTS = [
+      { id: 'Todas', short: 'Todas', color: '#64748B', count: 14 },
+      { id: 'Cálculo II', short: 'Cálculo II', color: '#007AFF', count: 5 },
+      { id: 'Estructuras Discretas', short: 'Discretas', color: '#7D63D9', count: 3 },
+      { id: 'Estadística y Probabilidad', short: 'Estadística', color: '#309C74', count: 2 },
+      { id: 'Arquitectura de Computadores', short: 'Arquitectura', color: '#E07A38', count: 2 },
+      { id: 'Modelamiento e Integración de Sistemas', short: 'Modelado', color: '#C8567D', count: 1 },
+      { id: 'Sistemas Organizacionales', short: 'Organizacionales', color: '#4B8FA3', count: 1 }
+    ];
+
+    const NOTEBOOKS = [
+      { id: 'calc-1', title: 'Integrales impropias', subject: 'Cálculo II', shortSub: 'Cálculo II', color: '#007AFF', pages: 8, curPage: 3, format: '.xopp + PDF', shortFmt: '.xopp', status: 'Sincronizado', statusType: 'ok', paper: 'graph', previewType: 'calc', updated: 'Hace 12 min' },
+      { id: 'arqui-pdf', title: 'Guía 04 — Pipeline RISC-V', subject: 'Arquitectura de Computadores', shortSub: 'Arquitectura', color: '#E07A38', pages: 14, curPage: 5, format: 'PDF anotado', shortFmt: 'PDF', status: 'Sincronizado', statusType: 'ok', paper: 'pdf', previewType: 'pdf', updated: 'Ayer' },
+      { id: 'disc-1', title: 'Grafos y árboles generadores', subject: 'Estructuras Discretas', shortSub: 'Discretas', color: '#7D63D9', pages: 5, curPage: 2, format: '.xopp + PDF', shortFmt: '.xopp', status: 'En cola Drive', statusType: 'queue', paper: 'dotted', previewType: 'graph', updated: 'Hace 2 días' },
+      { id: 'est-1', title: 'Distribuciones continuas', subject: 'Estadística y Probabilidad', shortSub: 'Estadística', color: '#309C74', pages: 6, curPage: 1, format: '.xopp + PDF', shortFmt: '.xopp', status: 'Sincronizado', statusType: 'ok', paper: 'lined', previewType: 'calc', updated: '28 nov' },
+      { id: 'calc-2', title: 'Series de Taylor y convergencia', subject: 'Cálculo II', shortSub: 'Cálculo II', color: '#007AFF', pages: 11, curPage: 4, format: '.xopp + PDF', shortFmt: '.xopp', status: 'Editado en PC', statusType: 'pc', paper: 'graph', previewType: 'calc', updated: '24 nov' },
+      { id: 'mod-1', title: 'Diagramas de secuencia UML', subject: 'Modelamiento e Integración de Sistemas', shortSub: 'Modelado', color: '#C8567D', pages: 4, curPage: 1, format: 'Solo en PC', shortFmt: 'PC', status: 'En PC (Wi-Fi)', statusType: 'remote', paper: 'plain', previewType: 'calc', updated: '19 nov' }
+    ];
+
+    const state = {
+      screen: 'editor',
+      theme: 'light',
+      orientation: 'landscape',
+      toolbarPinned: false,
+      toolbarVisible: false,
+      toolbarPos: { x: 0, y: 0, mode: 'top' },
+      holdMs: 460,
+      activeDocId: 'calc-1',
+      openTabs: ['calc-1', 'arqui-pdf', 'disc-1'],
+      selectedSubject: 'Todas',
+      searchQuery: '',
+      activeTool: 'pen',
+      eraserMode: 'deleteStroke',
+      activeColor: '#1D1F24',
+      activeWidth: 0.85,
+      openPopover: null,
+      showAddDocsInMenu: false,
+      syncStatus: 'ok',
+      pastedCard: false,
+      instrument: 'ruler',
+      gridSnap: false,
+      angleSnap: true,
+      ruler: { cx: 410, cy: 320, angle: 0, len: 430, h: 48 },
+      setsquare: { cx: 430, cy: 310, angle: 0, base: 310, height: 155 },
+      compass: { cx: 410, cy: 300, radius: 105, handleAngle: -28 },
+      liveMeasure: null,
+      strokesByDoc: { 'calc-1': [], 'arqui-pdf': [], 'disc-1': [], 'est-1': [], 'calc-2': [], 'mod-1': [] }
+    };
+
+    const ICONS = {
+      back: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+      pen: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
+      highlighter: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>`,
+      eraser: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>`,
+      lasso: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/><circle cx="5" cy="16" r="2"/></svg>`,
+      ruler: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z"/><path d="m14.5 12.5 2-2"/><path d="m11.5 9.5 2-2"/><path d="m8.5 6.5 2-2"/><path d="m17.5 15.5 2-2"/></svg>`,
+      setsquare: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18L3 4v16Z"/><path d="M7 16h5.5L7 10.5V16Z"/></svg>`,
+      compass: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><path d="M10.8 6.7 5 21"/><path d="M13.2 6.7 19 21"/><path d="M6.5 15.5a9 9 0 0 0 11 0"/></svg>`,
+      shapes: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>`,
+      vspace: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/><path d="m12 3-3 3h6Z"/><path d="m12 21-3-3h6Z"/></svg>`,
+      plus: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
+      undo: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>`,
+      redo: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>`,
+      layers: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/></svg>`,
+      pin: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+      swap: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>`,
+      chevDown: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`,
+      close: `<svg class="ic-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+      check: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      search: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+      pc: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>`,
+      cloud: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
+      sync: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`
+    };
+
+    function getP() { return PALETTE[state.theme]; }
+    function getDoc(id = state.activeDocId) { return NOTEBOOKS.find(d => d.id === id) || NOTEBOOKS[0]; }
+    function setTheme(t) { state.theme = t; state.activeColor = getP().swatches[0]; render(); }
+    function setOrientation(o) { state.orientation = o; render(); }
+    function setScreen(s) { state.screen = s; state.openPopover = null; render(); }
+
+    function setInstrument(inst) {
+      state.instrument = state.instrument === inst ? null : inst;
+      state.openPopover = null;
+      if (state.instrument && !state.toolbarPinned) state.toolbarVisible = false;
+      state.screen = 'editor';
+      render();
+    }
+    function setToolbarPinned(pinned) {
+      state.toolbarPinned = pinned;
+      state.toolbarVisible = pinned;
+      state.openPopover = null;
+      if (pinned) state.toolbarPos = { x: 0, y: 0, mode: 'top' };
+      render();
+    }
+    function summonToolbarAt(pxX, pxY) {
+      const screen = document.getElementById('tablet-screen');
+      if (!screen) return;
+      const W = screen.clientWidth, H = screen.clientHeight;
+      const barW = Math.min(470, W - 28), barH = 50;
+      const left = Math.max(14, Math.min(W - barW - 14, pxX - barW / 2));
+      let top = pxY - barH - 22;
+      if (top < 64) top = Math.min(H - barH - 18, pxY + 24);
+      state.toolbarPos = { x: Math.round(left), y: Math.round(top), mode: 'floating' };
+      state.toolbarVisible = true;
+      state.openPopover = null;
+      render();
+    }
+    function demoSummonBar() {
+      state.screen = 'editor'; state.toolbarPinned = false; render();
+      const screen = document.getElementById('tablet-screen');
+      if (screen) summonToolbarAt(screen.clientWidth * 0.5, screen.clientHeight * 0.45);
+    }
+    function toggleBottomPill() {
+      if (state.toolbarVisible && state.toolbarPos.mode === 'bottom') state.toolbarVisible = false;
+      else { state.toolbarPos = { x: 0, y: 0, mode: 'bottom' }; state.toolbarVisible = true; }
+      state.openPopover = null; render();
+    }
+    function selectTool(tool) {
+      if (tool === 'rules') { state.openPopover = state.openPopover === 'rules' ? null : 'rules'; render(); return; }
+      if (state.activeTool === tool && ['pen', 'eraser', 'shapes', 'insert'].includes(tool)) {
+        state.openPopover = state.openPopover === tool ? null : tool;
+      } else {
+        state.activeTool = tool;
+        state.openPopover = ['shapes', 'insert'].includes(tool) ? tool : null;
+      }
+      render();
+    }
+    function setColor(hex) { state.activeColor = hex; if (state.activeTool === 'eraser') state.activeTool = 'pen'; render(); }
+    function setWidth(w) { state.activeWidth = w; if (state.activeTool === 'eraser') state.activeTool = 'pen'; render(); }
+    function switchTab(id) {
+      state.activeDocId = id;
+      if (!state.openTabs.includes(id)) state.openTabs.push(id);
+      state.openPopover = null; state.showAddDocsInMenu = false; state.screen = 'editor'; render();
+    }
+    function swapPreviousDoc() {
+      const idx = state.openTabs.indexOf(state.activeDocId);
+      if (state.openTabs.length > 1) switchTab(state.openTabs[(idx + 1) % state.openTabs.length]);
+    }
+    function closeTab(id, e) {
+      if (e) e.stopPropagation();
+      if (state.openTabs.length <= 1) return;
+      state.openTabs = state.openTabs.filter(t => t !== id);
+      if (state.activeDocId === id) state.activeDocId = state.openTabs[0];
+      render();
+    }
+    function pasteFromPc() { state.pastedCard = true; state.openPopover = null; state.screen = 'editor'; render(); }
+    function undoStroke() { const l = state.strokesByDoc[state.activeDocId]; if (l && l.length) { l.pop(); drawCanvas(); } }
+    function clearStrokes() { state.strokesByDoc[state.activeDocId] = []; state.pastedCard = false; drawCanvas(); }
+    function triggerSync() { state.syncStatus = 'syncing'; render(); setTimeout(() => { state.syncStatus = 'ok'; render(); }, 750); }
+
+    // GEOMETRÍA DIRECTA SOBRE INSTRUMENTOS (XOURNAL++ 1.3.8)
+    function toLocal(pt, cx, cy, angleDeg) {
+      const rad = (angleDeg * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      const dx = pt.x - cx, dy = pt.y - cy;
+      return { lx: dx * cos + dy * sin, ly: -dx * sin + dy * cos, cos, sin };
+    }
+    function snapAngle(deg) {
+      if (!state.angleSnap) return Math.round(deg);
+      for (let t = -180; t <= 180; t += 15) if (Math.abs(deg - t) < 3.8) return t;
+      return Math.round(deg);
+    }
+    function hitTestInstrument(pt) {
+      if (!state.instrument) return null;
+      if (state.instrument === 'ruler') {
+        const r = state.ruler, { lx, ly } = toLocal(pt, r.cx, r.cy, r.angle);
+        if (Math.hypot(lx - (-r.len / 2 + 28), ly) < 13) return 'close';
+        if (Math.hypot(lx - (r.len / 2 - 42), ly) < 16) return 'rotate';
+        if (Math.abs(lx - r.len / 2) < 14 && Math.abs(ly) < r.h / 2) return 'resizeRight';
+        if (Math.abs(lx + r.len / 2) < 14 && Math.abs(ly) < r.h / 2) return 'resizeLeft';
+        if (Math.abs(lx) < r.len / 2 - 6 && Math.abs(ly) < r.h / 2 - 5) return 'move';
+      }
+      if (state.instrument === 'setsquare') {
+        const s = state.setsquare, { lx, ly } = toLocal(pt, s.cx, s.cy, s.angle);
+        if (Math.hypot(lx - (-s.base * 0.22), ly - s.height * 0.36) < 13) return 'close';
+        if (Math.hypot(lx - (s.base * 0.22), ly - s.height * 0.36) < 17) return 'rotate';
+        if (Math.hypot(lx, ly - (s.height - 16)) < 17) return 'scale';
+        if (ly > 6 && ly < s.height - 6 && Math.abs(lx) < (s.base / 2) * (1 - ly / s.height) - 4) return 'move';
+      }
+      if (state.instrument === 'compass') {
+        const c = state.compass, rad = (c.handleAngle * Math.PI) / 180;
+        const hx = c.cx + Math.cos(rad) * c.radius, hy = c.cy + Math.sin(rad) * c.radius;
+        if (Math.hypot(pt.x - hx, pt.y - hy) < 17) return 'radius';
+        if (Math.hypot(pt.x - (c.cx - Math.cos(rad) * 28), pt.y - (c.cy - Math.sin(rad) * 28)) < 12) return 'close';
+        if (Math.hypot(pt.x - c.cx, pt.y - c.cy) < 18) return 'move';
+      }
+      return null;
+    }
+    function snapPointToInstrument(pt) {
+      if (!state.instrument || !['pen', 'highlighter'].includes(state.activeTool)) return pt;
+      if (state.instrument === 'ruler') {
+        const r = state.ruler, { lx, ly, cos, sin } = toLocal(pt, r.cx, r.cy, r.angle), halfH = r.h / 2;
+        if (Math.abs(lx) <= r.len / 2 + 10) {
+          if (Math.abs(ly + halfH) < 18) return { x: r.cx + lx * cos + halfH * sin, y: r.cy + lx * sin - halfH * cos, snapped: 'ruler' };
+          if (Math.abs(ly - halfH) < 18) return { x: r.cx + lx * cos - halfH * sin, y: r.cy + lx * sin + halfH * cos, snapped: 'ruler' };
+        }
+      }
+      if (state.instrument === 'setsquare') {
+        const s = state.setsquare, { lx, ly, cos, sin } = toLocal(pt, s.cx, s.cy, s.angle);
+        if (Math.abs(lx) <= s.base / 2 + 10 && Math.abs(ly) < 18) return { x: s.cx + lx * cos, y: s.cy + lx * sin, snapped: 'setsquare' };
+      }
+      if (state.instrument === 'compass') {
+        const c = state.compass, d = Math.hypot(pt.x - c.cx, pt.y - c.cy);
+        if (Math.abs(d - c.radius) < 22 && d > 1) return { x: c.cx + ((pt.x - c.cx) / d) * c.radius, y: c.cy + ((pt.y - c.cy) / d) * c.radius, snapped: 'compass' };
+      }
+      return pt;
+    }
+
+    let isPointerDown = false, instAction = null, dragOffset = { x: 0, y: 0 }, startAngleOffset = 0;
+    let pointerStart = null, movedDist = 0, holdHaloTimer = null, holdTriggerTimer = null, holdTriggered = false, activeStroke = null, haloRaf = null;
+
+    function cancelHoldTimers() {
+      if (holdHaloTimer) { clearTimeout(holdHaloTimer); holdHaloTimer = null; }
+      if (holdTriggerTimer) { clearTimeout(holdTriggerTimer); holdTriggerTimer = null; }
+      if (haloRaf) { cancelAnimationFrame(haloRaf); haloRaf = null; }
+      const halo = document.getElementById('hold-halo');
+      if (halo) halo.style.display = 'none';
+    }
+    function showHoldHalo(screenX, screenY, startTs, duration) {
+      const halo = document.getElementById('hold-halo'), ring = document.getElementById('hold-ring-progress');
+      if (!halo || !ring) return;
+      halo.style.left = (screenX - 22) + 'px'; halo.style.top = (screenY - 22) + 'px'; halo.style.display = 'block';
+      const circ = 2 * Math.PI * 16;
+      const step = () => {
+        const pct = Math.min(1, (performance.now() - startTs) / duration);
+        ring.style.strokeDashoffset = (circ * (1 - pct)).toFixed(1);
+        if (pct < 1 && isPointerDown && !holdTriggered) haloRaf = requestAnimationFrame(step);
+      };
+      step();
+    }
+
+    function attachCanvasLogic() {
+      const canvas = document.getElementById('note-canvas'), screen = document.getElementById('tablet-screen');
+      if (!canvas || !screen) return;
+      const getPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const cx = e.touches ? e.touches[0].clientX : e.clientX, cy = e.touches ? e.touches[0].clientY : e.clientY;
+        return {
+          x: ((cx - rect.left) / rect.width) * canvas.width,
+          y: ((cy - rect.top) / rect.height) * canvas.height,
+          sx: cx - screen.getBoundingClientRect().left,
+          sy: cy - screen.getBoundingClientRect().top
+        };
+      };
+
+      const onDown = (e) => {
+        e.preventDefault();
+        const pos = getPos(e);
+        if (state.openPopover || (!state.toolbarPinned && state.toolbarVisible)) {
+          state.openPopover = null;
+          if (!state.toolbarPinned) state.toolbarVisible = false;
+          const fb = document.getElementById('floating-toolbar'); if (fb) fb.style.display = 'none';
+          const pop = document.getElementById('active-popover'); if (pop) pop.style.display = 'none';
+        }
+        const hit = hitTestInstrument(pos);
+        if (hit) {
+          if (hit === 'close') { setInstrument(null); return; }
+          isPointerDown = true; instAction = hit;
+          const t = state[state.instrument];
+          dragOffset = { x: pos.x - t.cx, y: pos.y - t.cy };
+          if (hit === 'rotate') startAngleOffset = t.angle - (Math.atan2(pos.y - t.cy, pos.x - t.cx) * 180) / Math.PI;
+          return;
+        }
+        isPointerDown = true; instAction = null; holdTriggered = false; movedDist = 0; pointerStart = pos; state.liveMeasure = null;
+        const strokes = state.strokesByDoc[state.activeDocId];
+        if (state.activeTool === 'eraser') {
+          state.strokesByDoc[state.activeDocId] = strokes.filter(st => !st.points.some(p => Math.hypot(p.x - pos.x, p.y - pos.y) < 18));
+          drawCanvas();
+        } else if (['pen', 'highlighter'].includes(state.activeTool)) {
+          const snapped = snapPointToInstrument(pos);
+          activeStroke = {
+            tool: state.activeTool,
+            color: state.activeTool === 'highlighter' ? '#F6D365' : state.activeColor,
+            width: state.activeTool === 'highlighter' ? 16 : (state.activeWidth * 2.4),
+            snappedMode: snapped.snapped || null,
+            points: [{ x: snapped.x, y: snapped.y }]
+          };
+          strokes.push(activeStroke); drawCanvas();
+        }
+        if (!state.toolbarPinned) {
+          const haloDelay = 130;
+          holdHaloTimer = setTimeout(() => { if (isPointerDown && movedDist < 8) showHoldHalo(pos.sx, pos.sy, performance.now(), state.holdMs - haloDelay); }, haloDelay);
+          holdTriggerTimer = setTimeout(() => {
+            if (isPointerDown && movedDist < 8) {
+              holdTriggered = true; isPointerDown = false; cancelHoldTimers();
+              if (activeStroke) {
+                const list = state.strokesByDoc[state.activeDocId], idx = list.indexOf(activeStroke);
+                if (idx >= 0) list.splice(idx, 1);
+                activeStroke = null; drawCanvas();
+              }
+              summonToolbarAt(pos.sx, pos.sy);
+            }
+          }, state.holdMs);
+        }
+      };
+
+      const onMove = (e) => {
+        const pos = getPos(e);
+        if (!isPointerDown) {
+          const h = hitTestInstrument(pos);
+          canvas.style.cursor = h === 'move' ? 'grab' : h === 'rotate' ? 'alias' : ['resizeLeft','resizeRight','radius','scale'].includes(h) ? 'ew-resize' : h === 'close' ? 'pointer' : 'crosshair';
+          return;
+        }
+        if (holdTriggered) return;
+        e.preventDefault();
+        if (instAction && state.instrument) {
+          const t = state[state.instrument];
+          if (instAction === 'move') { t.cx = pos.x - dragOffset.x; t.cy = pos.y - dragOffset.y; }
+          else if (instAction === 'rotate') t.angle = snapAngle((Math.atan2(pos.y - t.cy, pos.x - t.cx) * 180) / Math.PI + startAngleOffset);
+          else if (instAction === 'resizeRight') t.len = Math.max(180, Math.min(680, toLocal(pos, t.cx, t.cy, t.angle).lx * 2));
+          else if (instAction === 'resizeLeft') t.len = Math.max(180, Math.min(680, -toLocal(pos, t.cx, t.cy, t.angle).lx * 2));
+          else if (instAction === 'scale') { const nh = Math.max(95, Math.min(240, toLocal(pos, t.cx, t.cy, t.angle).ly + 14)); t.height = nh; t.base = nh * 2; }
+          else if (instAction === 'radius') { t.radius = Math.max(38, Math.min(210, Math.hypot(pos.x - t.cx, pos.y - t.cy))); t.handleAngle = (Math.atan2(pos.y - t.cy, pos.x - t.cx) * 180) / Math.PI; }
+          drawCanvas(); return;
+        }
+        movedDist = Math.max(movedDist, Math.hypot(pos.sx - pointerStart.sx, pos.sy - pointerStart.sy));
+        if (movedDist >= 8) cancelHoldTimers();
+        if (state.activeTool === 'eraser') {
+          state.strokesByDoc[state.activeDocId] = state.strokesByDoc[state.activeDocId].filter(st => !st.points.some(p => Math.hypot(p.x - pos.x, p.y - pos.y) < 18));
+          drawCanvas();
+        } else if (activeStroke) {
+          const snapped = snapPointToInstrument(pos);
+          if (activeStroke.snappedMode === 'ruler' || activeStroke.snappedMode === 'setsquare') {
+            if (activeStroke.points.length === 1) activeStroke.points.push({ x: snapped.x, y: snapped.y });
+            else activeStroke.points[1] = { x: snapped.x, y: snapped.y };
+            const lp = Math.hypot(activeStroke.points[1].x - activeStroke.points[0].x, activeStroke.points[1].y - activeStroke.points[0].y);
+            state.liveMeasure = { x: (activeStroke.points[0].x + activeStroke.points[1].x) / 2, y: Math.min(activeStroke.points[0].y, activeStroke.points[1].y) - 18, text: `${(lp / 36).toFixed(1)} cm` };
+          } else activeStroke.points.push({ x: snapped.x, y: snapped.y });
+          drawCanvas();
+        }
+      };
+
+      const onUp = () => {
+        cancelHoldTimers();
+        if (!isPointerDown) return;
+        isPointerDown = false; instAction = null; state.liveMeasure = null;
+        if (activeStroke && activeStroke.points.length === 1) activeStroke.points.push({ x: activeStroke.points[0].x + 0.5, y: activeStroke.points[0].y + 0.5 });
+        activeStroke = null; drawCanvas();
+        const fb = document.getElementById('floating-toolbar');
+        if (!state.toolbarPinned && !state.toolbarVisible && fb) render();
+      };
+
+      canvas.addEventListener('mousedown', onDown);
+      canvas.addEventListener('mousemove', onMove);
+      window.onmouseup = onUp;
+      canvas.addEventListener('touchstart', onDown, { passive: false });
+      canvas.addEventListener('touchmove', onMove, { passive: false });
+      window.ontouchend = onUp;
+      drawCanvas();
+    }
+
+    function drawRotateKnob(ctx, x, y, p) {
+      ctx.save();
+      ctx.fillStyle = p.card; ctx.strokeStyle = p.accent; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, 11.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = p.accent; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(x, y, 5, -0.9, 1.35 * Math.PI); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + 2.8, y - 6.2); ctx.lineTo(x + 5.5, y - 3.2); ctx.lineTo(x + 1.5, y - 2.6); ctx.stroke();
+      ctx.restore();
+    }
+    function drawCloseKnob(ctx, x, y, p) {
+      ctx.save();
+      ctx.fillStyle = p.paperAlt; ctx.strokeStyle = p.border; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, 9.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = p.muted; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x - 3, y - 3); ctx.lineTo(x + 3, y + 3); ctx.moveTo(x + 3, y - 3); ctx.lineTo(x - 3, y + 3); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawInstrument(ctx, p) {
+      if (!state.instrument) return;
+      ctx.save();
+      if (state.instrument === 'ruler') {
+        const r = state.ruler;
+        ctx.translate(r.cx, r.cy); ctx.rotate((r.angle * Math.PI) / 180);
+        ctx.fillStyle = p.rulerFill; ctx.strokeStyle = p.rulerStroke; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.roundRect(-r.len / 2, -r.h / 2, r.len, r.h, 8); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = p.ink; ctx.fillStyle = p.muted; ctx.font = '500 9.5px system-ui, sans-serif';
+        const pxPerCm = 36, half = r.len / 2 - 18;
+        for (let x = -half, i = 0; x <= half; x += pxPerCm / 5, i++) {
+          const isCm = i % 5 === 0, tick = isCm ? 10 : 5;
+          ctx.globalAlpha = isCm ? 0.65 : 0.30; ctx.lineWidth = isCm ? 1.1 : 0.8;
+          ctx.beginPath(); ctx.moveTo(x, -r.h / 2); ctx.lineTo(x, -r.h / 2 + tick); ctx.moveTo(x, r.h / 2); ctx.lineTo(x, r.h / 2 - tick); ctx.stroke();
+          if (isCm && i > 0 && x < r.len / 2 - 64 && x > -r.len / 2 + 46) { ctx.globalAlpha = 0.62; ctx.fillText(String(i / 5), x - 3, -r.h / 2 + 20); }
+        }
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = p.accent; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-r.len / 2 + 5, -10); ctx.lineTo(-r.len / 2 + 5, 10); ctx.moveTo(r.len / 2 - 5, -10); ctx.lineTo(r.len / 2 - 5, 10); ctx.stroke();
+        const deg = ((Math.round(r.angle) % 360) + 360) % 360;
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.border; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect(-24, -10, 48, 20, 10); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = p.ink; ctx.font = '600 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(`${deg}°`, 0, 4);
+        drawRotateKnob(ctx, r.len / 2 - 42, 0, p);
+        drawCloseKnob(ctx, -r.len / 2 + 28, 0, p);
+      }
+      if (state.instrument === 'setsquare') {
+        const s = state.setsquare;
+        ctx.translate(s.cx, s.cy); ctx.rotate((s.angle * Math.PI) / 180);
+        ctx.fillStyle = p.rulerFill; ctx.strokeStyle = p.rulerStroke; ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(-s.base / 2, 0); ctx.lineTo(s.base / 2, 0); ctx.lineTo(0, s.height); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = p.accent; ctx.globalAlpha = 0.5; ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, s.height); ctx.stroke(); ctx.setLineDash([]);
+        ctx.strokeStyle = p.ink; ctx.globalAlpha = 0.24; ctx.beginPath(); ctx.arc(0, 0, s.height * 0.44, 0, Math.PI); ctx.stroke();
+        const maxCm = Math.floor((s.base / 2 - 14) / 30);
+        for (let cm = -maxCm; cm <= maxCm; cm++) {
+          const x = cm * 30; ctx.globalAlpha = 0.62;
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 9); ctx.stroke();
+          ctx.fillStyle = p.ink; ctx.font = '500 9px system-ui'; ctx.textAlign = 'center'; ctx.fillText(String(Math.abs(cm)), x, 19);
+        }
+        ctx.globalAlpha = 1;
+        const deg = ((Math.round(s.angle) % 360) + 360) % 360;
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.border; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect(-22, s.height * 0.36 - 10, 44, 20, 10); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = p.ink; ctx.font = '600 10.5px system-ui'; ctx.textAlign = 'center'; ctx.fillText(`${deg}°`, 0, s.height * 0.36 + 3.5);
+        drawRotateKnob(ctx, s.base * 0.22, s.height * 0.36, p);
+        drawCloseKnob(ctx, -s.base * 0.22, s.height * 0.36, p);
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.accent; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(0, s.height - 16, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = p.accent; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('↕', 0, s.height - 12.5);
+      }
+      if (state.instrument === 'compass') {
+        const c = state.compass;
+        ctx.strokeStyle = p.accent; ctx.globalAlpha = 0.48; ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+        ctx.beginPath(); ctx.arc(c.cx, c.cy, c.radius, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+        const rad = (c.handleAngle * Math.PI) / 180, hx = c.cx + Math.cos(rad) * c.radius, hy = c.cy + Math.sin(rad) * c.radius;
+        ctx.globalAlpha = 0.72; ctx.strokeStyle = p.ink; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(c.cx, c.cy); ctx.lineTo(hx, hy); ctx.stroke(); ctx.globalAlpha = 1;
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.accent; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(c.cx, c.cy, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = p.accent; ctx.beginPath(); ctx.arc(c.cx, c.cy, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = p.accent; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(hx, hy, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('↔', hx, hy + 3.5);
+        const mx = (c.cx + hx) / 2, my = (c.cy + hy) / 2 - 14;
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.border; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.roundRect(mx - 28, my - 10, 56, 20, 10); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = p.ink; ctx.font = '600 10.5px system-ui'; ctx.textAlign = 'center'; ctx.fillText(`r ${(c.radius / 32).toFixed(1)} cm`, mx, my + 3.5);
+        drawCloseKnob(ctx, c.cx - Math.cos(rad) * 28, c.cy - Math.sin(rad) * 28, p);
+      }
+      if (state.liveMeasure) {
+        const m = state.liveMeasure;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = p.accent; ctx.beginPath(); ctx.roundRect(m.x - 26, m.y - 10, 52, 20, 10); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '600 10.5px system-ui'; ctx.textAlign = 'center'; ctx.fillText(m.text, m.x, m.y + 3.5);
+      }
+      ctx.restore();
+    }
+
+    function drawCanvas() {
+      const canvas = document.getElementById('note-canvas'); if (!canvas) return;
+      const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, p = getP(), doc = getDoc();
+      ctx.fillStyle = p.paper; ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      if (doc.paper === 'graph') {
+        ctx.strokeStyle = p.grid; ctx.lineWidth = 1;
+        for (let x = 28; x < W; x += 28) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); ctx.stroke(); }
+        for (let y = 28; y < H; y += 28) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke(); }
+      } else if (doc.paper === 'lined') {
+        ctx.strokeStyle = p.grid; ctx.lineWidth = 1;
+        for (let y = 56; y < H; y += 34) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke(); }
+        ctx.strokeStyle = p.margin; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(84.5, 0); ctx.lineTo(84.5, H); ctx.stroke();
+      } else if (doc.paper === 'dotted') {
+        ctx.fillStyle = p.grid;
+        for (let x = 26; x < W; x += 26) for (let y = 26; y < H; y += 26) { ctx.beginPath(); ctx.arc(x, y, 1.3, 0, Math.PI * 2); ctx.fill(); }
+      }
+      ctx.restore();
+
+      ctx.save();
+      if (doc.id === 'arqui-pdf') {
+        ctx.fillStyle = p.ink; ctx.globalAlpha = 0.9; ctx.font = '600 18px system-ui, sans-serif';
+        ctx.fillText('Arquitectura de Computadores — Guía 04: Pipeline RISC-V', 52, 68);
+        ctx.globalAlpha = 0.45; ctx.font = '400 13px system-ui, sans-serif'; ctx.fillText('PDF Anotado · Página 5 de 14', 52, 90);
+        ctx.globalAlpha = 1; ctx.strokeStyle = p.grid; ctx.beginPath(); ctx.moveTo(52, 102); ctx.lineTo(W - 52, 102); ctx.stroke();
+        ctx.fillStyle = state.theme === 'dark' ? 'rgba(246,211,101,0.24)' : 'rgba(255,226,98,0.48)'; ctx.fillRect(50, 128, 370, 22);
+        ctx.fillStyle = p.ink; ctx.font = '400 14px system-ui, sans-serif';
+        ctx.fillText('1. Un riesgo RAW ocurre cuando una instrucción lee un registro', 52, 144);
+        ctx.fillText('   antes de que la instrucción previa complete la etapa WB.', 52, 168);
+      } else if (doc.id === 'disc-1') {
+        ctx.fillStyle = p.ink; ctx.font = 'italic 600 22px Georgia, serif'; ctx.fillText('Árboles Generadores Mínimos (Kruskal)', 56, 70);
+        const nodes = [[180, 175, 'A'], [320, 140, 'B'], [450, 200, 'C'], [260, 255, 'D']];
+        [[0,1,true],[1,2,true],[1,3,true],[0,3,false]].forEach(([a,b,sel]) => {
+          ctx.strokeStyle = sel ? p.accent : p.muted; ctx.lineWidth = sel ? 2.2 : 1.2;
+          ctx.setLineDash(sel ? [] : [5,4]);
+          ctx.beginPath(); ctx.moveTo(nodes[a][0], nodes[a][1]); ctx.lineTo(nodes[b][0], nodes[b][1]); ctx.stroke(); ctx.setLineDash([]);
+        });
+        nodes.forEach(([x,y,lbl]) => {
+          ctx.fillStyle = p.paper; ctx.strokeStyle = p.ink; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(x, y, 17, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = p.ink; ctx.font = '600 13px system-ui'; ctx.fillText(lbl, x - 4, y + 5);
+        });
+      } else {
+        ctx.fillStyle = state.theme === 'dark' ? 'rgba(246,211,101,0.20)' : 'rgba(255,228,110,0.42)'; ctx.fillRect(56, 48, 255, 22);
+        ctx.fillStyle = p.ink; ctx.font = 'italic 600 22px Georgia, serif'; ctx.fillText(doc.title, 60, 66);
+        ctx.fillStyle = p.swatches[1]; ctx.font = 'italic 500 16px Georgia, serif'; ctx.fillText('Criterio de convergencia (p-serie continua):', 60, 114);
+        ctx.fillStyle = p.ink; ctx.font = 'italic 500 19px Georgia, serif'; ctx.fillText('∫₁^∞  (1 / xᵖ) dx   =   lim (b→∞) [ x¹⁻ᵖ / (1 - p) ]₁ᵇ', 78, 158);
+        ctx.strokeStyle = p.swatches[3]; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.roundRect(74, 182, 324, 54, 8); ctx.stroke();
+        ctx.fillStyle = p.swatches[3]; ctx.font = 'italic 500 15px Georgia, serif';
+        ctx.fillText('• Converge si  p > 1   →  1 / (p - 1)', 90, 206);
+        ctx.fillText('• Diverge  si  p ≤ 1', 90, 226);
+      }
+      ctx.restore();
+
+      if (state.pastedCard) {
+        ctx.save();
+        ctx.fillStyle = p.card; ctx.strokeStyle = p.accent; ctx.lineWidth = 1.4; ctx.setLineDash([5,4]);
+        ctx.beginPath(); ctx.roundRect(470, 80, 290, 116, 10); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = p.accent; ctx.font = '600 11.5px system-ui'; ctx.fillText('Captura pegada desde PC (Portapapeles)', 486, 104);
+        ctx.fillStyle = p.ink; ctx.font = 'italic 500 16px Georgia, serif'; ctx.fillText('∫₀^∞ e⁻ˣ · cos(x) dx = 1/2', 486, 144);
+        ctx.fillStyle = p.muted; ctx.font = '400 11px system-ui'; ctx.fillText('Incrustada como <image> PNG en .xopp', 486, 178);
+        ctx.restore();
+      }
+
+      for (const st of (state.strokesByDoc[state.activeDocId] || [])) {
+        if (st.points.length < 2) continue;
+        ctx.save(); ctx.strokeStyle = st.color; ctx.lineWidth = st.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        if (st.tool === 'highlighter') ctx.globalAlpha = state.theme === 'dark' ? 0.30 : 0.42;
+        ctx.beginPath(); ctx.moveTo(st.points[0].x, st.points[0].y);
+        for (let i = 1; i < st.points.length; i++) ctx.lineTo(st.points[i].x, st.points[i].y);
+        ctx.stroke(); ctx.restore();
+      }
+      drawInstrument(ctx, p);
+    }
+
+    function miniThumb(doc, p) {
+      return `<svg viewBox="0 0 38 28" style="width:36px;height:28px;border-radius:6px;flex-shrink:0;border:0.5px solid ${p.border};">
+        <rect width="38" height="28" fill="${p.paper}"/>
+        ${doc.paper === 'graph' ? `<path d="M0 9h38M0 18h38M12 0v28M25 0v28" stroke="${p.grid}" stroke-width="0.6"/>` : ''}
+        ${doc.paper === 'pdf'
+          ? `<rect x="4" y="5" width="22" height="2.5" rx="1" fill="${p.ink}" opacity="0.65"/><rect x="4" y="11" width="28" height="3.5" rx="1" fill="#F6D365" opacity="0.55"/><rect x="4" y="18" width="18" height="5" rx="1" fill="${p.paperAlt}"/>`
+          : `<rect x="5" y="6" width="16" height="2.5" rx="1" fill="${doc.color}" opacity="0.7"/><path d="M5 14 Q14 11 24 14 T33 13" fill="none" stroke="${p.ink}" stroke-width="1.2" opacity="0.7"/><path d="M5 20 Q16 18 28 21" fill="none" stroke="${p.ink}" stroke-width="1" opacity="0.45"/>`}
+      </svg>`;
+    }
+
+    function renderAppleDocumentIsland(p) {
+      const doc = getDoc(), glass = p.glass, closedDocs = NOTEBOOKS.filter(d => !state.openTabs.includes(d.id)).slice(0, 3);
+      return `
+        <div class="pill-bar island-left ${glass}">
+          <button onclick="setScreen('library')" class="tool-btn btn-32" style="color:${p.ink};" title="Biblioteca">${ICONS.back}</button>
+          <div class="v-div" style="background:${p.border};"></div>
+          <button onclick="state.openPopover = state.openPopover === 'tabs' ? null : 'tabs'; state.showAddDocsInMenu=false; render();"
+            class="tool-btn doc-trigger" style="background:${state.openPopover === 'tabs' ? p.rowHover : 'transparent'}; color:${p.ink};">
+            <span style="width:6px;height:6px;border-radius:999px;background:${doc.color};flex-shrink:0;"></span>
+            <span class="truncate" style="font-weight:500;letter-spacing:-0.01em;max-width:165px;">${doc.title}</span>
+            <span style="color:${p.muted};transform:${state.openPopover === 'tabs' ? 'rotate(180deg)' : 'none'};transition:transform 0.16s ease;">${ICONS.chevDown}</span>
+          </button>
+          ${state.openTabs.length > 1 ? `
+            <div class="v-div" style="background:${p.border};"></div>
+            <button onclick="swapPreviousDoc()" class="tool-btn btn-32" style="color:${p.muted};" title="Alternar documento">${ICONS.swap}</button>` : ''}
+        </div>
+        ${state.openPopover === 'tabs' ? `
+          <div id="active-popover" class="popover menu-in ${glass}" style="top:60px;left:14px;width:285px;padding:6px;color:${p.ink};">
+            <div style="padding:6px 10px 4px;display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:${p.muted};letter-spacing:0.06em;text-transform:uppercase;">
+              <span>Abiertos</span><span>${state.openTabs.length}</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;">
+              ${state.openTabs.map(tid => {
+                const d = getDoc(tid), act = tid === state.activeDocId;
+                return `
+                  <div onclick="switchTab('${tid}')" class="doc-row" style="background:${act ? p.rowHover : 'transparent'};">
+                    ${miniThumb(d, p)}
+                    <div style="min-width:0;flex:1;line-height:1.25;">
+                      <div class="truncate" style="font-weight:500;">${d.title}</div>
+                      <div style="font-size:11px;display:flex;align-items:center;gap:6px;margin-top:2px;color:${p.muted};">
+                        <span style="width:6px;height:6px;border-radius:999px;background:${d.color};flex-shrink:0;"></span>
+                        <span class="truncate">${d.shortSub} · ${d.curPage}/${d.pages}</span>
+                      </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                      ${act ? `<span style="color:${p.accent};">${ICONS.check}</span>` : ''}
+                      ${state.openTabs.length > 1 ? `<button onclick="closeTab('${tid}', event)" class="row-close" style="color:${p.muted};">${ICONS.close}</button>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+            ${closedDocs.length > 0 ? `
+              <div style="height:1px;margin:6px 8px;background:${p.border};"></div>
+              ${state.showAddDocsInMenu ? `
+                <div style="display:flex;flex-direction:column;gap:2px;">
+                  ${closedDocs.map(d => `
+                    <button onclick="switchTab('${d.id}')" class="doc-row" style="width:100%;text-align:left;">
+                      ${miniThumb(d, p)}
+                      <div style="min-width:0;flex:1;">
+                        <div class="truncate" style="font-weight:500;">${d.title}</div>
+                        <div style="font-size:11px;color:${p.muted};">${d.shortSub} · ${d.shortFmt}</div>
+                      </div>
+                    </button>`).join('')}
+                </div>
+              ` : `
+                <button onclick="state.showAddDocsInMenu=true; render();" style="width:100%;padding:8px 10px;border-radius:12px;display:flex;align-items:center;gap:8px;font-weight:500;color:${p.accent};">
+                  ${ICONS.plus}<span>Abrir otro documento</span>
+                </button>`}` : ''}
+          </div>` : ''}`;
+    }
+
+    function renderAppleToolbar(p) {
+      const glass = p.glass;
+      if (!state.toolbarPinned && !state.toolbarVisible) {
+        const iconMap = { pen: ICONS.pen, highlighter: ICONS.highlighter, eraser: ICONS.eraser, lasso: ICONS.lasso, shapes: ICONS.shapes, vspace: ICONS.vspace, insert: ICONS.plus };
+        return `
+          <button onclick="toggleBottomPill()" title="Abrir barra (o mantén la punta quieta en la hoja)" class="micro-pill ${glass}" style="color:${p.ink};">
+            <span>${iconMap[state.activeTool] || ICONS.pen}</span>
+            <span style="width:10px;height:10px;border-radius:999px;background:${state.activeColor};"></span>
+            ${state.instrument ? `<span style="width:1px;height:14px;background:${p.border};"></span><span style="color:${p.accent};">${ICONS.ruler}</span>` : ''}
+          </button>`;
+      }
+      const toolBtn = (id, icon, title, over = false) => {
+        const active = over || state.activeTool === id;
+        return `<button onclick="selectTool('${id}')" title="${title}" class="tool-btn btn-36"
+          style="${active ? `background:${p.accentSoft};color:${p.accent};` : `color:${p.ink};`}">
+          ${icon}
+          ${id === 'eraser' && state.eraserMode === 'deleteStroke' ? `<span style="position:absolute;bottom:4px;right:6px;width:6px;height:6px;border-radius:999px;background:${p.accent};"></span>` : ''}
+        </button>`;
+      };
+      const isFloat = !state.toolbarPinned && state.toolbarPos.mode === 'floating';
+      const isBot = !state.toolbarPinned && state.toolbarPos.mode === 'bottom';
+      const posStyle = isFloat ? `left:${state.toolbarPos.x}px;top:${state.toolbarPos.y}px;` : isBot ? `bottom:16px;left:50%;transform:translateX(-50%);` : `top:62px;left:50%;transform:translateX(-50%);`;
+      const subStyle = isFloat ? `top:${Math.min(state.toolbarPos.y + 56, 320)}px;left:${Math.max(16, state.toolbarPos.x + 36)}px;` : isBot ? `bottom:72px;left:50%;transform:translateX(-50%);` : `top:118px;left:50%;transform:translateX(-50%);`;
+
+      let sub = '';
+      if (state.openPopover === 'pen') {
+        sub = `<div id="active-popover" class="popover menu-in ${glass}" style="${subStyle}width:256px;padding:12px;color:${p.ink};display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;"><span style="font-weight:500;">Bolígrafo</span><span style="font-size:11px;color:${p.muted};">Presión · Relleno</span></div>
+          <div style="display:flex;gap:4px;">${[0.42,0.85,1.41,2.26,5.67].map(w => `
+            <button onclick="setWidth(${w})" style="flex:1;padding:6px 0;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:4px;${state.activeWidth===w?`background:${p.accentSoft};color:${p.accent};`:`color:${p.muted};`}">
+              <span style="width:${Math.min(13,Math.max(4,w*3.5))}px;height:${Math.min(13,Math.max(4,w*3.5))}px;border-radius:999px;background:currentColor;"></span>
+              <span style="font-size:10px;">${w}</span>
+            </button>`).join('')}</div>
+          <div style="display:flex;gap:4px;padding:4px;border-radius:12px;font-size:11px;background:${p.rowHover};">
+            <span style="flex:1;text-align:center;padding:4px;border-radius:8px;font-weight:500;background:${p.card};">Continua</span>
+            <span style="flex:1;text-align:center;padding:4px;color:${p.muted};">Guión</span>
+            <span style="flex:1;text-align:center;padding:4px;color:${p.muted};">Puntos</span>
+          </div>
+        </div>`;
+      } else if (state.openPopover === 'eraser') {
+        sub = `<div id="active-popover" class="popover menu-in ${glass}" style="${subStyle}width:256px;padding:10px;color:${p.ink};display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:11px;font-weight:500;color:${p.muted};padding:0 4px;">Modo de borrador</div>
+          <div style="display:flex;gap:4px;padding:4px;border-radius:12px;font-size:11px;background:${p.rowHover};">
+            ${[['deleteStroke','Trazo'],['standard','Segmento'],['whiteout','Corrector']].map(([id,l]) => `
+              <button onclick="state.eraserMode='${id}';state.openPopover=null;render();" style="flex:1;padding:6px;border-radius:8px;font-weight:500;${state.eraserMode===id?`background:${p.card};color:${p.ink};box-shadow:0 1px 4px rgba(0,0,0,0.08);`:`color:${p.muted};`}">${l}</button>`).join('')}
+          </div>
+        </div>`;
+      } else if (state.openPopover === 'rules') {
+        sub = `<div id="active-popover" class="popover menu-in ${glass}" style="${subStyle}width:256px;padding:10px;color:${p.ink};display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;padding:0 4px;">
+            <span style="font-weight:500;">Reglas (Xournal++ 1.3.8)</span>
+            ${state.instrument ? `<button onclick="setInstrument(null)" style="font-size:11px;color:${p.accent};">Quitar</button>` : ''}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+            ${[['ruler',ICONS.ruler,'Regla'],['setsquare',ICONS.setsquare,'Escuadra'],['compass',ICONS.compass,'Compás']].map(([id,ic,l]) => `
+              <button onclick="setInstrument('${id}')" style="padding:10px 4px;border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:6px;${state.instrument===id?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`background:${p.rowHover};color:${p.ink};`}">
+                ${ic}<span style="font-size:11px;">${l}</span>
+              </button>`).join('')}
+          </div>
+          <div style="padding-top:8px;border-top:1px solid ${p.border};display:flex;flex-direction:column;gap:6px;">
+            <button onclick="state.gridSnap=!state.gridSnap;render();" style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px;">
+              <span>Imán a cuadrícula</span>
+              <span style="width:32px;height:18px;border-radius:999px;padding:2px;display:flex;align-items:center;background:${state.gridSnap?p.accent:p.border};justify-content:${state.gridSnap?'flex-end':'flex-start'};"><span style="width:14px;height:14px;border-radius:999px;background:#fff;"></span></span>
+            </button>
+            <button onclick="state.angleSnap=!state.angleSnap;render();" style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px;">
+              <span>Imán ángulos (15°)</span>
+              <span style="width:32px;height:18px;border-radius:999px;padding:2px;display:flex;align-items:center;background:${state.angleSnap?p.accent:p.border};justify-content:${state.angleSnap?'flex-end':'flex-start'};"><span style="width:14px;height:14px;border-radius:999px;background:#fff;"></span></span>
+            </button>
+          </div>
+        </div>`;
+      } else if (state.openPopover === 'shapes') {
+        sub = `<div id="active-popover" class="popover menu-in ${glass}" style="${subStyle}width:240px;padding:10px;color:${p.ink};display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          ${['Recta','Flecha','Doble flecha','Rectángulo','Elipse','Ejes X/Y','Spline','Auto-formas'].map((it,i) => `
+            <button onclick="state.openPopover=null;render();" style="padding:6px 10px;border-radius:12px;text-align:left;${i===5?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`background:${p.rowHover};`}">${it}</button>`).join('')}
+        </div>`;
+      } else if (state.openPopover === 'insert') {
+        sub = `<div id="active-popover" class="popover menu-in ${glass}" style="${subStyle}width:210px;padding:6px;color:${p.ink};display:flex;flex-direction:column;gap:2px;">
+          <button onclick="pasteFromPc()" style="padding:8px 10px;border-radius:12px;text-align:left;font-weight:500;color:${p.accent};">Pegar captura de PC</button>
+          <button onclick="state.openPopover=null;render();" style="padding:6px 10px;border-radius:12px;text-align:left;">Imagen</button>
+          <button onclick="state.openPopover=null;render();" style="padding:6px 10px;border-radius:12px;text-align:left;">Cuadro de texto</button>
+          <button onclick="state.openPopover=null;render();" style="padding:6px 10px;border-radius:12px;text-align:left;">Fórmula LaTeX (Σ)</button>
+          <button onclick="state.openPopover=null;render();" style="padding:6px 10px;border-radius:12px;text-align:left;">Puntero láser / Audio</button>
+        </div>`;
+      }
+
+      return `
+        <div id="floating-toolbar" class="floating-toolbar ${isFloat ? 'bloom-in' : 'menu-in'} ${glass}" style="${posStyle}color:${p.ink};">
+          ${toolBtn('pen', ICONS.pen, 'Bolígrafo')}
+          ${toolBtn('highlighter', ICONS.highlighter, 'Resaltador')}
+          ${toolBtn('eraser', ICONS.eraser, 'Borrador')}
+          ${toolBtn('lasso', ICONS.lasso, 'Selección')}
+          ${toolBtn('rules', ICONS.ruler, 'Regla · Escuadra · Compás', state.instrument !== null || state.openPopover === 'rules')}
+          ${toolBtn('shapes', ICONS.shapes, 'Formas y ejes')}
+          ${toolBtn('vspace', ICONS.vspace, 'Espacio vertical')}
+          ${toolBtn('insert', ICONS.plus, 'Insertar')}
+          <div class="v-div-lg" style="background:${p.border};"></div>
+          <div style="display:flex;align-items:center;gap:6px;padding:0 4px;">
+            ${p.swatches.map(hex => `<button onclick="setColor('${hex}')" style="width:16px;height:16px;border-radius:999px;background:${hex};outline:${state.activeColor===hex?`2px solid ${p.accent}`:'none'};outline-offset:2px;"></button>`).join('')}
+          </div>
+          <div class="v-div-lg" style="background:${p.border};"></div>
+          <button onclick="setToolbarPinned(${!state.toolbarPinned})" title="${state.toolbarPinned ? 'Soltar (desplegable)' : 'Fijar arriba'}" class="tool-btn btn-32"
+            style="${state.toolbarPinned ? `background:${p.accentSoft};color:${p.accent};` : `color:${p.muted};`}">${ICONS.pin}</button>
+        </div>${sub}`;
+    }
+
+    function renderThumbSvg(nb, p) {
+      if (nb.previewType === 'pdf') return `<svg viewBox="0 0 180 120" style="width:100%;height:100%;display:block;"><rect width="180" height="120" fill="${p.paper}"/><rect x="14" y="14" width="110" height="7" rx="3" fill="${p.ink}" opacity="0.7"/><rect x="14" y="27" width="80" height="4" rx="2" fill="${p.muted}" opacity="0.5"/><rect x="14" y="42" width="152" height="10" rx="2" fill="#F6D365" opacity="0.45"/><rect x="14" y="45" width="140" height="4" rx="2" fill="${p.ink}" opacity="0.65"/><rect x="14" y="60" width="95" height="36" rx="4" fill="${p.paperAlt}" stroke="${p.grid}"/><path d="M116 70 Q138 72 122 86" fill="none" stroke="#C93B3B" stroke-width="2" stroke-linecap="round"/><rect x="128" y="84" width="38" height="4" rx="2" fill="#C93B3B" opacity="0.8"/></svg>`;
+      if (nb.previewType === 'graph') return `<svg viewBox="0 0 180 120" style="width:100%;height:100%;display:block;"><rect width="180" height="120" fill="${p.paper}"/><circle cx="52" cy="44" r="9" fill="none" stroke="${p.accent}" stroke-width="2"/><circle cx="118" cy="36" r="9" fill="none" stroke="${p.accent}" stroke-width="2"/><circle cx="94" cy="86" r="9" fill="none" stroke="${p.accent}" stroke-width="2"/><line x1="61" y1="42" x2="109" y2="37" stroke="${p.ink}" stroke-width="1.6"/><line x1="58" y1="51" x2="88" y2="79" stroke="${p.ink}" stroke-width="1.6"/><line x1="113" y1="44" x2="99" y2="78" stroke="${p.ink}" stroke-width="1.6" stroke-dasharray="3 3"/></svg>`;
+      return `<svg viewBox="0 0 180 120" style="width:100%;height:100%;display:block;"><rect width="180" height="120" fill="${p.paper}"/>${Array.from({length:6},(_,i)=>`<line x1="0" y1="${20*(i+1)}" x2="180" y2="${20*(i+1)}" stroke="${p.grid}" stroke-width="0.8"/>`).join('')}${Array.from({length:8},(_,i)=>`<line x1="${22*(i+1)}" y1="0" x2="${22*(i+1)}" y2="120" stroke="${p.grid}" stroke-width="0.8"/>`).join('')}<rect x="14" y="14" width="76" height="8" rx="3" fill="#F6D365" opacity="0.45"/><path d="M16 46 Q42 38 72 48 T122 44" fill="none" stroke="${p.ink}" stroke-width="1.8" stroke-linecap="round"/><path d="M16 66 Q50 60 88 68" fill="none" stroke="${p.accent}" stroke-width="1.6" stroke-linecap="round"/><rect x="108" y="64" width="56" height="38" rx="4" fill="${p.accentSoft}" stroke="${p.accent}" stroke-width="1.2"/><path d="M116 94 Q130 68 156 90" fill="none" stroke="${p.accent}" stroke-width="1.6"/></svg>`;
+    }
+
+    function renderLibrary(p) {
+      const filtered = NOTEBOOKS.filter(nb => (state.selectedSubject === 'Todas' || nb.subject === state.selectedSubject) && (!state.searchQuery.trim() || nb.title.toLowerCase().includes(state.searchQuery.trim().toLowerCase()) || nb.subject.toLowerCase().includes(state.searchQuery.trim().toLowerCase())));
+      const badge = (nb) => nb.statusType==='ok' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:rgba(46,158,107,0.13);color:#2E9E6B;">✓ ${nb.status}</span>` : nb.statusType==='queue' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:rgba(217,119,54,0.14);color:#D97736;">↻ ${nb.status}</span>` : nb.statusType==='pc' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:${p.accentSoft};color:${p.accent};">↓ ${nb.status}</span>` : `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:${p.paperAlt};color:${p.muted};">☁ ${nb.status}</span>`;
+
+      return `
+        <div class="lib-root" style="background:${p.desk};color:${p.ink};">
+          <aside class="lib-sidebar" style="background:${p.sidebar};border-right:1px solid ${p.border};">
+            <div style="display:flex;flex-direction:column;gap:16px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:0 6px;">
+                <span style="font-size:14px;font-weight:600;letter-spacing:-0.01em;">Apuntes</span>
+                <span style="width:8px;height:8px;border-radius:999px;background:#2E9E6B;"></span>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
+                <div style="padding:0 8px 4px;font-size:10px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${p.muted};">Materias</div>
+                ${SUBJECTS.map(s => `
+                  <button onclick="state.selectedSubject='${s.id}';render();" style="width:100%;padding:6px 10px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;${state.selectedSubject===s.id?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`color:${p.ink};`}">
+                    <span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:8px;height:8px;border-radius:999px;background:${s.color};flex-shrink:0;"></span><span class="truncate">${s.short}</span></span>
+                    <span style="font-size:11px;opacity:0.6;">${s.count}</span>
+                  </button>`).join('')}
+              </div>
+            </div>
+            <button onclick="setScreen('sync')" style="width:100%;padding:10px;border-radius:12px;text-align:left;background:${p.card};border:1px solid ${p.border};display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:500;">
+                <span style="display:flex;align-items:center;gap:6px;">${ICONS.pc}<span>PC + Drive</span></span>
+                <span style="font-size:10px;color:#2E9E6B;">Online</span>
+              </div>
+              <div class="truncate" style="font-size:11px;color:${p.muted};">Portapapeles activo</div>
+            </button>
+          </aside>
+          <main class="lib-main">
+            <div class="lib-header">
+              <div>
+                <div style="font-size:14px;font-weight:600;">${state.selectedSubject==='Todas'?'Recientes y Cuadernos':state.selectedSubject}</div>
+                <div style="font-size:11px;color:${p.muted};">Toca cualquier cuaderno para abrir el editor</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <div class="lib-search" style="background:${p.card};border:1px solid ${p.border};">
+                  <span style="color:${p.muted};">${ICONS.search}</span>
+                  <input value="${state.searchQuery}" oninput="state.searchQuery=this.value;render();" placeholder="Buscar…" style="color:${p.ink};"/>
+                </div>
+                <button onclick="switchTab('calc-1')" style="padding:6px 12px;border-radius:12px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.accent};color:#fff;">
+                  ${ICONS.plus}<span>Nuevo</span>
+                </button>
+              </div>
+            </div>
+            <div class="lib-grid-wrap no-scroll">
+              <div class="lib-grid">
+                ${filtered.map(nb => `
+                  <button onclick="switchTab('${nb.id}')" class="nb-card" style="background:${p.card};border:1px solid ${p.border};">
+                    <div class="nb-thumb" style="border-bottom:1px solid ${p.border};">
+                      ${renderThumbSvg(nb, p)}
+                      <span class="nb-fmt" style="background:${p.card};color:${p.ink};border:1px solid ${p.border};">${nb.format}</span>
+                    </div>
+                    <div class="nb-body">
+                      <div>
+                        <div class="truncate" style="font-size:12px;font-weight:600;">${nb.title}</div>
+                        <div style="display:flex;align-items:center;gap:6px;font-size:11px;margin-top:2px;color:${p.muted};">
+                          <span style="width:8px;height:8px;border-radius:999px;background:${nb.color};flex-shrink:0;"></span>
+                          <span class="truncate">${nb.shortSub}</span><span>· ${nb.pages} p.</span>
+                        </div>
+                      </div>
+                      <div style="display:flex;align-items:center;justify-content:space-between;padding-top:4px;">
+                        ${badge(nb)}
+                        <span style="font-size:10px;color:${p.muted};">${nb.updated}</span>
+                      </div>
+                    </div>
+                  </button>`).join('')}
+              </div>
+            </div>
+          </main>
+        </div>`;
+    }
+
+    function renderSync(p) {
+      return `
+        <div class="sync-root" style="background:${p.desk};color:${p.ink};">
+          <div class="sync-header" style="background:${p.sidebar};border-bottom:1px solid ${p.border};">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button onclick="setScreen('library')" class="tool-btn btn-32">${ICONS.back}</button>
+              <div>
+                <div style="font-size:14px;font-weight:600;">Transferencia, Destinos y Portapapeles</div>
+                <div style="font-size:11px;color:${p.muted};">Tu app actual de conexión integrada dentro del editor (actualización sin duplicados)</div>
+              </div>
+            </div>
+            <button onclick="triggerSync()" style="padding:7px 14px;border-radius:999px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.accent};color:#fff;">
+              ${ICONS.sync}<span>${state.syncStatus==='syncing'?'Sincronizando…':'Sincronizar ahora'}</span>
+            </button>
+          </div>
+          <div class="sync-grid no-scroll">
+            <div class="sync-card" style="background:${p.card};border:1px solid ${p.border};">
+              <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:${p.muted};">Destinos activos (.xopp + PDF)</div>
+              <div class="sync-row" style="background:${p.paperAlt};">
+                <div style="display:flex;align-items:center;gap:10px;"><span style="color:${p.accent};">${ICONS.pc}</span><div><div style="font-weight:600;">PC principal · 192.168.1.42:8787</div><div style="font-size:11px;color:${p.muted};">Actualiza por doc_id · 38 apuntes indexados</div></div></div>
+                <span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:500;background:rgba(46,158,107,0.14);color:#2E9E6B;">Conectada</span>
+              </div>
+              <div class="sync-row" style="background:${p.paperAlt};">
+                <div style="display:flex;align-items:center;gap:10px;"><span style="color:${p.muted};">${ICONS.pc}</span><div><div style="font-weight:600;">PC secundaria · 192.168.1.58:8787</div><div style="font-size:11px;color:${p.muted};">Apagada — 1 entrega en cola automática</div></div></div>
+                <span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:500;background:rgba(217,119,54,0.14);color:#D97736;">En cola</span>
+              </div>
+              <div class="sync-row" style="background:${p.paperAlt};">
+                <div style="display:flex;align-items:center;gap:10px;"><span style="color:${p.accent};">${ICONS.cloud}</span><div><div style="font-weight:600;">Google Drive (directo · PATCH)</div><div style="font-size:11px;color:${p.muted};">Carpeta Apuntes-tableta · Sin duplicados</div></div></div>
+                <span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:500;background:rgba(46,158,107,0.14);color:#2E9E6B;">Activo</span>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:16px;">
+              <div class="sync-card" style="background:${p.card};border:1px solid ${p.border};">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <span style="font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:${p.muted};">Portapapeles compartido</span>
+                  <span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:500;background:rgba(46,158,107,0.14);color:#2E9E6B;">Escuchando PC</span>
+                </div>
+                <div style="padding:12px;border-radius:12px;background:${p.paperAlt};font-size:12px;display:flex;flex-direction:column;gap:4px;">
+                  <div style="color:${p.muted};">Último recibido desde PC principal:</div>
+                  <div style="font-weight:500;">Captura: Ejercicio 4.b (PNG · 142 KB)</div>
+                </div>
+                <div style="display:flex;gap:8px;font-size:12px;">
+                  <button onclick="pasteFromPc()" style="padding:6px 12px;border-radius:12px;font-weight:500;background:${p.accentSoft};color:${p.accent};">Pegar en nota abierta</button>
+                  <button style="padding:6px 12px;border-radius:12px;background:${p.paperAlt};color:${p.ink};">Enviar lo copiado</button>
+                </div>
+              </div>
+              <div class="sync-card" style="background:${p.card};border:1px solid ${p.border};gap:6px;">
+                <div style="display:flex;justify-content:space-between;font-size:12px;">
+                  <span style="font-weight:600;">Honor Choice Pencil</span>
+                  <span style="color:${p.muted};">Listo para Fase 0B</span>
+                </div>
+                <div style="font-size:11px;line-height:1.5;color:${p.muted};">
+                  Rechazo de palma estricto activado (solo lápiz escribe · dedos navegan). Calibración de presión, inclinación y botón físico disponible al emparejar el lápiz.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function render() {
+      const p = getP();
+      const setAct = (id, on) => document.getElementById(id).classList.toggle('active', on);
+      setAct('btn-theme-light', state.theme === 'light');
+      setAct('btn-theme-dark', state.theme === 'dark');
+      setAct('btn-orient-land', state.orientation === 'landscape');
+      setAct('btn-orient-port', state.orientation === 'portrait');
+      setAct('tab-editor', state.screen === 'editor');
+      setAct('tab-library', state.screen === 'library');
+      setAct('tab-sync', state.screen === 'sync');
+      document.getElementById('editor-quick-bar').style.display = state.screen === 'editor' ? 'flex' : 'none';
+      document.getElementById('tablet-shell').classList.toggle('portrait', state.orientation === 'portrait');
+
+      const screen = document.getElementById('tablet-screen');
+      if (state.screen === 'library') { screen.innerHTML = renderLibrary(p); return; }
+      if (state.screen === 'sync') { screen.innerHTML = renderSync(p); return; }
+
+      const doc = getDoc(), glass = p.glass, circ = (2 * Math.PI * 16).toFixed(1);
+      screen.innerHTML = `
+        <div class="editor-root" style="background:${p.desk};color:${p.ink};">
+          ${renderAppleDocumentIsland(p)}
+
+          <div class="pill-bar island-right ${glass}">
+            <button onclick="undoStroke()" class="tool-btn btn-32" title="Deshacer">${ICONS.undo}</button>
+            <button class="tool-btn btn-32" style="opacity:0.4;" title="Rehacer">${ICONS.redo}</button>
+            <div class="v-div" style="background:${p.border};"></div>
+            <button onclick="state.openPopover = state.openPopover === 'layers' ? null : 'layers'; render();" class="tool-btn btn-32"
+              style="${state.openPopover==='layers'?`background:${p.rowHover};color:${p.accent};`:''}" title="Capas">${ICONS.layers}</button>
+            <button onclick="state.openPopover = state.openPopover === 'sync' ? null : 'sync'; render();" class="tool-btn btn-32" title="Sincronización">
+              <span style="width:8px;height:8px;border-radius:999px;background:${state.syncStatus==='syncing'?p.accent:'#30A46C'};"></span>
+            </button>
+          </div>
+
+          ${state.openPopover === 'layers' ? `
+            <div id="active-popover" class="popover menu-in ${glass}" style="top:60px;right:14px;width:192px;padding:10px;color:${p.ink};display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;justify-content:space-between;padding:0 6px 4px;font-size:11px;"><span style="font-weight:500;color:${p.muted};">Capas</span><span style="color:${p.accent};">+ Nueva</span></div>
+              <div style="padding:6px 10px;border-radius:12px;font-weight:500;display:flex;justify-content:space-between;background:${p.rowHover};"><span>Capa 2</span><span style="color:${p.accent};">${ICONS.check}</span></div>
+              <div style="padding:6px 10px;border-radius:12px;color:${p.muted};">Capa 1</div>
+              <div style="padding:6px 10px;border-radius:12px;color:${p.muted};">Fondo (${doc.paper})</div>
+            </div>` : ''}
+
+          ${state.openPopover === 'sync' ? `
+            <div id="active-popover" class="popover menu-in ${glass}" style="top:60px;right:14px;width:224px;padding:12px;color:${p.ink};display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;"><span style="font-weight:500;">Sincronización</span><span style="font-size:11px;color:#30A46C;">Al día</span></div>
+              <div style="font-size:11px;color:${p.muted};line-height:1.5;">PC principal · .xopp + PDF ✓<br/>Google Drive · PATCH ✓</div>
+              <div style="display:flex;gap:6px;padding-top:4px;">
+                <button onclick="triggerSync()" style="flex:1;padding:6px;border-radius:12px;font-weight:500;background:${p.accentSoft};color:${p.accent};">${state.syncStatus==='syncing'?'Actualizando…':'Actualizar'}</button>
+                <button onclick="setScreen('sync')" style="padding:6px 10px;border-radius:12px;background:${p.rowHover};color:${p.ink};">Ajustes</button>
+              </div>
+            </div>` : ''}
+
+          ${renderAppleToolbar(p)}
+
+          <div id="hold-halo" style="pointer-events:none;position:absolute;z-index:30;display:none;width:44px;height:44px;">
+            <svg width="44" height="44" viewBox="0 0 44 44">
+              <circle cx="22" cy="22" r="16" fill="none" stroke="${p.border}" stroke-width="2"/>
+              <circle id="hold-ring-progress" cx="22" cy="22" r="16" fill="none" stroke="${p.accent}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${circ}" transform="rotate(-90 22 22)"/>
+            </svg>
+          </div>
+
+          <div class="paper-stage ${state.toolbarPinned ? 'pinned' : ''}">
+            <div class="paper-sheet ${p.paperShadow}" style="background:${p.paper};">
+              <canvas id="note-canvas" width="820" height="530"></canvas>
+              <div class="page-counter" style="color:${p.muted};">${doc.curPage} / ${doc.pages}</div>
+            </div>
+          </div>
+        </div>`;
+
+      attachCanvasLogic();
+    }
+
+    render();
+  </script>
+</body>
+</html>

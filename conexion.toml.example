@@ -1,0 +1,61 @@
+# ---------------------------------------------------------------------------
+#  conexion — configuracion de ejemplo
+#  Copia este archivo como `conexion.toml` y ajusta las rutas si lo necesitas.
+#  Si dejas `clave` vacia, la app inventara una clave aleatoria segura la
+#  primera vez que arranque.
+# ---------------------------------------------------------------------------
+
+[rutas]
+# "auto" busca la carpeta Apuntes dentro de Mi unidad, en cualquier letra de
+# unidad. Asi esta misma carpeta funciona en otra PC sin tocar nada.
+raiz          = "auto"
+buzon_tableta = "auto"       # carpeta que crea la app al subir directo a Drive
+entrada       = "Entrada"    # aqui suelta la tableta
+apuntes       = "Clases"     # archivo ordenado por materia y mes
+duplicados    = "_Duplicados"
+
+[pc]
+# La PC que archiva es la que mueve y renombra lo que llega. Ponlo en false en
+# la segunda PC si quieres que solo lea y busque, sin tocar los archivos.
+archivar = true
+
+[servidor]
+puerto = 8787
+clave  = ""  # vacia = se genera automaticamente; o pon tu propia clave
+
+[portapapeles]
+activo    = true
+intervalo = 0.7              # cada cuanto se mira el portapapeles, en segundos
+limite_kb = 100              # un pegote mayor que esto no se manda por la red
+
+[ocr]
+motor     = "ninguno"        # ninguno | drive | tesseract
+idioma    = "es"             # para el OCR de Drive
+tesseract = "tesseract"      # solo si usas el motor tesseract
+idiomas   = "spa+eng"
+
+# Alias de carpeta/prefijo -> nombre completo de la materia.
+[materias]
+"arqui" = "Arquitectura de Computadores"
+"calc" = "Cálculo II"
+"estad" = "Estadística y Probabilidad"
+"discretas" = "Estructuras Discretas"
+"modelado" = "Modelamiento e Integración de Sistemas"
+"sisorg" = "Sistemas Organizacionales"
+"arquitectura" = "Arquitectura de Computadores"
+"calculo" = "Cálculo II"
+"calculo ii" = "Cálculo II"
+"Cálculo II" = "Cálculo II"
+"estadistica" = "Estadística y Probabilidad"
+"Estadística y Probabilidad" = "Estadística y Probabilidad"
+"estructuras discretas" = "Estructuras Discretas"
+"Estructuras Discretas" = "Estructuras Discretas"
+"sistemas" = "Modelamiento e Integración de Sistemas"
+"organizacionales" = "Sistemas Organizacionales"
+
+[materias_cortas]
+"Estructuras Discretas" = "Discretas"
+"Estadística y Probabilidad" = "Estadística"
+"Arquitectura de Computadores" = "Arquitectura"
+"Modelamiento e Integración de Sistemas" = "Modelado"
+"Sistemas Organizacionales" = "Organizacionales"

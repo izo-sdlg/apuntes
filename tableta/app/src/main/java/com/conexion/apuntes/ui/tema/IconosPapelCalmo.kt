@@ -1,0 +1,266 @@
+package com.conexion.apuntes.ui.tema
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Conjunto completo de iconos vectoriales SVG 1:1 de «Papel Calmo»
+ * (transcritos exactamente desde `ICONS` en diseno/maqueta_papel_calmo.html).
+ *
+ * Trazo monocromo `1.75dp` (`StrokeCap.Round`, `StrokeJoin.Round`), viewport 24×24.
+ */
+object IconosPapelCalmo {
+
+    private fun construir(
+        nombre: String,
+        trazo: Float = 1.75f,
+        vararg rutasSvg: String,
+    ): ImageVector {
+        val builder = ImageVector.Builder(
+            name = nombre,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        )
+        val pincel = SolidColor(Color.Black)
+        for (d in rutasSvg) {
+            builder.addPath(
+                pathData = addPathNodes(d),
+                stroke = pincel,
+                strokeLineWidth = trazo,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+        return builder.build()
+    }
+
+    val Back: ImageVector by lazy {
+        construir("back", 1.8f, "M15 18l-6-6 6-6")
+    }
+
+    val Pen: ImageVector by lazy {
+        construir(
+            "pen",
+            1.75f,
+            "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
+            "M15 5l4 4",
+        )
+    }
+
+    val Highlighter: ImageVector by lazy {
+        construir(
+            "highlighter",
+            1.75f,
+            "M9 11l-6 6v3h9l3-3",
+            "M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4",
+        )
+    }
+
+    val Eraser: ImageVector by lazy {
+        construir(
+            "eraser",
+            1.75f,
+            "M7 21l-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21",
+            "M22 21H7",
+            "M5 11l9 9",
+        )
+    }
+
+    val Lasso: ImageVector by lazy {
+        construir(
+            "lasso",
+            1.75f,
+            "M7 22a5 5 0 0 1-2-4",
+            "M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1",
+            "M5 14a2 2 0 1 0 0 4a2 2 0 1 0 0-4Z",
+        )
+    }
+
+    val Ruler: ImageVector by lazy {
+        construir(
+            "ruler",
+            1.75f,
+            "M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z",
+            "M14.5 12.5l2-2",
+            "M11.5 9.5l2-2",
+            "M8.5 6.5l2-2",
+            "M17.5 15.5l2-2",
+        )
+    }
+
+    val Setsquare: ImageVector by lazy {
+        construir(
+            "setsquare",
+            1.75f,
+            "M3 20h18L3 4v16Z",
+            "M7 16h5.5L7 10.5V16Z",
+        )
+    }
+
+    val Compass: ImageVector by lazy {
+        construir(
+            "compass",
+            1.75f,
+            "M12 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4Z",
+            "M10.8 6.7L5 21",
+            "M13.2 6.7L19 21",
+            "M6.5 15.5a9 9 0 0 0 11 0",
+        )
+    }
+
+    val Shapes: ImageVector by lazy {
+        construir(
+            "shapes",
+            1.75f,
+            "M8.3 10a0.7 0.7 0 0 1-0.626-1.079L11.4 3a0.7 0.7 0 0 1 1.198-0.043L16.3 8.9a0.7 0.7 0 0 1-0.572 1.1Z",
+            "M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1Z",
+            "M17.5 14a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7Z",
+        )
+    }
+
+    val VSpace: ImageVector by lazy {
+        construir(
+            "vspace",
+            1.75f,
+            "M4 12h16",
+            "M12 3l-3 3h6Z",
+            "M12 21l-3-3h6Z",
+        )
+    }
+
+    val Plus: ImageVector by lazy {
+        construir("plus", 1.9f, "M12 5v14", "M5 12h14")
+    }
+
+    val Undo: ImageVector by lazy {
+        construir(
+            "undo",
+            1.75f,
+            "M9 14L4 9l5-5",
+            "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+        )
+    }
+
+    val Redo: ImageVector by lazy {
+        construir(
+            "redo",
+            1.75f,
+            "M15 14l5-5-5-5",
+            "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
+        )
+    }
+
+    val Layers: ImageVector by lazy {
+        construir(
+            "layers",
+            1.75f,
+            "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z",
+            "M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65",
+            "M22 17.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65",
+        )
+    }
+
+    val Pin: ImageVector by lazy {
+        construir(
+            "pin",
+            1.8f,
+            "M12 17v5",
+            "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78 0.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-0.76a2 2 0 0 0-1.11-1.79l-1.78-0.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z",
+        )
+    }
+
+    val Swap: ImageVector by lazy {
+        construir(
+            "swap",
+            1.8f,
+            "M16 3l4 4-4 4",
+            "M20 7H4",
+            "M8 21l-4-4 4-4",
+            "M4 17h16",
+        )
+    }
+
+    val ChevDown: ImageVector by lazy {
+        construir("chevDown", 1.9f, "M6 9l6 6 6-6")
+    }
+
+    val Close: ImageVector by lazy {
+        construir("close", 2.0f, "M18 6L6 18", "M6 6l12 12")
+    }
+
+    val Check: ImageVector by lazy {
+        construir("check", 2.2f, "M20 6L9 17L4 12")
+    }
+
+    val Search: ImageVector by lazy {
+        construir(
+            "search",
+            1.8f,
+            "M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16Z",
+            "M21 21l-4.3-4.3",
+        )
+    }
+
+    val Pc: ImageVector by lazy {
+        construir(
+            "pc",
+            1.8f,
+            "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+            "M8 21h8",
+            "M12 17v4",
+        )
+    }
+
+    val Cloud: ImageVector by lazy {
+        construir(
+            "cloud",
+            1.8f,
+            "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z",
+        )
+    }
+
+    val Sync: ImageVector by lazy {
+        construir(
+            "sync",
+            1.8f,
+            "M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
+            "M3 3v5h5",
+            "M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16",
+            "M16 16h5v5",
+        )
+    }
+}
+
+/**
+ * Renderizador liviano de [ImageVector] tintado sin depender de Material 3 `Icon`.
+ */
+@Composable
+fun IconoCalmo(
+    icono: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    tamano: Dp = 16.dp,
+) {
+    val painter = rememberVectorPainter(image = icono)
+    Canvas(modifier = modifier.size(tamano)) {
+        with(painter) {
+            draw(
+                size = size,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint),
+            )
+        }
+    }
+}

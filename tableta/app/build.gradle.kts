@@ -1,0 +1,60 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    namespace = "com.conexion.apuntes"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.conexion.apuntes"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Firmado con la clave de depuracion: es una app personal que se
+            // instala a mano, no pasa por Play Store.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.graphics)
+    implementation(libs.compose.foundation)
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+
+    // Backdrop blur real (RenderEffect en Android 13/14 — Honor Pad 9)
+    implementation(libs.haze)
+
+    // Entrada de baja latencia y Jetpack Ink (listas para Fase 3)
+    implementation(libs.input.motionprediction)
+    implementation(libs.graphics.core)
+    implementation(libs.ink.authoring)
+    implementation(libs.ink.brush)
+    implementation(libs.ink.strokes)
+    implementation(libs.ink.rendering)
+
+    implementation(libs.coroutines.android)
+
+    testImplementation(libs.junit)
+}

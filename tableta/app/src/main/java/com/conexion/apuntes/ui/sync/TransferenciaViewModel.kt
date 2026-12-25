@@ -1,0 +1,423 @@
+package com.conexion.apuntes.ui.sync
+
+import android.app.Application
+import android.content.Context
+import android.net.wifi.WifiManager
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.conexion.apuntes.Drive
+import com.conexion.apuntes.Envio
+import com.conexion.apuntes.Portapapeles
+import com.conexion.apuntes.ServicioPortapapeles
+import com.conexion.apuntes.ui.tema.ModoTema
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.Locale
+
+enum class EstadoBadgeDestino { OK, COLA, INACTIVO, ALERTA }
+
+data class EstadoPcUi(
+    val id: String,
+    val titulo: String,
+    val direccion: String,
+    val subtitulo: String,
+    val etiquetaBadge: String,
+    val tipoBadge: EstadoBadgeDestino,
+    val probando: Boolean = false,
+)
+
+data class EstadoTransferenciaUi(
+    val pc1: EstadoPcUi = EstadoPcUi(
+        id = Envio.PC1,
+        titulo = "PC principal",
+        direccion = "",
+        subtitulo = "Toca para configurar dirección y clave",
+        etiquetaBadge = "Sin usar",
+        tipoBadge = EstadoBadgeDestino.INACTIVO,
+    ),
+    val pc2: EstadoPcUi = EstadoPcUi(
+        id = Envio.PC2,
+        titulo = "PC secundaria",
+        direccion = "",
+        subtitulo = "Déjala en blanco si no la usas",
+        etiquetaBadge = "Sin usar",
+        tipoBadge = EstadoBadgeDestino.INACTIVO,
+    ),
+    val claveConfigurada: Boolean = false,
+    val claveActual: String = "",
+    val driveConfigurado: Boolean = false,
+    val driveAutorizado: Boolean = false,
+    val driveSubtitulo: String = "Sin configurar · Pega el JSON OAuth",
+    val driveBadge: String = "Sin configurar",
+    val driveTipoBadge: EstadoBadgeDestino = EstadoBadgeDestino.INACTIVO,
+    val driveMensaje: String = "",
+    val driveConectando: Boolean = false,
+    val portapapelesActivo: Boolean = false,
+    val ultimoPortapapeles: String = "",
+    val fichasPendientes: Int = 0,
+    val entregasPendientes: Int = 0,
+    val sincronizando: Boolean = false,
+    val mensajeEstado: String = "",
+    val sugerenciaRed: String = "no disponible",
+    val ultimoFallo: String = "",
+    val puntaQuietaMs: Int = 460,
+    val modoTema: ModoTema = ModoTema.PAPEL_CALIDO,
+)
+
+class TransferenciaViewModel(application: Application) : AndroidViewModel(application) {
+
+    companion object {
+        const val PREF_PUNTA_QUIETA_MS = "punta_quieta_ms"
+        const val PREF_MODO_TEMA = "modo_tema_papel_calmo"
+    }
+
+    private val app: Context get() = getApplication<Application>().applicationContext
+
+    private val _ui = MutableStateFlow(EstadoTransferenciaUi())
+    val ui: StateFlow<EstadoTransferenciaUi> = _ui.asStateFlow()
+
+    init {
+        refrescar()
+        comprobarPcsSilencioso()
+    }
+
+    fun refrescar() {
+        val prefs = Envio.prefs(app)
+        val dir1 = Envio.direccion(app, Envio.PC1)
+        val dir2 = Envio.direccion(app, Envio.PC2)
+        val clave = Envio.clave(app)
+        val fichas = Envio.pendientes(app)
+        val entregas = Envio.entregasPendientes(app)
+        val papelActivo = Portapapeles.activo(app)
+        val ultimoTexto = Portapapeles.ultimoVisto
+        val fallo = prefs.getString(ServicioPortapapeles.FALLO, "") ?: ""
+        val holdMs = prefs.getInt(PREF_PUNTA_QUIETA_MS, 460)
+        val tema = ModoTema.desdeCodigo(prefs.getString(PREF_MODO_TEMA, ModoTema.PAPEL_CALIDO.codigo))
+
+        val driveConf = Drive.configurado(app)
+        val driveAuth = Drive.autorizado(app)
+        val diasDrive = Drive.diasConectado(app)
+        val (driveSub, driveBadge, driveTipo) = when {
+            !driveConf -> Triple(
+                "Sin configurar · Pega el JSON OAuth de Google Cloud",
+                "Sin configurar",
+                EstadoBadgeDestino.INACTIVO,
+            )
+            !driveAuth -> Triple(
+                "Cliente guardado · Falta conectar con Google",
+                "Falta conectar",
+                EstadoBadgeDestino.ALERTA,
+            )
+            diasDrive >= Drive.DIAS_EN_PRUEBA - 1 -> Triple(
+                "Conectado hace $diasDrive días · Conviene reconectar",
+                "Reconectar",
+                EstadoBadgeDestino.ALERTA,
+            )
+            else -> Triple(
+                "Carpeta ${Drive.RAIZ} · Sin duplicados",
+                "Activo",
+                EstadoBadgeDestino.OK,
+            )
+        }
+
+        _ui.update { actual ->
+            val pc1Base = if (dir1.isEmpty()) {
+                actual.pc1.copy(
+                    direccion = "",
+                    subtitulo = "Toca para poner la IP de tu PC principal",
+                    etiquetaBadge = "Sin usar",
+                    tipoBadge = EstadoBadgeDestino.INACTIVO,
+                )
+            } else if (actual.pc1.direccion != dir1 || actual.pc1.tipoBadge == EstadoBadgeDestino.INACTIVO) {
+                actual.pc1.copy(
+                    direccion = dir1,
+                    subtitulo = if (fichas > 0) "Actualiza por doc_id · $fichas en cola"
+                    else "Actualiza por doc_id · Toca para comprobar",
+                    etiquetaBadge = if (fichas > 0) "En cola" else "Configurada",
+                    tipoBadge = if (fichas > 0) EstadoBadgeDestino.COLA else EstadoBadgeDestino.OK,
+                )
+            } else {
+                actual.pc1.copy(direccion = dir1)
+            }
+
+            val pc2Base = if (dir2.isEmpty()) {
+                actual.pc2.copy(
+                    direccion = "",
+                    subtitulo = "Déjala en blanco si no la usas",
+                    etiquetaBadge = "Sin usar",
+                    tipoBadge = EstadoBadgeDestino.INACTIVO,
+                )
+            } else if (actual.pc2.direccion != dir2 || actual.pc2.tipoBadge == EstadoBadgeDestino.INACTIVO) {
+                actual.pc2.copy(
+                    direccion = dir2,
+                    subtitulo = if (fichas > 0) "$fichas entrega(s) en cola automática"
+                    else "Configurada · Toca para comprobar",
+                    etiquetaBadge = if (fichas > 0) "En cola" else "Configurada",
+                    tipoBadge = if (fichas > 0) EstadoBadgeDestino.COLA else EstadoBadgeDestino.OK,
+                )
+            } else {
+                actual.pc2.copy(direccion = dir2)
+            }
+
+            actual.copy(
+                pc1 = pc1Base,
+                pc2 = pc2Base,
+                claveConfigurada = clave.isNotEmpty(),
+                claveActual = clave,
+                driveConfigurado = driveConf,
+                driveAutorizado = driveAuth,
+                driveSubtitulo = driveSub,
+                driveBadge = driveBadge,
+                driveTipoBadge = driveTipo,
+                portapapelesActivo = papelActivo,
+                ultimoPortapapeles = ultimoTexto,
+                fichasPendientes = fichas,
+                entregasPendientes = entregas,
+                sugerenciaRed = sugerenciaRed(),
+                ultimoFallo = fallo,
+                puntaQuietaMs = holdMs,
+                modoTema = tema,
+            )
+        }
+    }
+
+    fun comprobarPcsSilencioso() {
+        val dir1 = Envio.direccion(app, Envio.PC1)
+        val dir2 = Envio.direccion(app, Envio.PC2)
+        if (dir1.isNotEmpty()) probarPc(Envio.PC1, dir1, guardar = false)
+        if (dir2.isNotEmpty()) probarPc(Envio.PC2, dir2, guardar = false)
+    }
+
+    fun guardarYProbarPc(cual: String, direccion: String, clave: String?) {
+        if (clave != null) {
+            Envio.guardarClave(app, clave)
+        }
+        Envio.guardarDireccion(app, cual, direccion)
+        val limpia = Envio.direccion(app, cual)
+        refrescar()
+        if (limpia.isEmpty()) {
+            _ui.update { it.copy(mensajeEstado = "${Envio.nombreDestino(cual)} desactivada.") }
+            return
+        }
+        probarPc(cual, limpia, guardar = false)
+    }
+
+    private fun probarPc(cual: String, direccion: String, guardar: Boolean) {
+        if (guardar) Envio.guardarDireccion(app, cual, direccion)
+        actualizarPc(cual) {
+            it.copy(
+                direccion = direccion,
+                subtitulo = "Probando conexión…",
+                probando = true,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val total = Envio.comprobar(app, cual)
+                Envio.materias(app)
+                actualizarPc(cual) {
+                    it.copy(
+                        direccion = direccion,
+                        subtitulo = "Actualiza por doc_id · $total apuntes indexados",
+                        etiquetaBadge = "Conectada",
+                        tipoBadge = EstadoBadgeDestino.OK,
+                        probando = false,
+                    )
+                }
+            } catch (e: IOException) {
+                val pendientes = Envio.pendientes(app)
+                val detalle = e.message ?: "sin respuesta"
+                actualizarPc(cual) {
+                    it.copy(
+                        direccion = direccion,
+                        subtitulo = if (pendientes > 0) {
+                            "Sin conexión ($detalle) — $pendientes en cola automática"
+                        } else {
+                            "Sin respuesta ($detalle)"
+                        },
+                        etiquetaBadge = if (pendientes > 0) "En cola" else "Sin conexión",
+                        tipoBadge = EstadoBadgeDestino.COLA,
+                        probando = false,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun actualizarPc(cual: String, transform: (EstadoPcUi) -> EstadoPcUi) {
+        _ui.update {
+            if (cual == Envio.PC1) it.copy(pc1 = transform(it.pc1))
+            else it.copy(pc2 = transform(it.pc2))
+        }
+    }
+
+    fun guardarClave(clave: String) {
+        Envio.guardarClave(app, clave)
+        _ui.update { it.copy(mensajeEstado = "Clave de las PC guardada.") }
+        refrescar()
+    }
+
+    fun guardarClienteDrive(json: String) {
+        try {
+            Drive.guardarCliente(app, json)
+            _ui.update { it.copy(driveMensaje = "Cliente OAuth guardado. Ahora pulsa Conectar con Google.") }
+        } catch (e: IOException) {
+            _ui.update { it.copy(driveMensaje = e.message ?: "JSON inválido.") }
+        }
+        refrescar()
+    }
+
+    fun conectarDrive(abrirNavegador: (String) -> Unit) {
+        if (!Drive.configurado(app)) {
+            _ui.update { it.copy(driveMensaje = "Primero pega y guarda el cliente OAuth.") }
+            return
+        }
+        _ui.update { it.copy(driveConectando = true, driveMensaje = "Abriendo navegador para autorizar…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                Drive.Espera().use { espera ->
+                    val url = espera.url(app)
+                    withContext(Dispatchers.Main) {
+                        abrirNavegador(url)
+                    }
+                    val codigo = espera.esperarCodigo()
+                        ?: throw IOException("No llegó el código de autorización")
+                    Drive.canjear(app, codigo, espera.redireccion())
+                    _ui.update {
+                        it.copy(
+                            driveConectando = false,
+                            driveMensaje = "Google Drive conectado correctamente.",
+                            mensajeEstado = "Google Drive conectado.",
+                        )
+                    }
+                    refrescar()
+                }
+            } catch (e: Exception) {
+                _ui.update {
+                    it.copy(
+                        driveConectando = false,
+                        driveMensaje = "No se pudo conectar: ${e.message ?: e}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun desconectarDrive() {
+        Drive.olvidar(app)
+        _ui.update { it.copy(driveMensaje = "Google Drive desconectado.", mensajeEstado = "Drive desconectado.") }
+        refrescar()
+    }
+
+    fun sincronizarAhora() {
+        if (_ui.value.sincronizando) return
+        _ui.update { it.copy(sincronizando = true, mensajeEstado = "Sincronizando pendientes…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = Envio.enviarPendientes(app)
+            comprobarPcsSilencioso()
+            _ui.update {
+                it.copy(
+                    sincronizando = false,
+                    mensajeEstado = res.resumen(),
+                )
+            }
+            refrescar()
+        }
+    }
+
+    fun alternarPortapapeles(pedirPermisoNotificaciones: () -> Unit) {
+        if (Portapapeles.activo(app)) {
+            Portapapeles.activar(app, false)
+            ServicioPortapapeles.parar(app)
+            _ui.update { it.copy(mensajeEstado = "Portapapeles compartido desactivado.") }
+            refrescar()
+            return
+        }
+        if (Portapapeles.hosts(app).isEmpty()) {
+            _ui.update { it.copy(mensajeEstado = "Configura primero la dirección de una PC.") }
+            return
+        }
+        if (Envio.clave(app).isEmpty()) {
+            _ui.update { it.copy(mensajeEstado = "Falta la clave de las PC para activar el portapapeles.") }
+            return
+        }
+        pedirPermisoNotificaciones()
+        Portapapeles.activar(app, true)
+        ServicioPortapapeles.arrancar(app)
+        _ui.update { it.copy(mensajeEstado = "Portapapeles compartido escuchando a la PC.") }
+        refrescar()
+    }
+
+    fun enviarLoCopiado(contextoActividad: Context) {
+        val texto = Portapapeles.leerDelSistema(contextoActividad)
+        if (texto.trim().isEmpty()) {
+            _ui.update { it.copy(mensajeEstado = "No hay texto copiado en el portapapeles.") }
+            return
+        }
+        Portapapeles.ultimoVisto = texto
+        _ui.update { it.copy(ultimoPortapapeles = texto, mensajeEstado = "Enviando texto a la PC…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val aviso = try {
+                Portapapeles.enviar(app, texto)
+                "Enviado a PC: ${ServicioPortapapeles.resumen(texto)}"
+            } catch (e: IOException) {
+                "No llegó a la PC (${e.message})"
+            }
+            _ui.update { it.copy(mensajeEstado = aviso) }
+        }
+    }
+
+    fun copiarUltimoFallo() {
+        val fallo = _ui.value.ultimoFallo
+        if (fallo.isNotEmpty()) {
+            Portapapeles.escribirEnElSistema(app, fallo)
+            _ui.update { it.copy(mensajeEstado = "Registro de fallo copiado al portapapeles.") }
+        }
+    }
+
+    fun borrarUltimoFallo() {
+        Envio.prefs(app).edit().remove(ServicioPortapapeles.FALLO).apply()
+        refrescar()
+    }
+
+    fun guardarPuntaQuietaMs(ms: Int) {
+        Envio.prefs(app).edit().putInt(PREF_PUNTA_QUIETA_MS, ms).apply()
+        _ui.update { it.copy(puntaQuietaMs = ms) }
+    }
+
+    fun guardarModoTema(modo: ModoTema) {
+        Envio.prefs(app).edit().putString(PREF_MODO_TEMA, modo.codigo).apply()
+        _ui.update { it.copy(modoTema = modo) }
+    }
+
+    fun limpiarMensaje() {
+        _ui.update { it.copy(mensajeEstado = "") }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sugerenciaRed(): String {
+        return try {
+            val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val ip = wifi.connectionInfo.ipAddress
+            if (ip != 0) {
+                String.format(
+                    Locale.US,
+                    "%d.%d.%d.x:8787",
+                    ip and 0xff,
+                    (ip shr 8) and 0xff,
+                    (ip shr 16) and 0xff,
+                )
+            } else {
+                "no disponible"
+            }
+        } catch (_: Exception) {
+            "no disponible"
+        }
+    }
+}

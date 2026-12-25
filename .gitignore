@@ -1,0 +1,72 @@
+# ==============================================================================
+# Secretos, credenciales y configuracion local (NUNCA subir a Git)
+# ==============================================================================
+conexion.toml
+credenciales/*
+!credenciales/LEEME.txt
+*cliente*.json
+*token*.json
+google-services.json
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# ==============================================================================
+# Datos personales, apuntes, indices y miniaturas locales
+# ==============================================================================
+Notas/
+.miniaturas/
+Entrada/
+Clases/
+_Duplicados/
+indice.sqlite3
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.xopp
+*.xopp.bg.pdf
+
+# ==============================================================================
+# Python / Windows builds
+# ==============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.exe
+*.spec
+.venv/
+venv/
+
+# ==============================================================================
+# Android / Gradle
+# ==============================================================================
+tableta/local.properties
+tableta/.gradle/
+tableta/.kotlin/
+tableta/build/
+tableta/app/build/
+tableta/.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+captures/
+
+# ==============================================================================
+# Sistema y editores
+# ==============================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+*.log
+*.tmp

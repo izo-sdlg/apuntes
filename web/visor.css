@@ -1,0 +1,144 @@
+:root {
+  color-scheme: light dark;
+  --fondo: #f6f7f9;
+  --panel: #ffffff;
+  --borde: #e3e6ec;
+  --texto: #161a20;
+  --tenue: #6b7280;
+  --acento: #2f6df6;
+  --acento-suave: #e8effe;
+  --sombra: 0 1px 2px rgba(16, 24, 40, .06), 0 6px 20px rgba(16, 24, 40, .06);
+  --radio: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #0f1115;
+    --panel: #171a21;
+    --borde: #262b35;
+    --texto: #e8eaee;
+    --tenue: #98a0ae;
+    --acento: #6ea0ff;
+    --acento-suave: #1d2740;
+    --sombra: none;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 15px/1.5 -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+  padding-bottom: 3rem;
+}
+
+header {
+  position: sticky; top: 0; z-index: 5;
+  background: color-mix(in srgb, var(--fondo) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--borde);
+  padding: .85rem 1rem .6rem;
+}
+.marca { display: flex; align-items: center; gap: .55rem; margin-bottom: .7rem; }
+.marca h1 { font-size: 1.05rem; margin: 0; letter-spacing: -.01em; }
+.punto { width: 9px; height: 9px; border-radius: 50%; background: var(--acento); }
+.contador { margin-left: auto; color: var(--tenue); font-size: .8rem; font-variant-numeric: tabular-nums; }
+
+.buscador { position: relative; }
+.buscador input {
+  width: 100%; padding: .7rem .9rem; font-size: 1rem;
+  border: 1px solid var(--borde); border-radius: 11px;
+  background: var(--panel); color: var(--texto);
+}
+.buscador input:focus { outline: 2px solid var(--acento); outline-offset: -1px; }
+.buscador button {
+  position: absolute; right: .4rem; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; color: var(--tenue); font-size: 1.4rem;
+  cursor: pointer; line-height: 1; padding: 0 .4rem;
+}
+
+.materias {
+  display: flex; gap: .4rem; overflow-x: auto; margin-top: .7rem;
+  padding-bottom: .2rem; scrollbar-width: none;
+}
+.materias::-webkit-scrollbar { display: none; }
+.filtro {
+  flex: 0 0 auto; border: 1px solid var(--borde); background: var(--panel);
+  color: var(--tenue); border-radius: 999px; padding: .3rem .75rem;
+  font-size: .82rem; cursor: pointer; white-space: nowrap;
+}
+.filtro.activo { background: var(--acento-suave); border-color: var(--acento); color: var(--acento); font-weight: 600; }
+
+.rejilla {
+  display: grid; gap: .75rem; padding: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+}
+.tarjeta {
+  display: flex; gap: .85rem; background: var(--panel); border: 1px solid var(--borde);
+  border-radius: var(--radio); padding: .8rem; cursor: pointer; box-shadow: var(--sombra);
+  transition: transform .12s ease, border-color .12s ease;
+}
+.tarjeta:hover, .tarjeta:focus-visible { transform: translateY(-1px); border-color: var(--acento); outline: none; }
+.miniatura {
+  flex: 0 0 62px; height: 62px; border-radius: 10px; overflow: hidden;
+  background: var(--acento-suave); display: grid; place-items: center;
+}
+.miniatura img { width: 100%; height: 100%; object-fit: cover; }
+.ext { font-size: .68rem; font-weight: 700; letter-spacing: .06em; color: var(--acento); }
+.cuerpo { min-width: 0; flex: 1; }
+.cuerpo h2 { font-size: .95rem; margin: .2rem 0 .15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.chip { font-size: .7rem; color: var(--acento); font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.meta { margin: 0; font-size: .78rem; color: var(--tenue); }
+.extracto { margin: .35rem 0 0; font-size: .82rem; color: var(--tenue); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.extracto b { color: var(--texto); background: var(--acento-suave); }
+.etiquetas { margin: .35rem 0 0; font-size: .76rem; color: var(--acento); }
+.vacio { text-align: center; color: var(--tenue); padding: 3rem 1.5rem; }
+
+dialog {
+  width: min(980px, 100vw); height: min(92dvh, 100dvh); max-width: 100vw; max-height: 100dvh;
+  padding: 0; border: 0; border-radius: var(--radio); background: var(--panel); color: var(--texto);
+}
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+dialog[open] { display: flex; flex-direction: column; }
+.visor-barra {
+  display: flex; align-items: center; gap: 1rem; justify-content: space-between;
+  padding: .8rem 1rem; border-bottom: 1px solid var(--borde);
+}
+.visor-barra small { display: block; color: var(--tenue); font-size: .78rem; }
+.visor-acciones { display: flex; gap: .4rem; flex: 0 0 auto; }
+.boton {
+  border: 1px solid var(--borde); background: var(--fondo); color: var(--texto);
+  border-radius: 9px; padding: .45rem .8rem; font-size: .85rem; cursor: pointer;
+  text-decoration: none; display: inline-block;
+}
+.boton.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+.visor-cuerpo { flex: 1; overflow: auto; background: var(--fondo); display: grid; place-items: center; }
+.visor-cuerpo img { max-width: 100%; height: auto; }
+.visor-cuerpo iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.visor-cuerpo audio { width: min(90%, 480px); }
+.aviso { color: var(--tenue); padding: 2rem; }
+.etiquetador { display: flex; gap: .5rem; align-items: center; padding: .7rem 1rem; border-top: 1px solid var(--borde); }
+.etiquetador input {
+  flex: 1; padding: .5rem .7rem; border-radius: 9px; border: 1px solid var(--borde);
+  background: var(--fondo); color: var(--texto); font-size: .88rem;
+}
+.guardado { color: var(--acento); font-size: .8rem; }
+
+/* --- portapapeles compartido --- */
+.papel {
+  margin: .8rem 1rem 0; padding: .7rem .8rem;
+  background: var(--panel); border: 1px solid var(--borde);
+  border-radius: var(--radio); box-shadow: var(--sombra);
+}
+.papel-cabecera { display: flex; align-items: baseline; gap: .5rem; margin-bottom: .45rem; }
+.papel-cabecera strong { font-size: .9rem; }
+.papel-origen { color: var(--tenue); font-size: .78rem; }
+.papel textarea {
+  width: 100%; resize: vertical; padding: .5rem .7rem;
+  border-radius: 9px; border: 1px solid var(--borde);
+  background: var(--fondo); color: var(--texto);
+  font: inherit; font-size: .88rem;
+}
+.papel textarea:focus { outline: 2px solid var(--acento); outline-offset: -1px; }
+.papel-acciones { display: flex; align-items: center; gap: .4rem; margin-top: .5rem; }
+.papel-aviso { color: var(--tenue); font-size: .78rem; }

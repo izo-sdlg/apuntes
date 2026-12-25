@@ -1,0 +1,10 @@
+Aqui van dos archivos, y ninguno debe salir de esta carpeta.
+
+  cliente.json  el cliente OAuth que descargas de Google Cloud (paso 4 del
+                apartado 5 del README).
+  token.json    lo genera "conexion google" tras dar permiso en el navegador.
+                Contiene un permiso duradero sobre los archivos que crea esta
+                aplicacion: no lo compartas ni lo subas a Drive.
+
+Para cortar el acceso: borra los dos archivos y revoca la aplicacion en
+https://myaccount.google.com/permissions

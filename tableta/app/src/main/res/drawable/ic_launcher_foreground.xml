@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Resalte amarillo cálido suave (x=28..60, y=34..41.5, rx=3.75) -->
+    <path
+        android:fillAlpha="0.48"
+        android:fillColor="#FFFFDE5C"
+        android:pathData="M31.75,34 L56.25,34 C58.32,34 60,35.68 60,37.75 C60,39.82 58.32,41.5 56.25,41.5 L31.75,41.5 C29.68,41.5 28,39.82 28,37.75 C28,35.68 29.68,34 31.75,34 Z" />
+
+    <!-- Línea guía de encabezado de apunte -->
+    <path
+        android:pathData="M31,38 L54,38"
+        android:strokeAlpha="0.55"
+        android:strokeColor="#FF7E8188"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+
+    <!-- Trazo caligráfico fluido Azul Apple (#007AFF) -->
+    <path
+        android:pathData="M27.5,69.5 C35,68.5 38,48.5 46.5,48.5 C53.5,48.5 50.5,65.5 58.5,64.5 C62,64 64,60.5 65.5,58"
+        android:strokeColor="#FF007AFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.4" />
+
+    <!-- Stylus minimalista descansando en el extremo del trazo (zona segura 66dp) -->
+    <group
+        android:rotation="34"
+        android:translateX="65.5"
+        android:translateY="58">
+
+        <!-- Sombra ambiental suave del stylus -->
+        <path
+            android:fillAlpha="0.12"
+            android:fillColor="#FF000000"
+            android:pathData="M0.9,-21.8 L2.7,-21.8 C4.2,-21.8 5.3,-20.7 5.3,-19.2 L5.3,-8.2 C5.3,-6.7 4.2,-5.6 2.7,-5.6 L0.9,-5.6 C-0.6,-5.6 -1.7,-6.7 -1.7,-8.2 L-1.7,-19.2 C-1.7,-20.7 -0.6,-21.8 0.9,-21.8 Z" />
+
+        <!-- Cono de punta -->
+        <path
+            android:fillColor="#FFE8E2D6"
+            android:pathData="M0,0 L-3.5,-8 L3.5,-8 Z" />
+
+        <!-- Punta fina de tinta azul -->
+        <path
+            android:fillColor="#FF007AFF"
+            android:pathData="M0,0 L-1.4,-3.4 L1.4,-3.4 Z" />
+
+        <!-- Cuerpo grafito del lápiz (-3.5..3.5, -24..-7.6, rx=2.6) -->
+        <path
+            android:fillColor="#FF23262E"
+            android:pathData="M-0.9,-24 L0.9,-24 C2.34,-24 3.5,-22.84 3.5,-21.4 L3.5,-10.2 C3.5,-8.76 2.34,-7.6 0.9,-7.6 L-0.9,-7.6 C-2.34,-7.6 -3.5,-8.76 -3.5,-10.2 L-3.5,-21.4 C-3.5,-22.84 -2.34,-24 -0.9,-24 Z" />
+
+        <!-- Brillo especular lateral sutil -->
+        <path
+            android:fillAlpha="0.65"
+            android:fillColor="#FF3A3F4B"
+            android:pathData="M-0.85,-23 C-0.44,-23 -0.1,-22.66 -0.1,-22.25 L-0.1,-9.35 C-0.1,-8.94 -0.44,-8.6 -0.85,-8.6 C-1.26,-8.6 -1.6,-8.94 -1.6,-9.35 L-1.6,-22.25 C-1.6,-22.66 -1.26,-23 -0.85,-23 Z" />
+
+        <!-- Aro metálico Azul Apple -->
+        <path
+            android:fillColor="#FF007AFF"
+            android:pathData="M-3.5,-10.8 L3.5,-10.8 L3.5,-8.5 L-3.5,-8.5 Z" />
+    </group>
+</vector>

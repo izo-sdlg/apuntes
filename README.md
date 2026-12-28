@@ -1,24 +1,34 @@
 # conexión
 
-Tus apuntes de clase de la Honor Pad 9, ordenados solos y disponibles en todos
-tus dispositivos, apoyados en los **4 TB de Google Drive** que ya pagas.
+Editor nativo de apuntes para **cualquier tableta Android** (compatible con
+Xournal++ `.xopp`), sincronizado automáticamente con Windows y **Google Drive**.
+
+> **Compatibilidad (Android y lápices):** Esta app **no es exclusiva de una marca
+> ni de un lápiz concreto**. Funciona en cualquier tableta o teléfono con
+> **Android 7.0 o superior** y con **cualquier lápiz activo estándar de Android**
+> (Samsung S Pen, Xiaomi Smart Pen, Lenovo Precision Pen, USI, Huawei M-Pencil,
+> Honor Choice Pencil, etc.), además de soportar escritura táctil con el dedo.
+> Utiliza únicamente APIs estándar de Android/Jetpack sin SDKs propietarios.
+> *(Si ves menciones a la Honor Pad 9 en documentos internos de diseño o planes
+> del repositorio, es solo el equipo de referencia usado durante el desarrollo y
+> pruebas).*
 
 Dos aplicaciones:
 
 | | |
 |---|---|
-| **Apuntes** (Windows) | Ventana que ordena, busca y abre. Lleva dentro el vigilante y el servidor al que sube la tableta. Portable: la misma carpeta funciona en cualquier PC. |
-| **Apuntes** (Android) | Aparece al compartir desde Notas de Honor. Eliges materia de un toque y sale hacia los tres destinos. |
+| **Apuntes** (Windows) | Ventana que ordena, busca y abre tus cuadernos y PDFs. Incluye el vigilante y el servidor local al que sube la tableta. Portable: la misma carpeta funciona en cualquier PC. |
+| **Apuntes** (Android) | Editor nativo compatible con Xournal++ (`.xopp`) y destino en el menú *Compartir* de Android. Funciona en cualquier dispositivo Android 7.0+ con cualquier lápiz estándar o táctil. |
 
 Y de propina, **portapapeles compartido**: lo que copias en la PC lo pegas en la
 tableta y al revés ([sección 4](#4-portapapeles-compartido)).
 
 ```
                         ┌──────────────► PC principal ──┐
-   Honor Pad 9          │                               │
-   ───────────          │                               ▼
-   Notas de Honor ──► App Apuntes ──────► PC secundaria ─┼──► Clases/<Materia>/<mes>/
-        Compartir       │   (cola)                      │        en Google Drive
+   Tableta Android      │                               │
+   ───────────────      │                               ▼
+   Editor / Compartir ─► App Apuntes ───► PC secundaria ─┼──► Clases/<Materia>/<mes>/
+                        │   (cola)                      │        en Google Drive
                         │                               │
                         └──────────────► Google Drive ──┘
                                          (directo, sin PCs)
@@ -52,9 +62,9 @@ normal, sin terminal ni direcciones que escribir.
 - Abajo, **Copiar dirección para la tableta**, el botón **Portapapeles** (que lo
   deja en pausa) y, en la barra de estado, lo último que copiaste.
 
-Los nombres largos de materia se acortan en la ventana (*Arquitectura de
-Computadores* → *Arquitectura*). Si alguno no te gusta, cámbialo en
-`[materias_cortas]` del `conexion.toml`; las carpetas de Drive no se tocan.
+Los nombres largos de materia se acortan en la ventana (*Física General* →
+*Física*). Si alguno no te gusta, cámbialo en `[materias_cortas]` del
+`conexion.toml`; las carpetas de Drive no se tocan.
 
 La primera vez Windows preguntará si permites Python en **redes privadas**: di
 que sí, o la tableta no podrá subir.
@@ -118,7 +128,11 @@ arrancar.
 
 ---
 
-## 3. En la Honor Pad 9
+## 3. En la tableta Android
+
+Compatible con cualquier tableta o teléfono con **Android 7.0 o superior** y
+cualquier lápiz activo estándar (S Pen, Xiaomi Smart Pen, Lenovo Precision Pen,
+USI, Honor Choice Pencil, etc.), además de modo táctil opcional.
 
 **Instalar** (una vez): en la tableta, Drive → `Apuntes` → `app` →
 **Apuntes.apk** → instalar. Android pedirá permiso para instalar desde Drive.
@@ -191,8 +205,9 @@ y los apuntes se quedan en cola mientras tanto.
 
 ### El día a día
 
-1. En Notas de Honor: abre la nota → **Compartir** → PDF o imagen.
-2. Elige **Apuntes** en la lista de apps.
+1. Crea y edita tus cuadernos directamente en **Apuntes**, o abre una nota en
+   otra app → **Compartir** → PDF o imagen.
+2. Si compartes desde fuera, elige **Apuntes** en la lista de apps.
 3. Toca la materia.
 
 El apunte se copia a la cola y sale hacia todos los destinos configurados. Los
@@ -253,29 +268,30 @@ instalar nada, pero hay que tener la página abierta.
 
 | Lo que llega | Materia | Fecha | Título |
 |---|---|---|---|
-| desde la app, botón *Cálculo II* | Cálculo II | la del archivo | el nombre de la nota |
-| `calc/Integrales impropias.pdf` | Cálculo II | la del archivo | Integrales impropias |
-| `Cálculo II - Integrales.pdf` | Cálculo II | la del archivo | Integrales |
+| desde la app, botón *Matemáticas* | Matemáticas | la del archivo | el nombre de la nota |
+| `mat/Integrales impropias.pdf` | Matemáticas | la del archivo | Integrales impropias |
+| `Matemáticas - Integrales.pdf` | Matemáticas | la del archivo | Integrales |
 | `Nota 2026-09-01 Derivadas.pdf` | Sin clasificar | 1 sept 2026 | Derivadas |
 | `IMG_20260902_101500.jpg` | Sin clasificar | 2 sept 2026 | Foto 10:15 |
-| `organización 1788497271365.pdf` | Sin clasificar | la del archivo | organización |
+| `resumen_clase 1788497271365.pdf` | Sin clasificar | la del archivo | resumen_clase |
 
 Se quitan las marcas de tiempo que pegan las apps al compartir, las horas de
 las capturas y el ruido tipo `IMG_`. Si el mismo contenido llega dos veces —por
 dos destinos distintos, por ejemplo— el repetido va a `_Duplicados` y se queda
 el mejor clasificado. **Nunca se borra nada.**
 
-Las materias se configuran en `conexion.toml`. La clave corta es la carpeta que
-usa la tableta; el valor es lo que ves en pantalla:
+Las materias se configuran en `conexion.toml` (o directamente desde la app). La
+clave corta es la carpeta que usa la tableta; el valor es lo que ves en
+pantalla:
 
 ```toml
 [materias]
-arqui     = "Arquitectura de Computadores"
-calc      = "Cálculo II"
-estad     = "Estadística y Probabilidad"
-discretas = "Estructuras Discretas"
-modelado  = "Modelamiento e Integración de Sistemas"
-sisorg    = "Sistemas Organizacionales"
+mat  = "Matemáticas"
+fis  = "Física General"
+prog = "Programación"
+quim = "Química"
+hist = "Historia Universal"
+ing  = "Inglés"
 ```
 
 ---
@@ -304,7 +320,7 @@ búsqueda cubre título, materia, fecha, etiquetas y el contenido de los `.txt`.
 ## 8. Recompilar la app de Android
 
 ```bash
-cd tableta && "C:/Users/USUARio/.gradle/wrapper/dists/gradle-9.1.0-bin/9agqghryom9wkf8r80qlhnts3/gradle-9.1.0/bin/gradle.bat" assembleRelease
+cd tableta && gradle assembleRelease
 ```
 
 El APK sale en `tableta/app/build/outputs/apk/release/app-release.apk`. Cópialo

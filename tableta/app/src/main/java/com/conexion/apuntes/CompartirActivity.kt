@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.conexion.apuntes.datos.GestorMaterias
 import com.conexion.apuntes.datos.RepositorioApuntes
 import com.conexion.apuntes.ui.sync.TransferenciaViewModel
 import com.conexion.apuntes.ui.tema.ColoresMaterias
@@ -237,7 +238,10 @@ class CompartirActivity : ComponentActivity() {
                 nombreCompleto = nombre,
                 cortoVisible = ColoresMaterias.etiquetaCorta(nombre, codigo),
                 codigoCorto = codigo,
-                color = ColoresMaterias.colorDe(codigo.ifBlank { nombre }),
+                color = ColoresMaterias.colorDe(
+                    claveONombre = codigo.ifBlank { nombre },
+                    colorPersonalizadoArgb = GestorMaterias.colorPersonalizadoDe(this, nombre, codigo),
+                ),
             )
         }
         return base + MateriaOpcion(

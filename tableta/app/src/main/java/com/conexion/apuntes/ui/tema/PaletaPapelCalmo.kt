@@ -233,44 +233,79 @@ fun Modifier.applePressScale(interactionSource: MutableInteractionSource): Modif
     }
 }
 
-/** Tipografía limpia sans-serif Papel Calmo (solo Regular 400, Medium 500, SemiBold 600). */
+/**
+ * Tipografía limpia sans-serif Papel Calmo calibrada para Honor Pad 9
+ * (12.1", 2560 × 1600 px @ 288 dpi → 1422 × 889 dp, pesos Regular 400 / Medium 500 / SemiBold 600).
+ */
 object TipografiaPapelCalmo {
+    /** Título principal calmado de sección (Biblioteca estilo Papel Calmo / Honor Notes). */
+    fun tituloPantalla26(color: Color) = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        letterSpacing = (-0.5).sp,
+        color = color,
+    )
+
+    /** Título de cabecera de panel o marca (Sidebar `Apuntes`, cabecera Transferencia). */
+    fun tituloSeccion18(color: Color) = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        letterSpacing = (-0.25).sp,
+        color = color,
+    )
+
+    /** Título de tarjetas destacadas y modales (calibrado a 16 sp para 12.1"). */
     fun titulo14(color: Color) = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        letterSpacing = (-0.14).sp,
+        fontSize = 16.sp,
+        letterSpacing = (-0.16).sp,
         color = color,
     )
 
+    /** Texto principal de filas, buscador, controles y botones (calibrado a 14 sp para 12.1"). */
     fun cuerpo12(color: Color, peso: FontWeight = FontWeight.Normal) = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = peso,
-        fontSize = 12.sp,
+        fontSize = 14.sp,
         color = color,
     )
 
+    /** Metadatos, subtítulos y contador de página (calibrado a 12.5 sp para 12.1"). */
     fun subtitulo11(color: Color, peso: FontWeight = FontWeight.Normal) = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = peso,
+        fontSize = 12.5.sp,
+        color = color,
+    )
+
+    /** Etiquetas de sección en mayúsculas (calibrado a 11 sp para 12.1"). */
+    fun etiquetaSeccion10(color: Color) = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
+        letterSpacing = 0.7.sp,
+        color = color,
+    )
+
+    /** Badges de estado y píldoras de formato (calibrado a 11 sp para 12.1"). */
+    fun badge10(color: Color, peso: FontWeight = FontWeight.Medium) = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = peso,
         fontSize = 11.sp,
         color = color,
     )
+}
 
-    fun etiquetaSeccion10(color: Color) = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        letterSpacing = 0.6.sp,
-        color = color,
-    )
-
-    fun badge10(color: Color, peso: FontWeight = FontWeight.Medium) = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = peso,
-        fontSize = 10.sp,
-        color = color,
-    )
+/**
+ * Atenuado visual de vistas previas (`preview.png`) en Modo Noche Mate:
+ * suaviza el brillo de hojas claras sobre tarjetas oscuras sin modificar el archivo guardado.
+ */
+object AtenuadoMiniaturaNoche {
+    fun alfaImagen(esOscuro: Boolean): Float = if (esOscuro) 0.56f else 1.0f
+    fun colorVelo(esOscuro: Boolean): Color = if (esOscuro) Color(0x241B1C20) else Color.Transparent
 }
 
 /**
@@ -280,19 +315,25 @@ object TipografiaPapelCalmo {
 object ColoresMaterias {
     val Todas = Color(0xFF64748B)
 
-    private val respaldo = listOf(
-        Color(0xFF007AFF),
-        Color(0xFF7D63D9),
-        Color(0xFF309C74),
-        Color(0xFFE07A38),
-        Color(0xFFC8567D),
-        Color(0xFF4B8FA3),
+    /** Paleta curada «Papel Calmo» (8 tonos armónicos) para crear nuevas materias. */
+    val PaletaCreacion: List<Color> = listOf(
+        Color(0xFF007AFF), // Azul Apple
+        Color(0xFF7D63D9), // Violeta
+        Color(0xFF309C74), // Esmeralda
+        Color(0xFFE07A38), // Ámbar
+        Color(0xFFC8567D), // Frambuesa
+        Color(0xFF4B8FA3), // Petróleo
+        Color(0xFFD65A4F), // Terracota
+        Color(0xFF7B8F4E), // Oliva
     )
 
-    fun colorDe(claveONombre: String): Color {
+    private val respaldo = PaletaCreacion
+
+    fun colorDe(claveONombre: String, colorPersonalizadoArgb: Int? = null): Color {
+        if (colorPersonalizadoArgb != null) return Color(colorPersonalizadoArgb)
         val k = claveONombre.lowercase()
         return when {
-            k == "todas" || k.isEmpty() -> Todas
+            k == "todas" || k == "sin clasificar" || k.isEmpty() -> Todas
             k.contains("calc") || k.contains("cálc") -> Color(0xFF007AFF)
             k.contains("discret") -> Color(0xFF7D63D9)
             k.contains("estad") || k.contains("probab") -> Color(0xFF309C74)
@@ -303,18 +344,20 @@ object ColoresMaterias {
         }
     }
 
-    /** Etiqueta corta visual coherente con la sidebar de 208dp de la maqueta. */
+    /** Etiqueta corta visual coherente con la sidebar de la Biblioteca. */
     fun etiquetaCorta(nombreCompleto: String, corto: String): String {
         val k = corto.lowercase().ifEmpty { nombreCompleto.lowercase() }
+        val nom = nombreCompleto.trim()
         return when {
             k == "todas" -> "Todas"
-            k == "calc" -> "Cálculo II"
-            k == "discretas" -> "Discretas"
-            k == "estad" -> "Estadística"
-            k == "arqui" -> "Arquitectura"
-            k == "modelado" -> "Modelado"
-            k == "sisorg" -> "Organizacionales"
-            else -> nombreCompleto.ifBlank { corto }
+            k == "sin clasificar" -> "Sin clasificar"
+            k == "calc" && (nom.isEmpty() || nom.equals("Cálculo II", ignoreCase = true) || nom.equals("Calculo II", ignoreCase = true)) -> "Cálculo II"
+            k == "discretas" && (nom.isEmpty() || nom.equals("Estructuras Discretas", ignoreCase = true)) -> "Discretas"
+            k == "estad" && (nom.isEmpty() || nom.startsWith("Estadística", ignoreCase = true) || nom.startsWith("Estadistica", ignoreCase = true)) -> "Estadística"
+            k == "arqui" && (nom.isEmpty() || nom.startsWith("Arquitectura", ignoreCase = true)) -> "Arquitectura"
+            k == "modelado" && (nom.isEmpty() || nom.startsWith("Modelamiento", ignoreCase = true)) -> "Modelado"
+            k == "sisorg" && (nom.isEmpty() || nom.startsWith("Sistemas Organizacionales", ignoreCase = true)) -> "Organizacionales"
+            else -> nom.ifBlank { corto }
         }
     }
 }

@@ -10,9 +10,12 @@ import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.Portapapeles
 import com.conexion.apuntes.datos.EstadoSync
+import com.conexion.apuntes.datos.GestorMaterias
 import com.conexion.apuntes.datos.NotaRemotaPc
 import com.conexion.apuntes.datos.RegistroCuaderno
 import com.conexion.apuntes.datos.RepositorioApuntes
+import com.conexion.apuntes.datos.ResultadoEdicionMateria
+import androidx.compose.ui.graphics.toArgb
 import com.conexion.apuntes.documento.DimensionesPagina
 import com.conexion.apuntes.documento.EstiloFondoSolido
 import com.conexion.apuntes.ui.tema.ColoresMaterias
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +37,17 @@ import java.util.Locale
 enum class TipoMiniatura { CALC, PDF, GRAPH }
 
 enum class TipoEstadoCuaderno { OK, QUEUE, PC, REMOTE }
+
+enum class OrdenBiblioteca(val codigo: String, val etiqueta: String) {
+    RECIENTES("recientes", "Recientes"),
+    TITULO("titulo", "Título A–Z"),
+    PAGINAS("paginas", "Más páginas");
+
+    companion object {
+        fun desdeCodigo(codigo: String?): OrdenBiblioteca =
+            entries.firstOrNull { it.codigo == codigo } ?: RECIENTES
+    }
+}
 
 data class MateriaUi(
     val id: String,
@@ -69,6 +84,7 @@ data class EstadoBibliotecaUi(
     val materias: List<MateriaUi> = emptyList(),
     val materiaSeleccionada: String = "Todas",
     val consultaBusqueda: String = "",
+    val orden: OrdenBiblioteca = OrdenBiblioteca.RECIENTES,
     val cuadernos: List<CuadernoUi> = emptyList(),
     val enLinea: Boolean = true,
     val hostPcConectado: String? = null,
@@ -90,6 +106,10 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     private var jobBusqueda: Job? = null
 
     init {
+        val ordenGuardado = OrdenBiblioteca.desdeCodigo(
+            Envio.prefs(app).getString(PREF_ORDEN_BIBLIOTECA, OrdenBiblioteca.RECIENTES.codigo),
+        )
+        _ui.update { it.copy(orden = ordenGuardado) }
         recargar()
     }
 
@@ -106,16 +126,183 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val listaReal = Envio.materias(app)
-            materiasBase = listaReal.mapNotNull { par ->
-                val nombre = par.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val codigo = par.getOrNull(1)?.takeIf { it.isNotBlank() } ?: nombre.lowercase(Locale.ROOT)
-                nombre to codigo
-            }
+            // 1. Pintado instantáneo desde caché + materias locales (0 ms de espera de red)
+            actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
             ejecutarConsulta(
                 consulta = _ui.value.consultaBusqueda,
                 materiaSeleccionada = _ui.value.materiaSeleccionada,
+                consultarRemoto = false,
             )
+            // 2. Refresco opcional con PC en segundo plano (respeta locales y ocultas)
+            actualizarMateriasBaseDesde(Envio.materias(app))
+            ejecutarConsulta(
+                consulta = _ui.value.consultaBusqueda,
+                materiaSeleccionada = _ui.value.materiaSeleccionada,
+                consultarRemoto = true,
+            )
+        }
+    }
+
+    private fun actualizarMateriasBaseDesde(listaReal: List<Array<String>>) {
+        materiasBase = listaReal.mapNotNull { par ->
+            val nombre = par.getOrNull(0)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val codigo = par.getOrNull(1)?.takeIf { it.isNotBlank() } ?: nombre
+            nombre to codigo
+        }
+    }
+
+    fun agregarMateria(nombre: String, color: Color) {
+        val guardada = GestorMaterias.agregarMateria(app, nombre, color.toArgb())
+        if (guardada == null) {
+            _ui.update { it.copy(mensajeEstado = "Introduce un nombre válido para la materia.") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+            ejecutarConsulta(
+                consulta = _ui.value.consultaBusqueda,
+                materiaSeleccionada = _ui.value.materiaSeleccionada,
+                consultarRemoto = false,
+            )
+            _ui.update { it.copy(mensajeEstado = "Materia «${guardada.nombre}» añadida.") }
+        }
+    }
+
+    fun editarMateria(
+        materia: MateriaUi,
+        nuevoNombre: String,
+        nuevoColor: Color,
+        onResultado: (error: String?) -> Unit = {},
+    ) {
+        if (materia.id == "Todas") {
+            onResultado("Esta categoría no se puede editar.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val resultado = GestorMaterias.editarMateria(
+                context = app,
+                nombreAnterior = materia.nombreCompleto,
+                cortoAnterior = materia.codigoCorto,
+                nuevoNombreRaw = nuevoNombre,
+                nuevoColorArgb = nuevoColor.toArgb(),
+                materiasAdicionales = materiasBase,
+            )
+            when (resultado) {
+                is ResultadoEdicionMateria.Error -> {
+                    withContext(Dispatchers.Main) {
+                        onResultado(resultado.mensaje)
+                    }
+                }
+
+                is ResultadoEdicionMateria.Exito -> {
+                    var reasignados = 0
+                    val cambioMetadatos = resultado.cambioNombre ||
+                        resultado.materia.nombre != materia.nombreCompleto ||
+                        resultado.materia.corto != materia.codigoCorto
+                    if (cambioMetadatos) {
+                        val todosLocales = repositorio.listarLocales()
+                        val kNombre = GestorMaterias.normalizarClave(materia.nombreCompleto)
+                        val kCodigo = GestorMaterias.normalizarClave(materia.codigoCorto)
+                        for (reg in todosLocales) {
+                            val rN = GestorMaterias.normalizarClave(reg.materiaNombre)
+                            val rC = GestorMaterias.normalizarClave(reg.materiaCorta)
+                            val coincide = (kNombre.isNotEmpty() && (rN == kNombre || rC == kNombre)) ||
+                                (kCodigo.isNotEmpty() && (rC == kCodigo || rN == kCodigo))
+                            if (coincide) {
+                                repositorio.cambiarMateriaCuaderno(
+                                    docId = reg.docId,
+                                    materiaCorta = resultado.materia.corto,
+                                    materiaNombre = resultado.materia.nombre,
+                                )
+                                reasignados++
+                            }
+                        }
+                    }
+
+                    actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+
+                    val seleccionActual = _ui.value.materiaSeleccionada
+                    val nuevaSeleccion = if (
+                        seleccionActual == materia.id ||
+                        GestorMaterias.normalizarClave(seleccionActual) ==
+                        GestorMaterias.normalizarClave(materia.nombreCompleto)
+                    ) {
+                        resultado.materia.nombre
+                    } else {
+                        seleccionActual
+                    }
+                    _ui.update { it.copy(materiaSeleccionada = nuevaSeleccion) }
+
+                    ejecutarConsulta(
+                        consulta = _ui.value.consultaBusqueda,
+                        materiaSeleccionada = nuevaSeleccion,
+                        consultarRemoto = false,
+                    )
+
+                    val etiquetaFinal = ColoresMaterias.etiquetaCorta(
+                        resultado.materia.nombre,
+                        resultado.materia.corto,
+                    )
+                    val aviso = when {
+                        resultado.cambioNombre && reasignados > 0 ->
+                            "Materia actualizada a «$etiquetaFinal» ($reasignados cuaderno(s) reasignados)."
+                        resultado.cambioNombre ->
+                            "Materia renombrada a «$etiquetaFinal»."
+                        else ->
+                            "Color de «$etiquetaFinal» actualizado."
+                    }
+                    _ui.update { it.copy(mensajeEstado = aviso) }
+                    withContext(Dispatchers.Main) {
+                        onResultado(null)
+                    }
+                }
+            }
+        }
+    }
+
+    fun eliminarMateria(materia: MateriaUi) {
+        if (materia.id == "Todas") return
+        viewModelScope.launch(Dispatchers.IO) {
+            // Reasignar los cuadernos locales de esa materia a «Sin clasificar» sin borrar ningún apunte
+            val todosLocales = repositorio.listarLocales()
+            val kNombre = GestorMaterias.normalizarClave(materia.nombreCompleto)
+            val kCodigo = GestorMaterias.normalizarClave(materia.codigoCorto)
+            var movidos = 0
+            for (reg in todosLocales) {
+                val rN = GestorMaterias.normalizarClave(reg.materiaNombre)
+                val rC = GestorMaterias.normalizarClave(reg.materiaCorta)
+                val coincide = (kNombre.isNotEmpty() && (rN == kNombre || rC == kNombre)) ||
+                    (kCodigo.isNotEmpty() && (rC == kCodigo || rN == kCodigo))
+                if (coincide) {
+                    repositorio.cambiarMateriaCuaderno(
+                        docId = reg.docId,
+                        materiaCorta = "",
+                        materiaNombre = "Sin clasificar",
+                    )
+                    movidos++
+                }
+            }
+
+            GestorMaterias.eliminarMateria(app, materia.nombreCompleto, materia.codigoCorto)
+            actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+
+            val nuevaSeleccion = if (_ui.value.materiaSeleccionada == materia.id) {
+                "Todas"
+            } else {
+                _ui.value.materiaSeleccionada
+            }
+            _ui.update { it.copy(materiaSeleccionada = nuevaSeleccion) }
+            ejecutarConsulta(
+                consulta = _ui.value.consultaBusqueda,
+                materiaSeleccionada = nuevaSeleccion,
+                consultarRemoto = false,
+            )
+            val aviso = if (movidos > 0) {
+                "Materia «${materia.cortoVisible}» eliminada ($movidos cuaderno(s) siguen en «Todas»)."
+            } else {
+                "Materia «${materia.cortoVisible}» eliminada."
+            }
+            _ui.update { it.copy(mensajeEstado = aviso) }
         }
     }
 
@@ -127,6 +314,16 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     fun actualizarBusqueda(texto: String) {
         _ui.update { it.copy(consultaBusqueda = texto) }
         lanzarBusqueda(inmediata = texto.isBlank())
+    }
+
+    fun cambiarOrden(nuevoOrden: OrdenBiblioteca) {
+        Envio.prefs(app).edit().putString(PREF_ORDEN_BIBLIOTECA, nuevoOrden.codigo).apply()
+        _ui.update { st ->
+            st.copy(
+                orden = nuevoOrden,
+                cuadernos = ordenarCuadernos(st.cuadernos, nuevoOrden),
+            )
+        }
     }
 
     fun limpiarMensaje() {
@@ -346,7 +543,11 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun ejecutarConsulta(consulta: String, materiaSeleccionada: String) {
+    private fun ejecutarConsulta(
+        consulta: String,
+        materiaSeleccionada: String,
+        consultarRemoto: Boolean = true,
+    ) {
         // 1. Resultados locales instantáneos desde SQLite + FTS5
         val todosLocales = repositorio.listarLocales()
         val filtradosLocales = repositorio.buscarLocales(
@@ -356,8 +557,14 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         val hashesLocales = todosLocales.mapNotNull { it.hashLocal.takeIf(String::isNotBlank) }.toSet()
 
         // 2. Consulta remota opcional a la PC (GET /api/buscar)
-        val remotoTodos = repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
-        val remotoFiltrado = if (consulta.isBlank() && materiaSeleccionada == "Todas") {
+        val remotoTodos = if (consultarRemoto) {
+            repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
+        } else {
+            com.conexion.apuntes.datos.ResultadoRemotoPc(hostConectado = _ui.value.hostPcConectado, notas = emptyList())
+        }
+        val remotoFiltrado = if (!consultarRemoto) {
+            remotoTodos
+        } else if (consulta.isBlank() && materiaSeleccionada == "Todas") {
             remotoTodos
         } else {
             repositorio.consultarNotasRemotas(
@@ -371,7 +578,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
         val uiLocales = filtradosLocales.map { registroAUi(it) }
         val uiRemotas = remotasVisiblesFiltradas.map { notaRemotaAUi(it) }
-        val combinados = uiLocales + uiRemotas
+        val combinados = ordenarCuadernos(uiLocales + uiRemotas, _ui.value.orden)
 
         val materiasUi = construirMateriasUi(todosLocales, remotasVisiblesTodas)
         val conectado = remotoTodos.hostConectado != null ||
@@ -393,19 +600,30 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         todasRemotas: List<NotaRemotaPc>,
     ): List<MateriaUi> {
         val total = todosLocales.size + todasRemotas.size
+        val ocultas = GestorMaterias.leerOcultas(app)
         val conocidas = LinkedHashMap<String, String>()
         for ((nombre, codigo) in materiasBase) {
             conocidas[nombre] = codigo
         }
-        // Incluir cualquier materia presente en registros locales o remotos que no esté en la lista base
+        // Incluir cualquier materia presente en registros locales/remotos que no haya sido ocultada ni sea «Sin clasificar»
         for (r in todosLocales) {
-            if (r.materiaNombre.isNotBlank() && !conocidas.containsKey(r.materiaNombre)) {
-                conocidas[r.materiaNombre] = r.materiaCorta.ifBlank { r.materiaNombre.lowercase(Locale.ROOT) }
+            if (
+                r.materiaNombre.isNotBlank() &&
+                !GestorMaterias.esNombreReservado(r.materiaNombre) &&
+                !conocidas.containsKey(r.materiaNombre) &&
+                !GestorMaterias.estaOculta(app, r.materiaNombre, r.materiaCorta)
+            ) {
+                conocidas[r.materiaNombre] = r.materiaCorta.ifBlank { r.materiaNombre }
             }
         }
         for (n in todasRemotas) {
-            if (n.materia.isNotBlank() && n.materia != "Sin clasificar" && !conocidas.containsKey(n.materia)) {
-                conocidas[n.materia] = n.materia.lowercase(Locale.ROOT)
+            if (
+                n.materia.isNotBlank() &&
+                !GestorMaterias.esNombreReservado(n.materia) &&
+                !conocidas.containsKey(n.materia) &&
+                GestorMaterias.normalizarClave(n.materia) !in ocultas
+            ) {
+                conocidas[n.materia] = n.materia
             }
         }
 
@@ -423,16 +641,17 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             for ((nombre, codigo) in conocidas) {
                 val cLoc = todosLocales.count {
                     it.materiaNombre.equals(nombre, ignoreCase = true) ||
-                        it.materiaCorta.equals(codigo, ignoreCase = true)
+                        (codigo.isNotBlank() && it.materiaCorta.equals(codigo, ignoreCase = true))
                 }
                 val cRem = todasRemotas.count { it.materia.equals(nombre, ignoreCase = true) }
+                val colorCustom = GestorMaterias.colorPersonalizadoDe(app, nombre, codigo)
                 add(
                     MateriaUi(
                         id = nombre,
                         nombreCompleto = nombre,
                         cortoVisible = ColoresMaterias.etiquetaCorta(nombre, codigo),
                         codigoCorto = codigo,
-                        color = ColoresMaterias.colorDe(codigo.ifBlank { nombre }),
+                        color = ColoresMaterias.colorDe(codigo.ifBlank { nombre }, colorCustom),
                         conteo = cLoc + cRem,
                     ),
                 )
@@ -475,13 +694,14 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             r.estiloPapel == "dotted" || r.estiloPapel == "isodotted" -> TipoMiniatura.GRAPH
             else -> TipoMiniatura.CALC
         }
+        val colorCustom = GestorMaterias.colorPersonalizadoDe(app, r.materiaNombre, r.materiaCorta)
         return CuadernoUi(
             id = r.docId,
             titulo = r.titulo,
             materiaNombre = r.materiaNombre,
             materiaCortaVisible = ColoresMaterias.etiquetaCorta(r.materiaNombre, r.materiaCorta),
             materiaCodigo = r.materiaCorta,
-            color = ColoresMaterias.colorDe(r.materiaCorta.ifBlank { r.materiaNombre }),
+            color = ColoresMaterias.colorDe(r.materiaCorta.ifBlank { r.materiaNombre }, colorCustom),
             paginas = r.paginas.coerceAtLeast(1),
             paginaActual = r.paginaActual.coerceIn(1, r.paginas.coerceAtLeast(1)),
             formato = r.formato,
@@ -505,13 +725,14 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             "pdf" -> TipoMiniatura.PDF
             else -> TipoMiniatura.CALC
         }
+        val colorCustom = GestorMaterias.colorPersonalizadoDe(app, n.materia, codigo)
         return CuadernoUi(
             id = "pc_${n.idPc}",
             titulo = n.titulo,
             materiaNombre = n.materia,
             materiaCortaVisible = ColoresMaterias.etiquetaCorta(n.materia, codigo),
             materiaCodigo = codigo,
-            color = ColoresMaterias.colorDe(codigo.ifBlank { n.materia }),
+            color = ColoresMaterias.colorDe(codigo.ifBlank { n.materia }, colorCustom),
             paginas = 1,
             paginaActual = 1,
             formato = "Solo en PC",
@@ -529,6 +750,30 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     companion object {
+        const val PREF_ORDEN_BIBLIOTECA = "biblioteca_orden"
+
+        fun ordenarCuadernos(lista: List<CuadernoUi>, orden: OrdenBiblioteca): List<CuadernoUi> {
+            val collator = Collator.getInstance(Locale.forLanguageTag("es")).apply {
+                strength = Collator.PRIMARY
+            }
+            return when (orden) {
+                OrdenBiblioteca.RECIENTES -> lista.sortedWith(
+                    compareBy<CuadernoUi> { it.esRemoto }
+                        .thenByDescending { it.modificadoMs }
+                        .thenComparator { a, b -> collator.compare(a.titulo, b.titulo) },
+                )
+                OrdenBiblioteca.TITULO -> lista.sortedWith(
+                    Comparator<CuadernoUi> { a, b -> collator.compare(a.titulo, b.titulo) }
+                        .thenByDescending { it.modificadoMs },
+                )
+                OrdenBiblioteca.PAGINAS -> lista.sortedWith(
+                    compareBy<CuadernoUi> { it.esRemoto }
+                        .thenByDescending { it.paginas }
+                        .thenByDescending { it.modificadoMs },
+                )
+            }
+        }
+
         fun formatearFechaRelativa(ms: Long, ahoraMs: Long = System.currentTimeMillis()): String {
             if (ms <= 0L) return ""
             val diff = (ahoraMs - ms).coerceAtLeast(0L)

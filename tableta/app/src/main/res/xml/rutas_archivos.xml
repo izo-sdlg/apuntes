@@ -2,4 +2,5 @@
 <paths>
     <files-path name="cache_remoto" path="cache_remoto/" />
     <files-path name="cuadernos" path="cuadernos/" />
+    <cache-path name="camara" path="camara/" />
 </paths>

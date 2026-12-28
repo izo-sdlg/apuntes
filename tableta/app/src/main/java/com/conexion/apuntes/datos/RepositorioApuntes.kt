@@ -5,9 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path as AndroidPath
-import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -18,13 +15,16 @@ import com.conexion.apuntes.documento.ConstantesXopp
 import com.conexion.apuntes.documento.DimensionesPagina
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.ElementoPagina
+import com.conexion.apuntes.documento.EscritorJournalDebounced
 import com.conexion.apuntes.documento.EstiloFondoSolido
+import com.conexion.apuntes.documento.ExportadorPdf
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.GeneradorIds
 import com.conexion.apuntes.documento.JournalAutoguardado
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
+import com.conexion.apuntes.motor.RenderizadorPreview
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -63,6 +63,18 @@ data class NotaRemotaPc(
 data class ResultadoRemotoPc(
     val hostConectado: String?,
     val notas: List<NotaRemotaPc>,
+)
+
+/** Resultado de compilar en segundo plano `doc.xopp` + `preview.png` y actualizar SQLite (`F3.8`). */
+data class ResultadoCompilacionCuaderno(
+    val docId: String,
+    val archivoXopp: File,
+    val archivoPreview: File?,
+    val hashLocal: String,
+    val modificadoMs: Long,
+    val paginas: Int,
+    val estiloPapel: String,
+    val tienePdfFondo: Boolean,
 )
 
 /**
@@ -649,22 +661,187 @@ class RepositorioApuntes(private val context: Context) {
     }
 
     /**
+     * Compila atómicamente [snapshotDocumento] a `doc.xopp` + `preview.png` real de página 1,
+     * embebe `<preview>` en el `.xopp` para Windows/Xournal++, actualiza [BaseDatosApuntes] y
+     * compacta el `journal.bin` hasta [generacionSnapshot] (sin perder ni duplicar trazos
+     * concurrentes).
+     */
+    @Throws(IOException::class)
+    fun compilarCuadernoDesdeSnapshot(
+        snapshotDocumento: Documento,
+        paginaActual: Int = 1,
+        escritorJournal: EscritorJournalDebounced? = null,
+        generacionSnapshot: Long = 0L,
+        marcarLocalSiEstabaSincronizado: Boolean = true,
+    ): ResultadoCompilacionCuaderno {
+        val docId = snapshotDocumento.docId
+        val rutas = journal.rutas(docId)
+        rutas.asegurarDirectorio()
+
+        val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
+        val previewReal = RenderizadorPreview.renderizarDocumentoPng(
+            documento = snapshotDocumento,
+            archivoXopp = rutas.archivoXopp,
+            archivoBgPdf = bgPdf,
+        )
+        val previewFinal = previewReal
+            ?: snapshotDocumento.previewPng
+            ?: journal.leerPreviewPng(docId)
+
+        if (previewFinal != null && previewFinal.isNotEmpty()) {
+            snapshotDocumento.previewPng = previewFinal
+        }
+
+        val ahoraMs = max(System.currentTimeMillis(), snapshotDocumento.modificadoUtc)
+        snapshotDocumento.modificadoUtc = ahoraMs
+
+        CodecXopp.escribirArchivo(snapshotDocumento, rutas.archivoXopp)
+        val archivoPreview = if (previewFinal != null && previewFinal.isNotEmpty()) {
+            journal.guardarPreviewPng(docId, previewFinal)
+        } else {
+            rutas.archivoPreview.takeIf { it.isFile }
+        }
+
+        if (escritorJournal != null) {
+            escritorJournal.confirmarCompilacionHasta(docId, generacionSnapshot)
+        } else {
+            journal.limpiarJournal(docId)
+        }
+
+        val hash = sha256Archivo(rutas.archivoXopp)
+        val tienePdf = snapshotDocumento.paginas.any { it.fondo is FondoPagina.Pdf }
+        val estilo = when (val f = snapshotDocumento.paginas.firstOrNull()?.fondo) {
+            is FondoPagina.Solido -> f.estilo.valorXopp
+            is FondoPagina.Pdf -> "pdf"
+            else -> "plain"
+        }
+        val totalPaginas = snapshotDocumento.cantidadPaginas.coerceAtLeast(1)
+
+        bd.actualizarTrasCompilacion(
+            docId = docId,
+            paginas = totalPaginas,
+            paginaActual = paginaActual.coerceIn(1, totalPaginas),
+            estiloPapel = estilo,
+            tienePdfFondo = tienePdf,
+            modificadoMs = ahoraMs,
+            hashLocal = hash,
+            rutaPreview = archivoPreview?.absolutePath.orEmpty(),
+            marcarLocalSiEstabaSincronizado = marcarLocalSiEstabaSincronizado,
+        )
+
+        return ResultadoCompilacionCuaderno(
+            docId = docId,
+            archivoXopp = rutas.archivoXopp,
+            archivoPreview = archivoPreview,
+            hashLocal = hash,
+            modificadoMs = ahoraMs,
+            paginas = totalPaginas,
+            estiloPapel = estilo,
+            tienePdfFondo = tienePdf,
+        )
+    }
+
+    /**
+     * Compila el cuaderno desde [snapshotDocumento] (`doc.xopp` + `preview.png` real), exporta
+     * el `.pdf` vectorial (`doc.pdf`) y dispara el lote dual (`.xopp` + `.pdf` + opcional
+     * `.xopp.bg.pdf`) por `doc_id` hacia PC1, PC2 y Google Drive (`F3.8`).
+     */
+    @Throws(IOException::class)
+    fun sincronizarCuadernoDesdeSnapshot(
+        snapshotDocumento: Documento,
+        paginaActual: Int = 1,
+        escritorJournal: EscritorJournalDebounced? = null,
+        generacionSnapshot: Long = 0L,
+    ): Pair<ResultadoCompilacionCuaderno, Envio.Resultado> {
+        val compilado = compilarCuadernoDesdeSnapshot(
+            snapshotDocumento = snapshotDocumento,
+            paginaActual = paginaActual,
+            escritorJournal = escritorJournal,
+            generacionSnapshot = generacionSnapshot,
+            marcarLocalSiEstabaSincronizado = false,
+        )
+        val reg = bd.obtener(compilado.docId)
+        val rutas = journal.rutas(compilado.docId)
+        val archivoPdf = File(rutas.directorio, "doc.pdf")
+        val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
+
+        ExportadorPdf.exportarDocumento(
+            context = app,
+            documento = snapshotDocumento,
+            salidaPdf = archivoPdf,
+            archivoBgPdf = bgPdf,
+            archivoXoppReferencia = rutas.archivoXopp,
+        )
+
+        val tituloEnvio = reg?.titulo?.takeIf { it.isNotBlank() } ?: snapshotDocumento.titulo
+        val materiaEnvio = reg?.materiaCorta?.takeIf { it.isNotBlank() } ?: snapshotDocumento.materiaCorta
+
+        Envio.encolarCuaderno(
+            app,
+            compilado.docId,
+            tituloEnvio,
+            materiaEnvio,
+            Envio.ahoraIsoUtc(),
+            rutas.archivoXopp,
+            archivoPdf,
+            bgPdf,
+        )
+        val resultadoEnvio = Envio.enviarPendientes(app)
+        return compilado to resultadoEnvio
+    }
+
+    /**
      * Genera/actualiza el `.pdf` de lectura del cuaderno (`doc.pdf`) y encola el lote
      * completo (`.xopp` + `.pdf` + opcional `.xopp.bg.pdf`) por `doc_id` para PC y Drive,
      * disparando inmediatamente `Envio.enviarPendientes(app)`.
+     *
+     * Si existen trazos recuperables en `journal.bin`, los compila primero en `doc.xopp` +
+     * `preview.png` para no enviar una versión atrasada desde Biblioteca.
      */
     @Throws(IOException::class)
     fun sincronizarCuaderno(docId: String): Envio.Resultado {
         val reg = bd.obtener(docId)
             ?: throw IOException("No se encontró el cuaderno en el catálogo local")
         val rutas = journal.rutas(docId)
-        if (!rutas.archivoXopp.isFile) {
+        if (!rutas.archivoXopp.isFile && !journal.existeJournal(docId)) {
             throw IOException("Falta el archivo doc.xopp del cuaderno")
         }
-        val archivoPdf = File(rutas.directorio, "doc.pdf")
-        generarPdfBasico(rutas.archivoXopp, rutas.archivoBgPdf, archivoPdf)
 
-        val bgParaEnviar = if (rutas.archivoBgPdf.isFile) rutas.archivoBgPdf else null
+        val docBase = if (rutas.archivoXopp.isFile) {
+            CodecXopp.leerArchivo(
+                archivo = rutas.archivoXopp,
+                docId = docId,
+                tituloPorDefecto = reg.titulo,
+                materiaCorta = reg.materiaCorta,
+            )
+        } else {
+            Documento(docId = docId, titulo = reg.titulo, materiaCorta = reg.materiaCorta)
+        }
+
+        val docFinal = if (journal.existeJournal(docId)) {
+            val rec = journal.recuperar(docId, docBase, repararEnSitio = true).documento ?: docBase
+            compilarCuadernoDesdeSnapshot(
+                snapshotDocumento = rec,
+                paginaActual = reg.paginaActual,
+                escritorJournal = null,
+                generacionSnapshot = 0L,
+                marcarLocalSiEstabaSincronizado = false,
+            )
+            rec
+        } else {
+            docBase
+        }
+
+        val archivoPdf = File(rutas.directorio, "doc.pdf")
+        val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
+        ExportadorPdf.exportarDocumento(
+            context = app,
+            documento = docFinal,
+            salidaPdf = archivoPdf,
+            archivoBgPdf = bgPdf,
+            archivoXoppReferencia = rutas.archivoXopp,
+        )
+
         Envio.encolarCuaderno(
             app,
             reg.docId,
@@ -673,171 +850,9 @@ class RepositorioApuntes(private val context: Context) {
             Envio.ahoraIsoUtc(),
             rutas.archivoXopp,
             archivoPdf,
-            bgParaEnviar,
+            bgPdf,
         )
         return Envio.enviarPendientes(app)
-    }
-
-    /**
-     * Exportación PDF base (Fase 2) usando `android.graphics.pdf.PdfDocument` para cuadernos
-     * sin PDF base (y copia del PDF base en PDFs anotados hasta el overlay vectorial PDFBox de F3.7).
-     */
-    @Throws(IOException::class)
-    private fun generarPdfBasico(archivoXopp: File, archivoBgPdf: File, salidaPdf: File) {
-        if (archivoBgPdf.isFile && archivoBgPdf.length() > 0L) {
-            archivoBgPdf.copyTo(salidaPdf, overwrite = true)
-            return
-        }
-        val doc = CodecXopp.leerArchivo(archivoXopp)
-        val pdf = PdfDocument()
-        try {
-            val paintFondo = Paint(Paint.ANTI_ALIAS_FLAG)
-            val paintLinea = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFFE4E0D8.toInt()
-                strokeWidth = 0.7f
-            }
-            val paintTrazo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-            }
-            val paintTexto = Paint(Paint.ANTI_ALIAS_FLAG)
-
-            for ((idx, pagina) in doc.paginas.withIndex()) {
-                val w = max(72, pagina.width.roundToInt())
-                val h = max(72, pagina.height.roundToInt())
-                val info = PdfDocument.PageInfo.Builder(w, h, idx + 1).create()
-                val page = pdf.startPage(info)
-                val canvas = page.canvas
-
-                when (val fondo = pagina.fondo) {
-                    is FondoPagina.Solido -> {
-                        paintFondo.color = fondo.colorArgb
-                        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paintFondo)
-                        dibujarPlantillaPdf(canvas, w.toFloat(), h.toFloat(), fondo, paintLinea)
-                    }
-                    else -> {
-                        canvas.drawColor(ConstantesXopp.COLOR_PAPEL_BLANCO_ARGB)
-                    }
-                }
-
-                for (capa in pagina.capas) {
-                    if (!capa.visible) continue
-                    for (el in capa.elementos) {
-                        when (el) {
-                            is ElementoPagina.Trazo -> {
-                                if (el.numPuntos >= 2) {
-                                    paintTrazo.color = el.colorArgb
-                                    paintTrazo.strokeWidth = el.anchoBase.coerceAtLeast(0.3f)
-                                    val path = AndroidPath()
-                                    path.moveTo(el.x(0), el.y(0))
-                                    for (p in 1 until el.numPuntos) {
-                                        path.lineTo(el.x(p), el.y(p))
-                                    }
-                                    canvas.drawPath(path, paintTrazo)
-                                }
-                            }
-                            is ElementoPagina.Imagen -> {
-                                val bmp = BitmapFactory.decodeByteArray(el.pngBytes, 0, el.pngBytes.size)
-                                if (bmp != null) {
-                                    try {
-                                        canvas.drawBitmap(bmp, null, RectF(el.left, el.top, el.right, el.bottom), null)
-                                    } finally {
-                                        bmp.recycle()
-                                    }
-                                }
-                            }
-                            is ElementoPagina.Texto -> {
-                                paintTexto.color = el.colorArgb
-                                paintTexto.textSize = el.size
-                                var y = el.y + el.size
-                                for (linea in el.contenido.split('\n')) {
-                                    canvas.drawText(linea, el.x, y, paintTexto)
-                                    y += el.size * 1.3f
-                                }
-                            }
-                            is ElementoPagina.TexImage -> {
-                                if (el.previewBytes.isNotEmpty()) {
-                                    val bmp = BitmapFactory.decodeByteArray(el.previewBytes, 0, el.previewBytes.size)
-                                    if (bmp != null) {
-                                        try {
-                                            canvas.drawBitmap(bmp, null, RectF(el.left, el.top, el.right, el.bottom), null)
-                                        } finally {
-                                            bmp.recycle()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                pdf.finishPage(page)
-            }
-
-            val tmp = File(salidaPdf.parentFile ?: app.cacheDir, "${salidaPdf.name}.tmp")
-            FileOutputStream(tmp).use { pdf.writeTo(it) }
-            if (!tmp.renameTo(salidaPdf)) {
-                tmp.copyTo(salidaPdf, overwrite = true)
-                tmp.delete()
-            }
-        } finally {
-            pdf.close()
-        }
-    }
-
-    private fun dibujarPlantillaPdf(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        fondo: FondoPagina.Solido,
-        paintLinea: Paint,
-    ) {
-        val paso = 14.17f // 5 mm en puntos PostScript (estándar Xournal++)
-        when (fondo.estilo) {
-            EstiloFondoSolido.GRAPH, EstiloFondoSolido.ISOGRAPH -> {
-                var x = paso
-                while (x < w) {
-                    canvas.drawLine(x, 0f, x, h, paintLinea)
-                    x += paso
-                }
-                var y = paso
-                while (y < h) {
-                    canvas.drawLine(0f, y, w, y, paintLinea)
-                    y += paso
-                }
-            }
-            EstiloFondoSolido.RULED, EstiloFondoSolido.LINED, EstiloFondoSolido.STAVES -> {
-                var y = 72f
-                while (y < h - 24f) {
-                    canvas.drawLine(0f, y, w, y, paintLinea)
-                    y += 24f
-                }
-                if (fondo.estilo == EstiloFondoSolido.LINED) {
-                    val pMargen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = 0xFFE5B5B5.toInt()
-                        strokeWidth = 0.9f
-                    }
-                    val xMargen = if (fondo.config?.contains("m1=-") == true) w - 72f else 72f
-                    canvas.drawLine(xMargen, 0f, xMargen, h, pMargen)
-                }
-            }
-            EstiloFondoSolido.DOTTED, EstiloFondoSolido.ISODOTTED -> {
-                val pPunto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFFCBC6BC.toInt()
-                    style = Paint.Style.FILL
-                }
-                var y = paso
-                while (y < h) {
-                    var x = paso
-                    while (x < w) {
-                        canvas.drawCircle(x, y, 0.7f, pPunto)
-                        x += paso
-                    }
-                    y += paso
-                }
-            }
-            EstiloFondoSolido.PLAIN -> Unit
-        }
     }
 
     // --- Integración remota con PC (GET /api/buscar y GET /archivo/<id>) ---

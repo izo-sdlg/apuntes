@@ -322,4 +322,71 @@ class MotorLienzoTest {
         assertEquals(EstadoCamaraLienzo.ZOOM_MIN, camMin.zoom, 0.0001f)
         assertEquals(EstadoCamaraLienzo.ZOOM_MAX, camMax.zoom, 0.0001f)
     }
+
+    @Test
+    fun reajusteCamaraAlRotarHonorPad9NoDesbordaHojaEnVertical() {
+        val layoutA4 = LayoutDocumento.calcular(listOf(Pagina.crear(TamanoHojaPreset.A4)))
+        val margenSup = 130f
+        val margenInf = 40f
+        val margenHor = 43f
+
+        // 1. Inicia en Horizontal (2560 × 1600 @ 3.46 px/pt): hoja A4 cabe al 100% centrada
+        val camHoriz = EstadoCamaraLienzo.calcularEncuadreInicial(
+            layout = layoutA4,
+            viewportAnchoPx = 2560,
+            viewportAltoPx = 1600,
+            pxPorPtBase = 3.46f,
+            margenSuperiorPx = margenSup,
+            margenInferiorPx = margenInf,
+            margenHorizontalPx = margenHor,
+        )
+
+        // 2. Rotar a Vertical (1600 × 2560): debe re-encuadrar al ancho vertical sin recortar bordes
+        val camVert = EstadoCamaraLienzo.reajustarTrasCambioViewport(
+            camaraActual = camHoriz,
+            layout = layoutA4,
+            anchoAnteriorPx = 2560,
+            altoAnteriorPx = 1600,
+            anchoNuevoPx = 1600,
+            altoNuevoPx = 2560,
+            margenSuperiorPx = margenSup,
+            margenInferiorPx = margenInf,
+            margenHorizontalPx = margenHor,
+        )
+        val anchoHojaVertPx = layoutA4.anchoMaximoPt * camVert.pxPorPt
+        assertTrue(
+            "La hoja en vertical ($anchoHojaVertPx px) debe caber dentro del ancho útil (<= ${1600 - 2 * margenHor})",
+            anchoHojaVertPx <= 1600f - margenHor * 2f + 1f,
+        )
+        val (leftPx, _) = camVert.docPtAPantalla(0f, 0f)
+        val (rightPx, _) = camVert.docPtAPantalla(layoutA4.anchoMaximoPt, 0f)
+        assertTrue("Margen izquierdo simétrico >= $margenHor (fue $leftPx)", leftPx >= margenHor - 1f)
+        assertTrue("Margen derecho sin recorte <= ${1600 - margenHor} (fue $rightPx)", rightPx <= 1600f - margenHor + 1f)
+
+        // 3. Si el usuario tenía zoom profundo manual (3.5x), rotar conserva ese zoom centrado
+        val camZoomManual = EstadoCamaraLienzo.aplicarZoomEnFoco(
+            camara = camHoriz,
+            nuevoZoom = 3.5f,
+            focoX = 1280f,
+            focoY = 800f,
+            layout = layoutA4,
+            viewportAnchoPx = 2560,
+            viewportAltoPx = 1600,
+            margenSuperiorPx = margenSup,
+            margenInferiorPx = margenInf,
+            margenHorizontalPx = margenHor,
+        )
+        val camZoomRotada = EstadoCamaraLienzo.reajustarTrasCambioViewport(
+            camaraActual = camZoomManual,
+            layout = layoutA4,
+            anchoAnteriorPx = 2560,
+            altoAnteriorPx = 1600,
+            anchoNuevoPx = 1600,
+            altoNuevoPx = 2560,
+            margenSuperiorPx = margenSup,
+            margenInferiorPx = margenInf,
+            margenHorizontalPx = margenHor,
+        )
+        assertEquals(3.5f, camZoomRotada.zoom, 0.01f)
+    }
 }

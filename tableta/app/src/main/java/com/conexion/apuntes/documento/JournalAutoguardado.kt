@@ -13,6 +13,11 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
 
 /**
@@ -330,6 +335,36 @@ class JournalAutoguardado(
         return !archivo.exists() || archivo.delete()
     }
 
+    /**
+     * Reescribe atómicamente `journal.bin` con únicamente [operaciones] (usado al compactar
+     * cuando ocurrieron nuevas ediciones mientras `doc.xopp` se estaba compilando).
+     */
+    fun escribirOperacionesAtomico(
+        docId: String,
+        operaciones: List<OperacionJournal>,
+        forzarDisco: Boolean = false,
+    ) {
+        if (operaciones.isEmpty()) {
+            limpiarJournal(docId)
+            return
+        }
+        val r = rutas(docId)
+        r.asegurarDirectorio()
+        val temporal = File(r.directorio, "${RutasCuaderno.NOMBRE_JOURNAL}.tmp")
+        try {
+            FileOutputStream(temporal, false).use { fos ->
+                escribirCabecera(fos)
+                escribirLoteEnmarcado(fos, operaciones)
+                fos.flush()
+                if (forzarDisco) fos.fd.sync()
+            }
+            reemplazarArchivoAtomico(temporal, r.archivoJournal)
+        } catch (e: IOException) {
+            temporal.delete()
+            throw e
+        }
+    }
+
     /** Guarda `preview.png` de forma atómica en el directorio del cuaderno. */
     fun guardarPreviewPng(docId: String, pngBytes: ByteArray): File {
         val r = rutas(docId)
@@ -375,6 +410,22 @@ class JournalAutoguardado(
             synchronized(lock) {
                 check(!cerrada) { "La sesión de journal ya está cerrada" }
                 escribirRegistroEnmarcado(salida, operacion)
+                salida.flush()
+                if (forzarDisco) {
+                    salida.fd.sync()
+                }
+            }
+        }
+
+        /**
+         * Escribe un lote de operaciones en una sola llamada `write()` + `flush()` al sistema
+         * operativo para amortizar el costo de E/S en ráfagas rápidas (`< 2 ms` por trazo).
+         */
+        fun registrarLote(operaciones: List<OperacionJournal>, forzarDisco: Boolean = false) {
+            if (operaciones.isEmpty()) return
+            synchronized(lock) {
+                check(!cerrada) { "La sesión de journal ya está cerrada" }
+                escribirLoteEnmarcado(salida, operaciones)
                 salida.flush()
                 if (forzarDisco) {
                     salida.fd.sync()
@@ -458,6 +509,20 @@ class JournalAutoguardado(
                 dos.writeInt(payload.size)
                 dos.writeInt(crc)
                 dos.write(payload)
+            }
+            out.write(marco.toByteArray())
+        }
+
+        private fun escribirLoteEnmarcado(out: FileOutputStream, ops: List<OperacionJournal>) {
+            val marco = ByteArrayOutputStream(ops.size * 256)
+            DataOutputStream(marco).use { dos ->
+                for (op in ops) {
+                    val payload = codificarOperacion(op)
+                    val crc = calcularCrc32(payload)
+                    dos.writeInt(payload.size)
+                    dos.writeInt(crc)
+                    dos.write(payload)
+                }
             }
             out.write(marco.toByteArray())
         }
@@ -1091,5 +1156,348 @@ class JournalAutoguardado(
             for (i in 0 until len) arr[i] = dis.readFloat()
             return arr
         }
+    }
+}
+
+/** Métricas observables del escritor debounced para pruebas y diagnóstico de latencia. */
+data class MetricasEscritorJournal(
+    val totalOperacionesEscritas: Long,
+    val totalVolcadosDisco: Long,
+    val duracionTotalEscrituraNs: Long,
+    val ultimoVolcadoNs: Long,
+) {
+    val promedioMsPorOperacion: Double
+        get() = if (totalOperacionesEscritas <= 0L) 0.0
+        else (duracionTotalEscrituraNs / 1_000_000.0) / totalOperacionesEscritas.toDouble()
+}
+
+/**
+ * Escritor incremental debounced y serializado para `journal.bin` (`F3.8`).
+ *
+ * Garantías de ingeniería:
+ * 1. **Latencia UI `< 0.05 ms` y escritura en disco `< 2 ms`/trazo:** [encolar] nunca bloquea
+ *    el hilo principal; agrupa ráfagas cortas (`debounceMs`) y escribe en un único `write()+flush()`
+ *    sobre una [JournalAutoguardado.SesionJournal] abierta persistente por `docId`.
+ * 2. **Cero corrupción por concurrencia:** toda E/S de `journal.bin` corre en un único hilo
+ *    dedicado (`Apuntes-JournalWriter`) sin solapamiento entre trazos rápidos ni compactaciones.
+ * 3. **Compactación tipo WAL sin pérdida ni duplicación:** [confirmarCompilacionHasta] elimina
+ *    `journal.bin` si no hubo ediciones posteriores a la instantánea compilada en `doc.xopp`, o
+ *    reescribe atómicamente `journal.bin` conservando únicamente las operaciones con generación
+ *    estrictamente posterior.
+ */
+class EscritorJournalDebounced(
+    private val journal: JournalAutoguardado,
+    private val debounceMs: Long = DEBOUNCE_DEFECTO_MS,
+    private val maxEsperaMs: Long = MAX_ESPERA_DEFECTO_MS,
+    private val umbralLoteInmediato: Int = UMBRAL_LOTE_INMEDIATO_DEFECTO,
+) : Closeable {
+
+    private data class RegistroEncolado(
+        val generacion: Long,
+        val operacion: OperacionJournal,
+    )
+
+    private class EstadoDoc {
+        var generacion: Long = 0L
+        var tuvoRecuperacionPendiente: Boolean = false
+        var primerPendienteMs: Long = 0L
+        val colaPendiente = ArrayList<RegistroEncolado>()
+        val opsDesdeCompilacion = ArrayList<RegistroEncolado>()
+        var tareaDebounce: ScheduledFuture<*>? = null
+    }
+
+    private val lock = Any()
+    private val estados = HashMap<String, EstadoDoc>()
+    // Manipulado exclusivamente en el hilo `executor`
+    private val sesionesAbiertas = HashMap<String, JournalAutoguardado.SesionJournal>()
+
+    @Volatile
+    private var cerrado = false
+
+    private var totalOpsEscritas = 0L
+    private var totalVolcados = 0L
+    private var totalEscrituraNs = 0L
+    private var ultimoVolcadoNs = 0L
+
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "Apuntes-JournalWriter").apply {
+            isDaemon = true
+        }
+    }
+
+    /** Encola una operación incremental sin bloquear y devuelve su generación monotónica. */
+    fun encolar(docId: String, operacion: OperacionJournal): Long =
+        encolar(docId, listOf(operacion))
+
+    /** Encola una o más operaciones incrementales con debounce coalescido. */
+    fun encolar(docId: String, operaciones: List<OperacionJournal>): Long {
+        if (operaciones.isEmpty()) return generacionActual(docId)
+        val ahoraMs = System.currentTimeMillis()
+        var dispararInmediato = false
+        val genFinal: Long
+
+        synchronized(lock) {
+            if (cerrado) return estados[docId]?.generacion ?: 0L
+            val st = estados.getOrPut(docId) { EstadoDoc() }
+            if (st.colaPendiente.isEmpty()) {
+                st.primerPendienteMs = ahoraMs
+            }
+            for (op in operaciones) {
+                st.generacion++
+                val reg = RegistroEncolado(st.generacion, op)
+                st.colaPendiente.add(reg)
+                st.opsDesdeCompilacion.add(reg)
+            }
+            genFinal = st.generacion
+
+            val excedioLote = st.colaPendiente.size >= umbralLoteInmediato
+            val excedioEspera = (ahoraMs - st.primerPendienteMs) >= maxEsperaMs
+            if (excedioLote || excedioEspera || debounceMs <= 0L) {
+                st.tareaDebounce?.cancel(false)
+                st.tareaDebounce = null
+                dispararInmediato = true
+            } else {
+                st.tareaDebounce?.cancel(false)
+                st.tareaDebounce = executor.schedule(
+                    { volcarEnHiloEscritor(docId, forzarDisco = false) },
+                    debounceMs,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+        }
+
+        if (dispararInmediato) {
+            try {
+                executor.execute { volcarEnHiloEscritor(docId, forzarDisco = false) }
+            } catch (_: Exception) {
+                // El escritor fue cerrado concurrentemente.
+            }
+        }
+        return genFinal
+    }
+
+    /** Marca que [docId] se abrió recuperando trazos desde `journal.bin` y requiere compactarse en pausa/salida. */
+    fun marcarRecuperadoDesdeJournal(docId: String) {
+        synchronized(lock) {
+            estados.getOrPut(docId) { EstadoDoc() }.tuvoRecuperacionPendiente = true
+        }
+    }
+
+    fun generacionActual(docId: String): Long = synchronized(lock) {
+        estados[docId]?.generacion ?: 0L
+    }
+
+    fun operacionesSinCompilar(docId: String): Int = synchronized(lock) {
+        estados[docId]?.opsDesdeCompilacion?.size ?: 0
+    }
+
+    fun requiereCompilacion(docId: String): Boolean = synchronized(lock) {
+        val st = estados[docId] ?: return@synchronized false
+        st.tuvoRecuperacionPendiente || st.opsDesdeCompilacion.isNotEmpty()
+    }
+
+    fun metricas(): MetricasEscritorJournal = synchronized(lock) {
+        MetricasEscritorJournal(
+            totalOperacionesEscritas = totalOpsEscritas,
+            totalVolcadosDisco = totalVolcados,
+            duracionTotalEscrituraNs = totalEscrituraNs,
+            ultimoVolcadoNs = ultimoVolcadoNs,
+        )
+    }
+
+    /**
+     * Vacía inmediatamente a `journal.bin` cualquier operación pendiente en el búfer de debounce
+     * de [docId] y espera su finalización (típ. `< 2 ms`). Ideal para `onPause`, cambio de pestaña
+     * y antes de compilar `doc.xopp`.
+     */
+    fun vaciarSincrono(docId: String, forzarDisco: Boolean = false) {
+        if (cerrado) return
+        try {
+            executor.submit(
+                Callable {
+                    volcarEnHiloEscritor(docId, forzarDisco)
+                },
+            ).get(TIMEOUT_VACIADO_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            // Best-effort en caso de interrupción o cierre del proceso.
+        }
+    }
+
+    /** Vacía a disco todos los documentos con operaciones pendientes en el búfer de debounce. */
+    fun vaciarTodosSincrono(forzarDisco: Boolean = false) {
+        if (cerrado) return
+        val ids = synchronized(lock) { estados.keys.toList() }
+        if (ids.isEmpty()) return
+        try {
+            executor.submit(
+                Callable {
+                    for (id in ids) {
+                        volcarEnHiloEscritor(id, forzarDisco)
+                    }
+                },
+            ).get(TIMEOUT_VACIADO_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            // Best-effort.
+        }
+    }
+
+    /**
+     * Completa el checkpoint tras escribir atómicamente `doc.xopp` hasta [generacionCompilada].
+     *
+     * Si no llegaron operaciones posteriores a [generacionCompilada], borra `journal.bin`.
+     * Si llegaron nuevas ediciones mientras `doc.xopp` se estaba comprimiendo, reescribe
+     * `journal.bin` atómicamente conservando únicamente el delta estrictamente posterior.
+     */
+    fun confirmarCompilacionHasta(docId: String, generacionCompilada: Long) {
+        if (cerrado) return
+        try {
+            executor.submit(
+                Callable {
+                    compactarEnHiloEscritor(docId, generacionCompilada)
+                },
+            ).get(TIMEOUT_VACIADO_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            // Si falla la compactación, el journal queda íntegro como respaldo.
+        }
+    }
+
+    /** Cierra el descriptor de `journal.bin` de [docId] tras vaciar cualquier operación pendiente. */
+    fun cerrarSesion(docId: String) {
+        if (cerrado) return
+        try {
+            executor.submit(
+                Callable {
+                    volcarEnHiloEscritor(docId, forzarDisco = false)
+                    cerrarSesionEnHiloEscritor(docId)
+                },
+            ).get(TIMEOUT_VACIADO_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun close() {
+        val ids: List<String>
+        synchronized(lock) {
+            if (cerrado) return
+            cerrado = true
+            ids = estados.keys.toList()
+            for (st in estados.values) {
+                st.tareaDebounce?.cancel(false)
+                st.tareaDebounce = null
+            }
+        }
+        try {
+            executor.submit(
+                Callable {
+                    for (id in ids) {
+                        volcarEnHiloEscritor(id, forzarDisco = false)
+                        cerrarSesionEnHiloEscritor(id)
+                    }
+                },
+            ).get(TIMEOUT_VACIADO_MS, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        } finally {
+            executor.shutdown()
+        }
+    }
+
+    private fun volcarEnHiloEscritor(docId: String, forzarDisco: Boolean) {
+        val lote: List<OperacionJournal>
+        synchronized(lock) {
+            val st = estados[docId] ?: return
+            st.tareaDebounce?.cancel(false)
+            st.tareaDebounce = null
+            if (st.colaPendiente.isEmpty()) {
+                lote = emptyList()
+            } else {
+                lote = st.colaPendiente.mapTo(ArrayList(st.colaPendiente.size)) { it.operacion }
+                st.colaPendiente.clear()
+                st.primerPendienteMs = 0L
+            }
+        }
+
+        if (lote.isEmpty()) {
+            if (forzarDisco) {
+                try {
+                    sesionesAbiertas[docId]?.sincronizarDisco()
+                } catch (_: Exception) {
+                }
+            }
+            return
+        }
+
+        val inicioNs = System.nanoTime()
+        try {
+            val sesion = sesionesAbiertas.getOrPut(docId) { journal.abrirSesion(docId) }
+            sesion.registrarLote(lote, forzarDisco = forzarDisco)
+            val durNs = System.nanoTime() - inicioNs
+            synchronized(lock) {
+                totalOpsEscritas += lote.size.toLong()
+                totalVolcados += 1L
+                totalEscrituraNs += durNs
+                ultimoVolcadoNs = durNs
+            }
+        } catch (_: Exception) {
+            // Cerrar y reintentar una vez con sesión limpia si el descriptor fue invalidado.
+            cerrarSesionEnHiloEscritor(docId)
+            try {
+                val nueva = journal.abrirSesion(docId)
+                sesionesAbiertas[docId] = nueva
+                nueva.registrarLote(lote, forzarDisco = forzarDisco)
+                val durNs = System.nanoTime() - inicioNs
+                synchronized(lock) {
+                    totalOpsEscritas += lote.size.toLong()
+                    totalVolcados += 1L
+                    totalEscrituraNs += durNs
+                    ultimoVolcadoNs = durNs
+                }
+            } catch (_: Exception) {
+                // No crashear el editor por un error transitorio de E/S.
+            }
+        }
+    }
+
+    private fun compactarEnHiloEscritor(docId: String, generacionCompilada: Long) {
+        cerrarSesionEnHiloEscritor(docId)
+
+        val opsPosteriores: List<OperacionJournal>
+        synchronized(lock) {
+            val st = estados.getOrPut(docId) { EstadoDoc() }
+            st.tareaDebounce?.cancel(false)
+            st.tareaDebounce = null
+            st.colaPendiente.clear()
+            st.primerPendienteMs = 0L
+
+            val restantes = st.opsDesdeCompilacion.filter { it.generacion > generacionCompilada }
+            st.opsDesdeCompilacion.clear()
+            st.opsDesdeCompilacion.addAll(restantes)
+            st.tuvoRecuperacionPendiente = false
+            opsPosteriores = restantes.mapTo(ArrayList(restantes.size)) { it.operacion }
+        }
+
+        try {
+            if (opsPosteriores.isEmpty()) {
+                journal.limpiarJournal(docId)
+            } else {
+                journal.escribirOperacionesAtomico(docId, opsPosteriores, forzarDisco = false)
+            }
+        } catch (_: Exception) {
+            // Si falla la limpieza, mantener el archivo actual sin corromper `doc.xopp`.
+        }
+    }
+
+    private fun cerrarSesionEnHiloEscritor(docId: String) {
+        val sesion = sesionesAbiertas.remove(docId) ?: return
+        try {
+            sesion.close()
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        const val DEBOUNCE_DEFECTO_MS = 80L
+        const val MAX_ESPERA_DEFECTO_MS = 250L
+        const val UMBRAL_LOTE_INMEDIATO_DEFECTO = 8
+        private const val TIMEOUT_VACIADO_MS = 2_000L
     }
 }

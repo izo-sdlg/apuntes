@@ -423,6 +423,47 @@ class BaseDatosApuntes(
         return writableDatabase.update(TABLA_CUADERNOS, cv, "doc_id = ?", arrayOf(docId)) > 0
     }
 
+    /**
+     * Actualiza los metadatos del cuaderno tras compilar en segundo plano `doc.xopp` + `preview.png`
+     * sin sobreescribir `drive_*_id`, `etiquetas`, `titulo` ni `materia_*`.
+     */
+    @Synchronized
+    fun actualizarTrasCompilacion(
+        docId: String,
+        paginas: Int,
+        paginaActual: Int,
+        estiloPapel: String,
+        tienePdfFondo: Boolean,
+        modificadoMs: Long,
+        hashLocal: String,
+        rutaPreview: String,
+        marcarLocalSiEstabaSincronizado: Boolean = true,
+    ): Boolean {
+        val existente = obtener(docId) ?: return false
+        val paginasSeguro = paginas.coerceAtLeast(1)
+        val cv = ContentValues().apply {
+            put("paginas", paginasSeguro)
+            put("pagina_actual", paginaActual.coerceIn(1, paginasSeguro))
+            put("estilo_papel", estiloPapel)
+            put("tiene_pdf_fondo", if (tienePdfFondo) 1 else 0)
+            put("formato", if (tienePdfFondo) "PDF anotado" else ".xopp + PDF")
+            put("modificado_ms", modificadoMs)
+            put("hash_local", hashLocal)
+            if (rutaPreview.isNotBlank()) {
+                put("ruta_preview", rutaPreview)
+            }
+            if (
+                marcarLocalSiEstabaSincronizado &&
+                existente.estadoSync == EstadoSync.SINCRONIZADO &&
+                hashLocal.isNotBlank() &&
+                existente.hashLocal != hashLocal
+            ) {
+                put("estado_sync", EstadoSync.LOCAL)
+            }
+        }
+        return writableDatabase.update(TABLA_CUADERNOS, cv, "doc_id = ?", arrayOf(docId)) > 0
+    }
+
     @Synchronized
     fun actualizarDriveIds(
         docId: String,

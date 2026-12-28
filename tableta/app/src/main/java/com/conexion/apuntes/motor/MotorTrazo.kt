@@ -273,7 +273,7 @@ object MotorTrazo {
         pxPorPt: Float,
         modoNoche: Boolean = false,
         recolorearTintaOscura: Boolean = false,
-        colorPapelModoNocheArgb: Int = 0xFF1B1C20.toInt(),
+        colorPapelModoNocheArgb: Int = 0xFF191B20.toInt(),
         paintStroke: Paint = Paint(Paint.ANTI_ALIAS_FLAG),
         paintFill: Paint = Paint(Paint.ANTI_ALIAS_FLAG),
         pathTemporal: Path = Path(),
@@ -300,9 +300,11 @@ object MotorTrazo {
             paintFill.reset()
             paintFill.isAntiAlias = true
             paintFill.style = Paint.Style.FILL
-            paintFill.color = (fillAlpha shl 24) or (colorEfectivo and 0x00FFFFFF)
-            if (trazo.tool == HerramientaTrazo.HIGHLIGHTER && !modoNoche) {
+            if (trazo.tool == HerramientaTrazo.HIGHLIGHTER && !recolorearTintaOscura) {
+                paintFill.color = colorMultiplyConOpacidad(colorEfectivo, fillAlpha)
                 paintFill.xfermode = XFERMODE_MULTIPLY
+            } else {
+                paintFill.color = (fillAlpha shl 24) or (colorEfectivo and 0x00FFFFFF)
             }
             canvas.drawPath(pathTemporal, paintFill)
             paintFill.xfermode = null
@@ -316,9 +318,12 @@ object MotorTrazo {
             paintFill.reset()
             paintFill.isAntiAlias = true
             paintFill.style = Paint.Style.FILL
-            paintFill.color = colorEfectivo
-            if (trazo.tool == HerramientaTrazo.HIGHLIGHTER && !modoNoche) {
+            if (trazo.tool == HerramientaTrazo.HIGHLIGHTER && !recolorearTintaOscura) {
+                val alphaDot = ((colorEfectivo ushr 24) and 0xFF).let { if (it >= 245) 118 else it }
+                paintFill.color = colorMultiplyConOpacidad(colorEfectivo, alphaDot)
                 paintFill.xfermode = XFERMODE_MULTIPLY
+            } else {
+                paintFill.color = colorEfectivo
             }
             val radio = max(0.25f, trazo.anchoBase * 0.5f)
             canvas.drawCircle(trazo.x(0), trazo.y(0), radio, paintFill)
@@ -376,12 +381,14 @@ object MotorTrazo {
         paintStroke.color = colorEfectivo
 
         if (esResaltador) {
-            if (modoNoche) {
+            if (recolorearTintaOscura) {
                 val alphaNoche = min(alphaColor, 82)
                 paintStroke.color = (alphaNoche shl 24) or (colorEfectivo and 0x00FFFFFF)
             } else {
                 val alphaDia = if (alphaColor >= 245) 118 else alphaColor
-                paintStroke.color = (alphaDia shl 24) or (colorEfectivo and 0x00FFFFFF)
+                // PorterDuff.Mode.MULTIPLY multiplica premultiplicado (Sa*Sc*Dc -> oscurece a marrón);
+                // atenuar el RGB hacia blanco con alfa opaco produce Multiply óptico 1:1 con PDF/Xournal++.
+                paintStroke.color = colorMultiplyConOpacidad(colorEfectivo, alphaDia)
                 paintStroke.xfermode = XFERMODE_MULTIPLY
             }
         }
@@ -444,11 +451,13 @@ object MotorTrazo {
         val n2x = ux * cosT + uy * sinT
         val n2y = uy * cosT - ux * sinT
 
+        // Orden horario (CW en coordenadas Y-abajo) para coincidir con Path.Direction.CW
+        // y garantizar relleno sólido sin huecos al unir con las tapas circulares.
         pathTemporal.reset()
         pathTemporal.moveTo(x0 + r0 * n1x, y0 + r0 * n1y)
-        pathTemporal.lineTo(x1 + r1 * n1x, y1 + r1 * n1y)
-        pathTemporal.lineTo(x1 + r1 * n2x, y1 + r1 * n2y)
         pathTemporal.lineTo(x0 + r0 * n2x, y0 + r0 * n2y)
+        pathTemporal.lineTo(x1 + r1 * n2x, y1 + r1 * n2y)
+        pathTemporal.lineTo(x1 + r1 * n1x, y1 + r1 * n1y)
         pathTemporal.close()
 
         canvas.drawPath(pathTemporal, paintFill)
@@ -513,10 +522,11 @@ object MotorTrazo {
             val n2x = ux * cosT + uy * sinT
             val n2y = uy * cosT - ux * sinT
 
+            // Orden horario (CW en Y-abajo) consistente con addCircle(..., CW) -> cero huecos.
             pathTemporal.moveTo(x0 + r0 * n1x, y0 + r0 * n1y)
-            pathTemporal.lineTo(x1 + r1 * n1x, y1 + r1 * n1y)
-            pathTemporal.lineTo(x1 + r1 * n2x, y1 + r1 * n2y)
             pathTemporal.lineTo(x0 + r0 * n2x, y0 + r0 * n2y)
+            pathTemporal.lineTo(x1 + r1 * n2x, y1 + r1 * n2y)
+            pathTemporal.lineTo(x1 + r1 * n1x, y1 + r1 * n1y)
             pathTemporal.close()
 
             if (i == 0) {
@@ -557,6 +567,22 @@ object MotorTrazo {
             return (a shl 24) or 0xEAE8E3
         }
         return trazo.colorArgb
+    }
+
+    /**
+     * Convierte un color semitransparente de resaltador en su equivalente opaco para
+     * `PorterDuff.Mode.MULTIPLY`: `out = dst * (1 - a + a * src)`, manteniendo el papel
+     * amarillo luminoso y el texto negro del PDF 100% nítido.
+     */
+    internal fun colorMultiplyConOpacidad(colorArgb: Int, alphaInt: Int): Int {
+        val a = alphaInt.coerceIn(0, 255) / 255f
+        val r = (colorArgb ushr 16) and 0xFF
+        val g = (colorArgb ushr 8) and 0xFF
+        val b = colorArgb and 0xFF
+        val mr = (255f - a * (255f - r)).toInt().coerceIn(0, 255)
+        val mg = (255f - a * (255f - g)).toInt().coerceIn(0, 255)
+        val mb = (255f - a * (255f - b)).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (mr shl 16) or (mg shl 8) or mb
     }
 
     private fun esColorMuyOscuro(argb: Int): Boolean {

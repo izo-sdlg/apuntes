@@ -8,6 +8,7 @@ import android.provider.OpenableColumns;
 
 import com.conexion.apuntes.datos.BaseDatosApuntes;
 import com.conexion.apuntes.datos.EstadoSync;
+import com.conexion.apuntes.datos.GestorMaterias;
 import com.conexion.apuntes.datos.RegistroCuaderno;
 
 import org.json.JSONArray;
@@ -54,6 +55,13 @@ public final class Envio {
     public static final String ROL_XOPP = "xopp";
     public static final String ROL_PDF = "pdf";
     public static final String ROL_BGPDF = "bgpdf";
+
+    /** Protege mutaciones de archivos en `files/cola/` frente a accesos concurrentes. */
+    private static final Object LOCK_COLA = new Object();
+    /** Serializa `enviarPendientes` para evitar subidas duplicadas simultáneas. */
+    private static final Object LOCK_ENVIO = new Object();
+    /** Nombre de ficha actualmente en tránsito de red (no borrar mientras se lee su `.dat`). */
+    private static volatile String fichaEnCurso = null;
 
     /** Se usan mientras no hayamos podido preguntarle a una PC. */
     public static final String[][] MATERIAS_POR_DEFECTO = {
@@ -132,15 +140,59 @@ public final class Envio {
 
     /** Cuántos envíos quedan por hacer, sumando todos los destinos. */
     public static int entregasPendientes(Context c) {
-        int total = 0;
-        for (File ficha : fichas(c)) {
-            try {
-                total += leerFicha(ficha).getJSONArray("pendientes").length();
-            } catch (Exception ignorada) {
-                total += 1;
+        synchronized (LOCK_COLA) {
+            int total = 0;
+            for (File ficha : fichas(c)) {
+                try {
+                    total += leerFicha(ficha).getJSONArray("pendientes").length();
+                } catch (Exception ignorada) {
+                    total += 1;
+                }
             }
+            return total;
         }
-        return total;
+    }
+
+    /** Cuántas entregas siguen pendientes en cola para un `doc_id` concreto. */
+    public static int pendientesDeDoc(Context c, String docId) {
+        if (docId == null || docId.trim().isEmpty()) return 0;
+        synchronized (LOCK_COLA) {
+            int total = 0;
+            for (File ficha : fichas(c)) {
+                try {
+                    JSONObject d = leerFicha(ficha);
+                    if (docId.equals(d.optString("doc_id"))) {
+                        JSONArray p = d.optJSONArray("pendientes");
+                        total += (p != null ? p.length() : 0);
+                    }
+                } catch (Exception ignorada) {
+                    // Ignorar fichas ilegibles en consulta de estado.
+                }
+            }
+            return total;
+        }
+    }
+
+    /** Cuántas entregas siguen pendientes en cola para un destino concreto (`pc1`, `pc2`, `drive`). */
+    public static int pendientesPorDestino(Context c, String destino) {
+        if (destino == null || destino.trim().isEmpty()) return 0;
+        synchronized (LOCK_COLA) {
+            int total = 0;
+            for (File ficha : fichas(c)) {
+                try {
+                    JSONArray p = leerFicha(ficha).optJSONArray("pendientes");
+                    for (int i = 0; p != null && i < p.length(); i++) {
+                        if (destino.equals(p.optString(i))) {
+                            total++;
+                            break;
+                        }
+                    }
+                } catch (Exception ignorada) {
+                    // Ignorar fichas ilegibles en consulta de estado.
+                }
+            }
+            return total;
+        }
     }
 
     public static String nombreDe(Context c, Uri uri) {
@@ -231,7 +283,9 @@ public final class Envio {
         } catch (org.json.JSONException e) {
             throw new IOException("No pude anotar el envío");
         }
-        escribirFicha(new File(cola(c), id + ".json"), ficha);
+        synchronized (LOCK_COLA) {
+            escribirFicha(new File(cola(c), id + ".json"), ficha);
+        }
     }
 
     /**
@@ -314,38 +368,44 @@ public final class Envio {
             List<String> destinos,
             String idFicha
     ) throws IOException {
-        // Reemplazar ficha previa pendiente del mismo (doc_id, rol) si existía
-        for (File vieja : fichas(c)) {
-            try {
-                JSONObject d = leerFicha(vieja);
-                if (docId.equals(d.optString("doc_id")) && rol.equals(d.optString("rol"))) {
-                    File viejoDat = new File(cola(c), d.optString("archivo"));
-                    viejoDat.delete();
-                    vieja.delete();
+        synchronized (LOCK_COLA) {
+            // Reemplazar ficha previa pendiente del mismo (doc_id, rol) si no está en tránsito ahora
+            String enCurso = fichaEnCurso;
+            for (File vieja : fichas(c)) {
+                if (enCurso != null && enCurso.equals(vieja.getName())) {
+                    continue;
                 }
-            } catch (Exception ignorada) {
-                // Ficha ilegible: se limpiará en el siguiente envío.
+                try {
+                    JSONObject d = leerFicha(vieja);
+                    if (docId.equals(d.optString("doc_id")) && rol.equals(d.optString("rol"))) {
+                        File viejoDat = new File(cola(c), d.optString("archivo"));
+                        viejoDat.delete();
+                        vieja.delete();
+                    }
+                } catch (Exception ignorada) {
+                    // Ficha ilegible: se limpiará en el siguiente envío.
+                }
             }
-        }
 
-        File datos = new File(cola(c), idFicha + ".dat");
-        copiarArchivo(origen, datos);
+            File datos = new File(cola(c), idFicha + ".dat");
+            copiarArchivo(origen, datos);
 
-        JSONObject ficha = new JSONObject();
-        try {
-            ficha.put("archivo", datos.getName());
-            ficha.put("nombre", nombreArchivo);
-            ficha.put("titulo", titulo);
-            ficha.put("materia", materia);
-            ficha.put("doc_id", docId);
-            ficha.put("rol", rol);
-            ficha.put("modificado", modificadoIso);
-            ficha.put("pendientes", new JSONArray(destinos));
-        } catch (org.json.JSONException e) {
-            datos.delete();
-            throw new IOException("No pude anotar el lote del cuaderno");
+            JSONObject ficha = new JSONObject();
+            try {
+                ficha.put("archivo", datos.getName());
+                ficha.put("nombre", nombreArchivo);
+                ficha.put("titulo", titulo);
+                ficha.put("materia", materia);
+                ficha.put("doc_id", docId);
+                ficha.put("rol", rol);
+                ficha.put("modificado", modificadoIso);
+                ficha.put("pendientes", new JSONArray(destinos));
+            } catch (org.json.JSONException e) {
+                datos.delete();
+                throw new IOException("No pude anotar el lote del cuaderno");
+            }
+            escribirFicha(new File(cola(c), idFicha + ".json"), ficha);
         }
-        escribirFicha(new File(cola(c), idFicha + ".json"), ficha);
     }
 
     static String limpiarNombreBase(String nombreBase) {
@@ -401,81 +461,102 @@ public final class Envio {
         }
     }
 
-    /** Intenta llevar todo lo pendiente a todos sus destinos. */
+    /** Intenta llevar todo lo pendiente a todos sus destinos (serializado para evitar duplicados). */
     public static Resultado enviarPendientes(Context c) {
-        Resultado r = new Resultado();
-        Set<String> docsTocados = new HashSet<>();
-        Set<String> docsConPendientes = new HashSet<>();
+        synchronized (LOCK_ENVIO) {
+            Resultado r = new Resultado();
+            Set<String> docsTocados = new HashSet<>();
+            Set<String> docsConPendientes = new HashSet<>();
 
-        for (File ficha : fichas(c)) {
-            JSONObject datos;
-            try {
-                datos = leerFicha(ficha);
-            } catch (IOException e) {
-                ficha.delete();
-                continue;
-            }
-            File archivo = new File(cola(c), datos.optString("archivo"));
-            if (!archivo.isFile()) {
-                ficha.delete();
-                continue;
-            }
-            String nombre = datos.optString("nombre", archivo.getName());
-            String titulo = datos.optString("titulo", "");
-            String materia = datos.optString("materia", "");
-            String docId = datos.optString("doc_id", "");
-            String rol = datos.optString("rol", "");
-            String modificado = datos.optString("modificado", "");
-            if (!docId.isEmpty()) {
-                docsTocados.add(docId);
+            File[] listaFichas;
+            synchronized (LOCK_COLA) {
+                listaFichas = fichas(c);
             }
 
-            JSONArray quedan = datos.optJSONArray("pendientes");
-            JSONArray siguen = new JSONArray();
-            for (int i = 0; quedan != null && i < quedan.length(); i++) {
-                String destino = quedan.optString(i);
+            for (File ficha : listaFichas) {
+                JSONObject datos;
+                File archivo;
+                synchronized (LOCK_COLA) {
+                    if (!ficha.isFile()) continue;
+                    try {
+                        datos = leerFicha(ficha);
+                    } catch (IOException e) {
+                        ficha.delete();
+                        continue;
+                    }
+                    archivo = new File(cola(c), datos.optString("archivo"));
+                    if (!archivo.isFile()) {
+                        ficha.delete();
+                        continue;
+                    }
+                    fichaEnCurso = ficha.getName();
+                }
+
                 try {
-                    entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
-                    r.entregas++;
-                    r.entregados.add(nombreDestino(destino));
-                } catch (IOException e) {
-                    siguen.put(destino);
-                    r.falta.add(nombreDestino(destino));
-                    r.ultimoError = nombreDestino(destino) + ": " + e.getMessage();
+                    String nombre = datos.optString("nombre", archivo.getName());
+                    String titulo = datos.optString("titulo", "");
+                    String materia = datos.optString("materia", "");
+                    String docId = datos.optString("doc_id", "");
+                    String rol = datos.optString("rol", "");
+                    String modificado = datos.optString("modificado", "");
+                    if (!docId.isEmpty()) {
+                        docsTocados.add(docId);
+                    }
+
+                    JSONArray quedan = datos.optJSONArray("pendientes");
+                    JSONArray siguen = new JSONArray();
+                    for (int i = 0; quedan != null && i < quedan.length(); i++) {
+                        String destino = quedan.optString(i);
+                        try {
+                            entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
+                            r.entregas++;
+                            r.entregados.add(nombreDestino(destino));
+                        } catch (IOException e) {
+                            siguen.put(destino);
+                            r.falta.add(nombreDestino(destino));
+                            r.ultimoError = nombreDestino(destino) + ": " + e.getMessage();
+                        }
+                    }
+
+                    synchronized (LOCK_COLA) {
+                        if (siguen.length() == 0) {
+                            archivo.delete();
+                            ficha.delete();
+                            r.completados++;
+                        } else {
+                            if (!docId.isEmpty()) {
+                                docsConPendientes.add(docId);
+                            }
+                            try {
+                                datos.put("pendientes", siguen);
+                                escribirFicha(ficha, datos);
+                            } catch (Exception ignorada) {
+                                // si no podemos reescribir la ficha, se reintenta entera
+                            }
+                            r.pendientes += siguen.length();
+                        }
+                    }
+                } finally {
+                    fichaEnCurso = null;
                 }
             }
 
-            if (siguen.length() == 0) {
-                archivo.delete();
-                ficha.delete();
-                r.completados++;
-            } else {
-                if (!docId.isEmpty()) {
-                    docsConPendientes.add(docId);
-                }
+            // Marcar en BaseDatosApuntes los cuadernos cuyos lotes terminaron por completo.
+            for (String docId : docsTocados) {
                 try {
-                    datos.put("pendientes", siguen);
-                    escribirFicha(ficha, datos);
+                    boolean siguePendiente = docsConPendientes.contains(docId)
+                            || pendientesDeDoc(c, docId) > 0;
+                    String nuevoEstado = siguePendiente
+                            ? EstadoSync.EN_COLA
+                            : EstadoSync.SINCRONIZADO;
+                    BaseDatosApuntes.Companion.obtener(c)
+                            .actualizarEstadoSync(docId, nuevoEstado, null);
                 } catch (Exception ignorada) {
-                    // si no podemos reescribir la ficha, se reintenta entera
+                    // Sin impacto sobre el resultado del envío.
                 }
-                r.pendientes += siguen.length();
             }
+            return r;
         }
-
-        // Marcar en BaseDatosApuntes los cuadernos cuyos lotes terminaron por completo.
-        for (String docId : docsTocados) {
-            try {
-                String nuevoEstado = docsConPendientes.contains(docId)
-                        ? EstadoSync.EN_COLA
-                        : EstadoSync.SINCRONIZADO;
-                BaseDatosApuntes.Companion.obtener(c)
-                        .actualizarEstadoSync(docId, nuevoEstado, null);
-            } catch (Exception ignorada) {
-                // Sin impacto sobre el resultado del envío.
-            }
-        }
-        return r;
     }
 
     private static void entregar(
@@ -551,7 +632,7 @@ public final class Envio {
     }
 
     /** Variante pura sin dependencias de Context para pruebas unitarias JVM. */
-    static void subirAPcConClave(
+    public static void subirAPcConClave(
             String clavePc,
             String host,
             File archivo,
@@ -655,7 +736,7 @@ public final class Envio {
         }
     }
 
-    /** Materias: se preguntan a la PC que conteste; si ninguna, las guardadas. */
+    /** Materias: se preguntan a la PC que conteste; si ninguna, las guardadas, combinando locales y ocultas. */
     public static List<String[]> materias(Context c) {
         List<String[]> lista = new ArrayList<>();
         for (String pc : new String[]{PC1, PC2}) {
@@ -668,12 +749,18 @@ public final class Envio {
                 }
                 if (!lista.isEmpty()) {
                     prefs(c).edit().putString(CLAVE_MATERIAS, json).apply();
-                    return lista;
+                    return GestorMaterias.combinarParaEnvio(c, lista);
                 }
             } catch (Exception sinRed) {
                 // Esa PC no esta; probamos con la siguiente.
             }
         }
+        return materiasEnCache(c);
+    }
+
+    /** Lectura instantánea sin red de materias (caché/fábrica + creadas/eliminadas localmente). */
+    public static List<String[]> materiasEnCache(Context c) {
+        List<String[]> lista = new ArrayList<>();
         try {
             JSONArray arr = new JSONArray(prefs(c).getString(CLAVE_MATERIAS, "[]"));
             for (int i = 0; i < arr.length(); i++) {
@@ -686,6 +773,6 @@ public final class Envio {
         if (lista.isEmpty()) {
             lista.addAll(Arrays.asList(MATERIAS_POR_DEFECTO));
         }
-        return lista;
+        return GestorMaterias.combinarParaEnvio(c, lista);
     }
 }

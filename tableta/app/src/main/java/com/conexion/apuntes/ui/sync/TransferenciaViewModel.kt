@@ -67,6 +67,7 @@ data class EstadoTransferenciaUi(
     val sugerenciaRed: String = "no disponible",
     val ultimoFallo: String = "",
     val puntaQuietaMs: Int = 460,
+    val touchDrawing: Boolean = false,
     val modoTema: ModoTema = ModoTema.PAPEL_CALIDO,
 )
 
@@ -74,6 +75,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
 
     companion object {
         const val PREF_PUNTA_QUIETA_MS = "punta_quieta_ms"
+        const val PREF_TOUCH_DRAWING = "touch_drawing_habilitado"
         const val PREF_MODO_TEMA = "modo_tema_papel_calmo"
     }
 
@@ -98,6 +100,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
         val ultimoTexto = Portapapeles.ultimoVisto
         val fallo = prefs.getString(ServicioPortapapeles.FALLO, "") ?: ""
         val holdMs = prefs.getInt(PREF_PUNTA_QUIETA_MS, 460)
+        val dibujoDedo = prefs.getBoolean(PREF_TOUCH_DRAWING, false)
         val tema = ModoTema.desdeCodigo(prefs.getString(PREF_MODO_TEMA, ModoTema.PAPEL_CALIDO.codigo))
 
         val driveConf = Drive.configurado(app)
@@ -182,6 +185,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
                 sugerenciaRed = sugerenciaRed(),
                 ultimoFallo = fallo,
                 puntaQuietaMs = holdMs,
+                touchDrawing = dibujoDedo,
                 modoTema = tema,
             )
         }
@@ -389,6 +393,11 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
     fun guardarPuntaQuietaMs(ms: Int) {
         Envio.prefs(app).edit().putInt(PREF_PUNTA_QUIETA_MS, ms).apply()
         _ui.update { it.copy(puntaQuietaMs = ms) }
+    }
+
+    fun guardarTouchDrawing(habilitado: Boolean) {
+        Envio.prefs(app).edit().putBoolean(PREF_TOUCH_DRAWING, habilitado).apply()
+        _ui.update { it.copy(touchDrawing = habilitado) }
     }
 
     fun guardarModoTema(modo: ModoTema) {

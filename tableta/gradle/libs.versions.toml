@@ -9,6 +9,7 @@ input-motionprediction = "1.0.1"
 graphics-core = "1.0.4"
 ink = "1.0.0"
 coroutines = "1.10.2"
+pdfbox-android = "2.0.27.0"
 junit = "4.13.2"
 kxml2 = "2.3.0"
 json = "20240303"
@@ -29,6 +30,7 @@ ink-brush = { group = "androidx.ink", name = "ink-brush", version.ref = "ink" }
 ink-strokes = { group = "androidx.ink", name = "ink-strokes", version.ref = "ink" }
 ink-rendering = { group = "androidx.ink", name = "ink-rendering", version.ref = "ink" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfbox-android" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 kxml2 = { group = "net.sf.kxml", name = "kxml2", version.ref = "kxml2" }
 json = { group = "org.json", name = "json", version.ref = "json" }

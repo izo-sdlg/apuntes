@@ -6,6 +6,12 @@ import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -44,6 +50,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -56,7 +63,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -66,22 +75,30 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.conexion.apuntes.datos.GestorMaterias
 import com.conexion.apuntes.datos.NotaRemotaPc
 import com.conexion.apuntes.documento.EstiloFondoSolido
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
 import com.conexion.apuntes.documento.UnidadMedida
+import com.conexion.apuntes.ui.tema.AppleSpringEasing
+import com.conexion.apuntes.ui.tema.AtenuadoMiniaturaNoche
+import com.conexion.apuntes.ui.tema.ColoresMaterias
 import com.conexion.apuntes.ui.tema.ColoresPapelCalmo
 import com.conexion.apuntes.ui.tema.IconoCalmo
 import com.conexion.apuntes.ui.tema.IconosPapelCalmo
@@ -90,6 +107,8 @@ import com.conexion.apuntes.ui.tema.TextoCalmo
 import com.conexion.apuntes.ui.tema.TipografiaPapelCalmo
 import com.conexion.apuntes.ui.tema.appleGlass
 import com.conexion.apuntes.ui.tema.applePressScale
+import com.conexion.apuntes.ui.tema.bloomIn
+import com.conexion.apuntes.ui.tema.bloomOut
 import com.conexion.apuntes.ui.tema.menuIn
 import com.conexion.apuntes.ui.tema.menuOut
 import dev.chrisbanes.haze.HazeState
@@ -102,17 +121,19 @@ import java.util.Locale
 
 private sealed interface ModalBiblioteca {
     data object NuevoCuaderno : ModalBiblioteca
+    data object NuevaMateria : ModalBiblioteca
+    data class EditarMateria(val materia: MateriaUi) : ModalBiblioteca
+    data class EliminarMateria(val materia: MateriaUi) : ModalBiblioteca
     data class OpcionesCuaderno(val cuaderno: CuadernoUi) : ModalBiblioteca
     data class AccionesRemoto(val cuaderno: CuadernoUi, val nota: NotaRemotaPc) : ModalBiblioteca
 }
 
 /**
- * Pantalla 2 — «Biblioteca Apuntes» (1:1 con diseno/maqueta_papel_calmo.html
- * y diseno/ESPECIFICACION_DISENO.md sección 3).
- *
- * - Horizontal (`>= 640dp`): sidebar fija de `208dp` (`sidebar`, borde `1dp`) + área principal `desk` (3 cols).
- * - Vertical (`< 640dp`): cabecera compacta + fila horizontal de chips de materias + grid de 2 cols.
- * - Conectada a SQLite + FTS5 local (`BaseDatosApuntes`) y explorador remoto de PC (`GET /api/buscar`).
+ * Pantalla 2 — «Biblioteca Apuntes» calibrada 1:1 para Honor Pad 9 (`1422 × 889 dp`)
+ * con ergonomía inspirada en Honor Notes en lenguaje visual «Papel Calmo»:
+ * - Horizontal (`>= 680dp`): sidebar colapsable de `264dp` + cabecera amplia + buscador píldora +
+ *   ordenación + grid adaptativo (`4` cols) + botón flotante `+` con burbuja Apple Glass.
+ * - Vertical (`889 × 1422 dp`): cabecera compacta + chips de materias + grid adaptativo (`3` cols).
  */
 @Composable
 fun PantallaBiblioteca(
@@ -127,6 +148,10 @@ fun PantallaBiblioteca(
     val hazeState = rememberHazeState()
 
     var modalActivo by remember { mutableStateOf<ModalBiblioteca?>(null) }
+    var menuMasAbierto by remember { mutableStateOf(false) }
+    var menuOrdenAbierto by remember { mutableStateOf(false) }
+    var sidebarColapsada by remember { mutableStateOf(false) }
+    var editandoMaterias by remember { mutableStateOf(false) }
     var materiaParaImportPdf by remember { mutableStateOf<MateriaUi?>(null) }
     var tituloParaImportPdf by remember { mutableStateOf<String?>(null) }
 
@@ -135,6 +160,7 @@ fun PantallaBiblioteca(
     ) { uri ->
         if (uri != null) {
             modalActivo = null
+            menuMasAbierto = false
             viewModel.importarPdfDesdeUri(
                 uri = uri,
                 tituloOpcional = tituloParaImportPdf,
@@ -142,6 +168,15 @@ fun PantallaBiblioteca(
                 onImportado = onAbrirCuaderno,
             )
         }
+    }
+
+    fun lanzarImportarPdfRapido() {
+        menuMasAbierto = false
+        tituloParaImportPdf = null
+        materiaParaImportPdf = estado.materias.firstOrNull {
+            it.id == estado.materiaSeleccionada && it.id != "Todas"
+        }
+        selectorPdf.launch(arrayOf("application/pdf"))
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -164,21 +199,65 @@ fun PantallaBiblioteca(
                 .fillMaxSize()
                 .hazeSource(hazeState),
         ) {
-            val esHorizontal = maxWidth >= maxHeight && maxWidth >= 640.dp
+            val esHorizontal = maxWidth >= maxHeight && maxWidth >= 680.dp
 
             if (esHorizontal) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    SidebarBiblioteca(
-                        estado = estado,
-                        onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
-                        onAbrirTransferencia = onAbrirTransferencia,
-                    )
+                    AnimatedVisibility(
+                        visible = !sidebarColapsada,
+                        enter = expandHorizontally(animationSpec = tween(200, easing = AppleSpringEasing)) + fadeIn(tween(150)),
+                        exit = shrinkHorizontally(animationSpec = tween(180, easing = AppleSpringEasing)) + fadeOut(tween(120)),
+                    ) {
+                        SidebarBiblioteca(
+                            estado = estado,
+                            editandoMaterias = editandoMaterias,
+                            onAlternarEditarMaterias = { editandoMaterias = !editandoMaterias },
+                            onSeleccionarMateria = {
+                                menuMasAbierto = false
+                                menuOrdenAbierto = false
+                                viewModel.seleccionarMateria(it)
+                            },
+                            onNuevaMateria = {
+                                menuMasAbierto = false
+                                menuOrdenAbierto = false
+                                editandoMaterias = false
+                                modalActivo = ModalBiblioteca.NuevaMateria
+                            },
+                            onSolicitarEditarMateria = { mat ->
+                                if (mat.id != "Todas") {
+                                    menuMasAbierto = false
+                                    menuOrdenAbierto = false
+                                    modalActivo = ModalBiblioteca.EditarMateria(mat)
+                                }
+                            },
+                            onSolicitarEliminarMateria = { mat ->
+                                if (mat.id != "Todas") {
+                                    menuMasAbierto = false
+                                    menuOrdenAbierto = false
+                                    modalActivo = ModalBiblioteca.EliminarMateria(mat)
+                                }
+                            },
+                            onColapsarSidebar = {
+                                editandoMaterias = false
+                                sidebarColapsada = true
+                            },
+                            onAbrirTransferencia = onAbrirTransferencia,
+                        )
+                    }
                     AreaPrincipalBiblioteca(
                         estado = estado,
-                        columnas = 3,
                         esHorizontal = true,
+                        mostrarBotonAbrirSidebar = sidebarColapsada,
+                        onAbrirSidebar = { sidebarColapsada = false },
+                        onAbrirMenuOrden = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = !menuOrdenAbierto
+                        },
+                        onAbrirTransferencia = onAbrirTransferencia,
                         onBusqueda = { viewModel.actualizarBusqueda(it) },
                         onAbrirCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
                             if (cuaderno.esRemoto && cuaderno.notaRemota != null) {
                                 modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
                             } else {
@@ -186,13 +265,19 @@ fun PantallaBiblioteca(
                             }
                         },
                         onOpcionesCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
                             if (!cuaderno.esRemoto) {
                                 modalActivo = ModalBiblioteca.OpcionesCuaderno(cuaderno)
                             } else if (cuaderno.notaRemota != null) {
                                 modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
                             }
                         },
-                        onNuevoCuaderno = { modalActivo = ModalBiblioteca.NuevoCuaderno },
+                        onNuevoCuaderno = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modalActivo = ModalBiblioteca.NuevoCuaderno
+                        },
                         onCerrarMensaje = { viewModel.limpiarMensaje() },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
@@ -201,15 +286,39 @@ fun PantallaBiblioteca(
                 Column(modifier = Modifier.fillMaxSize()) {
                     CabeceraCompactaVertical(
                         estado = estado,
-                        onSeleccionarMateria = { viewModel.seleccionarMateria(it) },
+                        onSeleccionarMateria = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            viewModel.seleccionarMateria(it)
+                        },
+                        onNuevaMateria = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modalActivo = ModalBiblioteca.NuevaMateria
+                        },
+                        onSolicitarEditarMateria = { mat ->
+                            if (mat.id != "Todas") {
+                                menuMasAbierto = false
+                                menuOrdenAbierto = false
+                                modalActivo = ModalBiblioteca.EditarMateria(mat)
+                            }
+                        },
                         onAbrirTransferencia = onAbrirTransferencia,
                     )
                     AreaPrincipalBiblioteca(
                         estado = estado,
-                        columnas = 2,
                         esHorizontal = false,
+                        mostrarBotonAbrirSidebar = false,
+                        onAbrirSidebar = {},
+                        onAbrirMenuOrden = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = !menuOrdenAbierto
+                        },
+                        onAbrirTransferencia = onAbrirTransferencia,
                         onBusqueda = { viewModel.actualizarBusqueda(it) },
                         onAbrirCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
                             if (cuaderno.esRemoto && cuaderno.notaRemota != null) {
                                 modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
                             } else {
@@ -217,18 +326,178 @@ fun PantallaBiblioteca(
                             }
                         },
                         onOpcionesCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
                             if (!cuaderno.esRemoto) {
                                 modalActivo = ModalBiblioteca.OpcionesCuaderno(cuaderno)
                             } else if (cuaderno.notaRemota != null) {
                                 modalActivo = ModalBiblioteca.AccionesRemoto(cuaderno, cuaderno.notaRemota)
                             }
                         },
-                        onNuevoCuaderno = { modalActivo = ModalBiblioteca.NuevoCuaderno },
+                        onNuevoCuaderno = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modalActivo = ModalBiblioteca.NuevoCuaderno
+                        },
                         onCerrarMensaje = { viewModel.limpiarMensaje() },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
             }
+        }
+
+        // Scrim transparente cuando está abierto el menú de ordenación o la burbuja '+'
+        if (menuMasAbierto || menuOrdenAbierto) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (menuMasAbierto) {
+                            Color.Black.copy(alpha = if (c.esOscuro) 0.28f else 0.10f)
+                        } else {
+                            Color.Transparent
+                        },
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                        },
+                    ),
+            )
+        }
+
+        // Popover Apple Glass de Ordenación (arriba a la derecha)
+        AnimatedVisibility(
+            visible = menuOrdenAbierto,
+            enter = menuIn(170, TransformOrigin(1f, 0f)),
+            exit = menuOut(120, TransformOrigin(1f, 0f)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 66.dp, end = 24.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(204.dp)
+                    .appleGlass(hazeState, RoundedCornerShape(20.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                TextoCalmo(
+                    texto = "ORDENAR POR",
+                    estilo = TipografiaPapelCalmo.etiquetaSeccion10(c.muted),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                OrdenBiblioteca.entries.forEach { opcion ->
+                    val activo = estado.orden == opcion
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (activo) c.accentSoft else Color.Transparent)
+                            .clickable {
+                                viewModel.cambiarOrden(opcion)
+                                menuOrdenAbierto = false
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextoCalmo(
+                            texto = opcion.etiqueta,
+                            estilo = TipografiaPapelCalmo.cuerpo12(
+                                color = if (activo) c.accent else c.ink,
+                                peso = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                        )
+                        if (activo) {
+                            IconoCalmo(IconosPapelCalmo.Check, tint = c.accent, tamano = 15.dp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Burbuja Apple Glass del botón flotante '+' (estilo Honor Notes en Papel Calmo)
+        AnimatedVisibility(
+            visible = menuMasAbierto,
+            enter = bloomIn(190),
+            exit = bloomOut(140),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 24.dp, bottom = 92.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .appleGlass(hazeState, RoundedCornerShape(20.dp))
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BotonBurbujaRapida(
+                    icono = IconosPapelCalmo.Pen,
+                    tintIcono = c.accent,
+                    fondoIcono = c.accentSoft,
+                    etiqueta = "Nuevo cuaderno",
+                    onClick = {
+                        menuMasAbierto = false
+                        modalActivo = ModalBiblioteca.NuevoCuaderno
+                    },
+                )
+                Box(modifier = Modifier.width(1.dp).height(52.dp).background(c.border))
+                BotonBurbujaRapida(
+                    icono = IconosPapelCalmo.FilePdf,
+                    tintIcono = Color(0xFFE07A38),
+                    fondoIcono = Color(0x26E07A38),
+                    etiqueta = "Importar PDF",
+                    onClick = { lanzarImportarPdfRapido() },
+                )
+            }
+        }
+
+        // Botón flotante circular '+' (56dp, abajo a la derecha)
+        val rotacionMas by animateFloatAsState(
+            targetValue = if (menuMasAbierto) 45f else 0f,
+            animationSpec = tween(durationMillis = 190, easing = AppleSpringEasing),
+            label = "rotacionFabMas",
+        )
+        val interMas = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 24.dp, bottom = 24.dp)
+                .size(56.dp)
+                .applePressScale(interMas)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = CircleShape,
+                    clip = false,
+                    ambientColor = c.accent.copy(alpha = 0.45f),
+                    spotColor = c.accent.copy(alpha = 0.45f),
+                )
+                .clip(CircleShape)
+                .background(c.accent)
+                .clickable(
+                    interactionSource = interMas,
+                    indication = null,
+                    onClick = {
+                        menuOrdenAbierto = false
+                        menuMasAbierto = !menuMasAbierto
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            IconoCalmo(
+                icono = IconosPapelCalmo.Plus,
+                tint = Color.White,
+                tamano = 22.dp,
+                modifier = Modifier.graphicsLayer { rotationZ = rotacionMas },
+            )
         }
 
         // Capa de modales Apple Glass (26dp blur real, RoundedCornerShape(20.dp))
@@ -268,6 +537,47 @@ fun PantallaBiblioteca(
                             tituloParaImportPdf = titulo.trim().takeIf { it.isNotEmpty() }
                             materiaParaImportPdf = materia
                             selectorPdf.launch(arrayOf("application/pdf"))
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    ModalBiblioteca.NuevaMateria -> ModalNuevaMateria(
+                        hazeState = hazeState,
+                        onAgregar = { nombre, color ->
+                            modalActivo = null
+                            viewModel.agregarMateria(nombre, color)
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    is ModalBiblioteca.EditarMateria -> ModalEditarMateria(
+                        hazeState = hazeState,
+                        materia = m.materia,
+                        onGuardar = { nuevoNombre, nuevoColor, onResultado ->
+                            viewModel.editarMateria(
+                                materia = m.materia,
+                                nuevoNombre = nuevoNombre,
+                                nuevoColor = nuevoColor,
+                            ) { err ->
+                                if (err == null) {
+                                    modalActivo = null
+                                }
+                                onResultado(err)
+                            }
+                        },
+                        onEliminar = {
+                            modalActivo = null
+                            viewModel.eliminarMateria(m.materia)
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    is ModalBiblioteca.EliminarMateria -> ModalEliminarMateria(
+                        hazeState = hazeState,
+                        materia = m.materia,
+                        onConfirmar = {
+                            modalActivo = null
+                            viewModel.eliminarMateria(m.materia)
                         },
                         onCerrar = { modalActivo = null },
                     )
@@ -339,23 +649,72 @@ private fun abrirArchivoExterno(contexto: android.content.Context, archivo: File
 }
 
 @Composable
+private fun BotonBurbujaRapida(
+    icono: androidx.compose.ui.graphics.vector.ImageVector,
+    tintIcono: Color,
+    fondoIcono: Color,
+    etiqueta: String,
+    onClick: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    val inter = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .width(126.dp)
+            .applePressScale(inter)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(
+                interactionSource = inter,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(fondoIcono),
+            contentAlignment = Alignment.Center,
+        ) {
+            IconoCalmo(icono, tint = tintIcono, tamano = 19.dp)
+        }
+        TextoCalmo(
+            texto = etiqueta,
+            estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun SidebarBiblioteca(
     estado: EstadoBibliotecaUi,
+    editandoMaterias: Boolean,
+    onAlternarEditarMaterias: () -> Unit,
     onSeleccionarMateria: (String) -> Unit,
+    onNuevaMateria: () -> Unit,
+    onSolicitarEditarMateria: (MateriaUi) -> Unit,
+    onSolicitarEliminarMateria: (MateriaUi) -> Unit,
+    onColapsarSidebar: () -> Unit,
     onAbrirTransferencia: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     val interaccionSync = remember { MutableInteractionSource() }
+    val interColapsar = remember { MutableInteractionSource() }
+    val interNuevaMat = remember { MutableInteractionSource() }
 
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             modifier = Modifier
-                .width(208.dp)
+                .width(264.dp)
                 .fillMaxHeight()
                 .background(c.sidebar)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
@@ -365,57 +724,123 @@ private fun SidebarBiblioteca(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextoCalmo("Apuntes", TipografiaPapelCalmo.titulo14(c.ink))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .applePressScale(interColapsar)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = interColapsar,
+                                    indication = null,
+                                    onClick = onColapsarSidebar,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconoCalmo(IconosPapelCalmo.Sidebar, tint = c.muted, tamano = 18.dp)
+                        }
+                        TextoCalmo("Apuntes", TipografiaPapelCalmo.tituloSeccion18(c.ink))
+                    }
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(if (estado.enLinea) c.verdeOk else c.naranjaCola),
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    TextoCalmo(
-                        texto = "MATERIAS",
-                        estilo = TipografiaPapelCalmo.etiquetaSeccion10(c.muted),
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 6.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextoCalmo(
+                            texto = "MATERIAS",
+                            estilo = TipografiaPapelCalmo.etiquetaSeccion10(c.muted),
+                        )
+                        if (estado.materias.size > 1) {
+                            TextoCalmo(
+                                texto = if (editandoMaterias) "Listo" else "Editar",
+                                estilo = TipografiaPapelCalmo.subtitulo11(c.accent, FontWeight.Medium),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onAlternarEditarMaterias)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
                     LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.weight(1f, fill = false),
                     ) {
                         items(estado.materias, key = { it.id }) { materia ->
                             val activa = estado.materiaSeleccionada == materia.id
                             FilaMateriaSidebar(
                                 materia = materia,
                                 activa = activa,
+                                editando = editandoMaterias && materia.id != "Todas",
                                 onClick = { onSeleccionarMateria(materia.id) },
+                                onLongClick = { onSolicitarEditarMateria(materia) },
+                                onEditarClick = { onSolicitarEditarMateria(materia) },
+                                onEliminarClick = { onSolicitarEliminarMateria(materia) },
                             )
                         }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Botón limpio «+ Nueva materia» (inspirado en Honor Notes, estética Papel Calmo)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .applePressScale(interNuevaMat)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                interactionSource = interNuevaMat,
+                                indication = null,
+                                onClick = onNuevaMateria,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        IconoCalmo(IconosPapelCalmo.Plus, tint = c.accent, tamano = 15.dp)
+                        TextoCalmo(
+                            texto = "Nueva materia",
+                            estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.Medium),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .applePressScale(interaccionSync)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(c.card)
-                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .border(1.dp, c.border, RoundedCornerShape(14.dp))
                     .clickable(
                         interactionSource = interaccionSync,
                         indication = null,
                         onClick = onAbrirTransferencia,
                     )
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -424,9 +849,9 @@ private fun SidebarBiblioteca(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 15.dp)
+                        IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 17.dp)
                         TextoCalmo(
                             texto = "PC + Drive",
                             estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.Medium),
@@ -462,11 +887,16 @@ private fun SidebarBiblioteca(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FilaMateriaSidebar(
     materia: MateriaUi,
     activa: Boolean,
+    editando: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onEditarClick: () -> Unit,
+    onEliminarClick: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     Row(
@@ -474,19 +904,22 @@ private fun FilaMateriaSidebar(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (activa) c.accentSoft else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = if (materia.id != "Todas") onLongClick else null,
+            )
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f),
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(9.dp)
                     .clip(CircleShape)
                     .background(materia.color),
             )
@@ -499,20 +932,63 @@ private fun FilaMateriaSidebar(
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.width(6.dp))
-        TextoCalmo(
-            texto = materia.conteo.toString(),
-            estilo = TipografiaPapelCalmo.subtitulo11(
-                color = (if (activa) c.accent else c.ink).copy(alpha = 0.6f),
-            ),
-        )
+        Spacer(Modifier.width(8.dp))
+        if (editando) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val interEdit = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .applePressScale(interEdit)
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .clickable(
+                            interactionSource = interEdit,
+                            indication = null,
+                            onClick = onEditarClick,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Edit, tint = c.accent, tamano = 13.dp)
+                }
+                val interDel = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .applePressScale(interDel)
+                        .clip(CircleShape)
+                        .background(c.peligroSuave)
+                        .clickable(
+                            interactionSource = interDel,
+                            indication = null,
+                            onClick = onEliminarClick,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Close, tint = c.peligro, tamano = 12.dp)
+                }
+            }
+        } else {
+            TextoCalmo(
+                texto = materia.conteo.toString(),
+                estilo = TipografiaPapelCalmo.subtitulo11(
+                    color = (if (activa) c.accent else c.ink).copy(alpha = 0.65f),
+                ),
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CabeceraCompactaVertical(
     estado: EstadoBibliotecaUi,
     onSeleccionarMateria: (String) -> Unit,
+    onNuevaMateria: () -> Unit,
+    onSolicitarEditarMateria: (MateriaUi) -> Unit,
     onAbrirTransferencia: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
@@ -525,36 +1001,36 @@ private fun CabeceraCompactaVertical(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                TextoCalmo("Apuntes", TipografiaPapelCalmo.titulo14(c.ink))
+                TextoCalmo("Apuntes", TipografiaPapelCalmo.tituloSeccion18(c.ink))
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(if (estado.enLinea) c.verdeOk else c.naranjaCola),
                 )
             }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(CircleShape)
                     .background(c.card)
-                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .border(1.dp, c.border, CircleShape)
                     .clickable(onClick = onAbrirTransferencia)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 14.dp)
+                IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 15.dp)
                 TextoCalmo(
                     texto = "PC + Drive",
-                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.Medium),
+                    estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
                 )
                 TextoCalmo(
                     texto = if (estado.hostPcConectado != null) "Online" else if (estado.enLinea) "Listo" else "Local",
@@ -566,28 +1042,35 @@ private fun CabeceraCompactaVertical(
         }
 
         LazyRow(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(estado.materias, key = { it.id }) { materia ->
                 val activa = estado.materiaSeleccionada == materia.id
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(CircleShape)
                         .background(if (activa) c.accentSoft else c.card)
                         .border(
                             1.dp,
                             if (activa) Color.Transparent else c.border,
-                            RoundedCornerShape(12.dp),
+                            CircleShape,
                         )
-                        .clickable { onSeleccionarMateria(materia.id) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .combinedClickable(
+                            onClick = { onSeleccionarMateria(materia.id) },
+                            onLongClick = if (materia.id != "Todas") {
+                                { onSolicitarEditarMateria(materia) }
+                            } else {
+                                null
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(materia.color),
                     )
@@ -601,6 +1084,25 @@ private fun CabeceraCompactaVertical(
                     )
                 }
             }
+
+            item(key = "__nueva_materia__") {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .clickable(onClick = onNuevaMateria)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Plus, tint = c.accent, tamano = 14.dp)
+                    TextoCalmo(
+                        texto = "Materia",
+                        estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
     }
@@ -609,8 +1111,11 @@ private fun CabeceraCompactaVertical(
 @Composable
 private fun AreaPrincipalBiblioteca(
     estado: EstadoBibliotecaUi,
-    columnas: Int,
     esHorizontal: Boolean,
+    mostrarBotonAbrirSidebar: Boolean,
+    onAbrirSidebar: () -> Unit,
+    onAbrirMenuOrden: () -> Unit,
+    onAbrirTransferencia: () -> Unit,
     onBusqueda: (String) -> Unit,
     onAbrirCuaderno: (CuadernoUi) -> Unit,
     onOpcionesCuaderno: (CuadernoUi) -> Unit,
@@ -619,7 +1124,10 @@ private fun AreaPrincipalBiblioteca(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalPapelCalmo.current
-    val interaccionNuevo = remember { MutableInteractionSource() }
+    val interOrden = remember { MutableInteractionSource() }
+    val interSidebar = remember { MutableInteractionSource() }
+    val conteo = estado.cuadernos.size
+    val textoConteo = if (conteo == 1) "1 apunte" else "$conteo apuntes"
 
     Column(
         modifier = modifier
@@ -627,91 +1135,148 @@ private fun AreaPrincipalBiblioteca(
             .then(if (esHorizontal) Modifier.statusBarsPadding() else Modifier)
             .navigationBarsPadding(),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                TextoCalmo(
-                    texto = if (estado.materiaSeleccionada == "Todas") {
-                        "Recientes y Cuadernos"
-                    } else {
-                        estado.materiaSeleccionada
-                    },
-                    estilo = TipografiaPapelCalmo.titulo14(c.ink),
-                    maxLines = 1,
-                )
-                TextoCalmo(
-                    texto = "Toca para abrir · mantén pulsado para renombrar o mover",
-                    estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
-                    maxLines = 1,
-                )
-            }
-
-            Spacer(Modifier.width(12.dp))
-
+            // Fila de título grande (estilo Honor Notes / Apple Notes) + controles silenciosos
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
             ) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.card)
-                        .border(1.dp, c.border, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    IconoCalmo(IconosPapelCalmo.Search, tint = c.muted, tamano = 15.dp)
-                    Box(modifier = Modifier.width(if (esHorizontal) 150.dp else 110.dp)) {
-                        if (estado.consultaBusqueda.isEmpty()) {
-                            TextoCalmo("Buscar…", TipografiaPapelCalmo.cuerpo12(c.muted))
-                        }
-                        BasicTextField(
-                            value = estado.consultaBusqueda,
-                            onValueChange = onBusqueda,
-                            singleLine = true,
-                            textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
-                            cursorBrush = SolidColor(c.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (estado.consultaBusqueda.isNotEmpty()) {
+                    if (mostrarBotonAbrirSidebar) {
                         Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(38.dp)
+                                .applePressScale(interSidebar)
                                 .clip(CircleShape)
-                                .clickable { onBusqueda("") },
+                                .background(c.card)
+                                .border(1.dp, c.border, CircleShape)
+                                .clickable(
+                                    interactionSource = interSidebar,
+                                    indication = null,
+                                    onClick = onAbrirSidebar,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 11.dp)
+                            IconoCalmo(IconosPapelCalmo.Sidebar, tint = c.ink, tamano = 18.dp)
                         }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        TextoCalmo(
+                            texto = if (estado.materiaSeleccionada == "Todas") {
+                                "Recientes y Cuadernos"
+                            } else {
+                                estado.materiaSeleccionada
+                            },
+                            estilo = TipografiaPapelCalmo.tituloPantalla26(c.ink),
+                            maxLines = 1,
+                        )
+                        TextoCalmo(
+                            texto = textoConteo,
+                            estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                            maxLines = 1,
+                        )
                     }
                 }
 
+                Spacer(Modifier.width(12.dp))
+
                 Row(
-                    modifier = Modifier
-                        .applePressScale(interaccionNuevo)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.accent)
-                        .clickable(
-                            interactionSource = interaccionNuevo,
-                            indication = null,
-                            onClick = onNuevoCuaderno,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconoCalmo(IconosPapelCalmo.Plus, tint = Color.White, tamano = 14.dp)
-                    TextoCalmo(
-                        texto = "Nuevo",
-                        estilo = TipografiaPapelCalmo.cuerpo12(Color.White, FontWeight.Medium),
+                    if (mostrarBotonAbrirSidebar) {
+                        Row(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(c.card)
+                                .border(1.dp, c.border, CircleShape)
+                                .clickable(onClick = onAbrirTransferencia)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 16.dp)
+                            TextoCalmo("PC + Drive", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .applePressScale(interOrden)
+                            .clip(CircleShape)
+                            .background(c.card)
+                            .border(1.dp, c.border, CircleShape)
+                            .clickable(
+                                interactionSource = interOrden,
+                                indication = null,
+                                onClick = onAbrirMenuOrden,
+                            )
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        IconoCalmo(IconosPapelCalmo.Sort, tint = c.muted, tamano = 16.dp)
+                        TextoCalmo(
+                            texto = estado.orden.etiqueta,
+                            estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Buscador ancho tipo píldora debajo del título (ergonomía Honor Notes)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(c.card)
+                    .border(1.dp, c.border, CircleShape)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                IconoCalmo(IconosPapelCalmo.Search, tint = c.muted, tamano = 17.dp)
+                Box(modifier = Modifier.weight(1f)) {
+                    if (estado.consultaBusqueda.isEmpty()) {
+                        TextoCalmo(
+                            "Buscar apuntes por título o materia…",
+                            TipografiaPapelCalmo.cuerpo12(c.muted),
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = estado.consultaBusqueda,
+                        onValueChange = onBusqueda,
+                        singleLine = true,
+                        textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
+                        cursorBrush = SolidColor(c.accent),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                if (estado.consultaBusqueda.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable { onBusqueda("") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+                    }
                 }
             }
         }
@@ -721,11 +1286,11 @@ private fun AreaPrincipalBiblioteca(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(c.card)
                     .border(1.dp, c.border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -737,12 +1302,12 @@ private fun AreaPrincipalBiblioteca(
                 )
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onCerrarMensaje),
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 11.dp)
+                    IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 12.dp)
                 }
             }
         }
@@ -754,7 +1319,7 @@ private fun AreaPrincipalBiblioteca(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     TextoCalmo(
                         texto = if (estado.consultaBusqueda.isNotBlank()) {
@@ -767,14 +1332,14 @@ private fun AreaPrincipalBiblioteca(
                     if (estado.consultaBusqueda.isBlank()) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(CircleShape)
                                 .background(c.accentSoft)
                                 .clickable(onClick = onNuevoCuaderno)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            IconoCalmo(IconosPapelCalmo.Plus, tint = c.accent, tamano = 14.dp)
+                            IconoCalmo(IconosPapelCalmo.Plus, tint = c.accent, tamano = 16.dp)
                             TextoCalmo(
                                 texto = "Crear primer cuaderno",
                                 estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.Medium),
@@ -785,17 +1350,17 @@ private fun AreaPrincipalBiblioteca(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(columnas),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                columns = GridCells.Adaptive(minSize = 250.dp),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 96.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(estado.cuadernos, key = { it.id }) { cuaderno ->
                     TarjetaCuaderno(
                         cuaderno = cuaderno,
                         onClick = { onAbrirCuaderno(cuaderno) },
-                        onLongClick = { onOpcionesCuaderno(cuaderno) },
+                        onOpcionesClick = { onOpcionesCuaderno(cuaderno) },
                     )
                 }
             }
@@ -808,10 +1373,11 @@ private fun AreaPrincipalBiblioteca(
 private fun TarjetaCuaderno(
     cuaderno: CuadernoUi,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onOpcionesClick: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     val interaccion = remember { MutableInteractionSource() }
+    val interOpciones = remember { MutableInteractionSource() }
 
     var previewBitmap by remember(cuaderno.rutaPreview, cuaderno.modificadoMs) {
         mutableStateOf<ImageBitmap?>(null)
@@ -842,13 +1408,14 @@ private fun TarjetaCuaderno(
                 interactionSource = interaccion,
                 indication = null,
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = onOpcionesClick,
             ),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(3f / 2f),
+                .aspectRatio(3f / 2f)
+                .background(c.paper),
         ) {
             val bmp = previewBitmap
             if (bmp != null) {
@@ -856,29 +1423,61 @@ private fun TarjetaCuaderno(
                     bitmap = bmp,
                     contentDescription = cuaderno.titulo,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().background(c.paper),
+                    alignment = Alignment.TopCenter,
+                    alpha = AtenuadoMiniaturaNoche.alfaImagen(c.esOscuro),
+                    modifier = Modifier.fillMaxSize(),
                 )
+                if (c.esOscuro) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(AtenuadoMiniaturaNoche.colorVelo(true)),
+                    )
+                }
             } else {
                 MiniaturaVectorial(
                     tipo = cuaderno.miniatura,
                     colores = c,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (c.esOscuro) 0.78f else 1f),
                 )
             }
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 8.dp, start = 8.dp)
+                    .padding(top = 10.dp, start = 10.dp)
                     .clip(CircleShape)
-                    .background(c.card)
+                    .background(c.card.copy(alpha = 0.92f))
                     .border(1.dp, c.border, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
             ) {
                 TextoCalmo(
                     texto = cuaderno.formato,
                     estilo = TipografiaPapelCalmo.badge10(c.ink),
                     maxLines = 1,
                 )
+            }
+            // Botón discreto de renombrado / opciones en 1 toque (sin depender solo de pulsación larga)
+            if (!cuaderno.esRemoto) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp)
+                        .size(32.dp)
+                        .applePressScale(interOpciones)
+                        .clip(CircleShape)
+                        .background(c.card.copy(alpha = 0.90f))
+                        .border(1.dp, c.border, CircleShape)
+                        .clickable(
+                            interactionSource = interOpciones,
+                            indication = null,
+                            onClick = onOpcionesClick,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(IconosPapelCalmo.Edit, tint = c.muted, tamano = 14.dp)
+                }
             }
         }
 
@@ -887,10 +1486,10 @@ private fun TarjetaCuaderno(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextoCalmo(
                     texto = cuaderno.titulo,
                     estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
@@ -898,7 +1497,7 @@ private fun TarjetaCuaderno(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -941,6 +1540,434 @@ private fun TarjetaCuaderno(
 // =============================================================================
 // MODALES PAPEL CALMO (Apple Glass 26dp blur · RoundedCornerShape(20.dp))
 // =============================================================================
+
+@Composable
+private fun ModalNuevaMateria(
+    hazeState: HazeState,
+    onAgregar: (String, Color) -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    var nombre by remember { mutableStateOf("") }
+    var colorSel by remember { mutableStateOf(ColoresMaterias.PaletaCreacion.first()) }
+    var errorNombre by remember { mutableStateOf<String?>(null) }
+
+    fun enviar() {
+        val limpio = GestorMaterias.limpiarNombreMateria(nombre)
+        if (GestorMaterias.esNombreReservado(limpio)) {
+            errorNombre = "Escribe un nombre válido (ej. Física II, Base de Datos…)"
+            return
+        }
+        onAgregar(limpio, colorSel)
+    }
+
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 430.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Nueva materia", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 14.dp)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            TextoCalmo("Nombre", TipografiaPapelCalmo.subtitulo11(c.muted, FontWeight.Medium))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.paperAlt)
+                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+            ) {
+                if (nombre.isEmpty()) {
+                    TextoCalmo("Ej. Física II, Base de Datos…", TipografiaPapelCalmo.cuerpo12(c.muted))
+                }
+                BasicTextField(
+                    value = nombre,
+                    onValueChange = {
+                        nombre = it
+                        errorNombre = null
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { enviar() }),
+                    textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (!errorNombre.isNullOrBlank()) {
+                TextoCalmo(errorNombre!!, TipografiaPapelCalmo.subtitulo11(c.peligro))
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextoCalmo("COLOR", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ColoresMaterias.PaletaCreacion.forEach { tono ->
+                    val act = colorSel == tono
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .then(if (act) Modifier.border(2.dp, c.accent, CircleShape) else Modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { colorSel = tono },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(tono),
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonModalCalmo(
+                texto = "Cancelar",
+                fondo = c.rowHover,
+                textoColor = c.muted,
+                onClick = onCerrar,
+            )
+            Spacer(Modifier.width(8.dp))
+            BotonModalCalmo(
+                texto = "Añadir materia",
+                fondo = c.accent,
+                textoColor = Color.White,
+                peso = FontWeight.Medium,
+                onClick = { enviar() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModalEditarMateria(
+    hazeState: HazeState,
+    materia: MateriaUi,
+    onGuardar: (String, Color, (String?) -> Unit) -> Unit,
+    onEliminar: () -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    var nombre by remember(materia.id) { mutableStateOf(materia.nombreCompleto) }
+    var colorSel by remember(materia.id) {
+        mutableStateOf(
+            ColoresMaterias.PaletaCreacion.firstOrNull { it.toArgb() == materia.color.toArgb() }
+                ?: materia.color,
+        )
+    }
+    var errorNombre by remember(materia.id) { mutableStateOf<String?>(null) }
+    var guardando by remember(materia.id) { mutableStateOf(false) }
+    var confirmarEliminacion by remember(materia.id) { mutableStateOf(false) }
+
+    fun enviar() {
+        if (guardando) return
+        val limpio = GestorMaterias.limpiarNombreMateria(nombre)
+        if (GestorMaterias.esNombreReservado(limpio)) {
+            errorNombre = "Escribe un nombre válido (no vacío ni «Todas» / «Sin clasificar»)."
+            return
+        }
+        guardando = true
+        errorNombre = null
+        onGuardar(limpio, colorSel) { err ->
+            guardando = false
+            if (!err.isNullOrBlank()) {
+                errorNombre = err
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 430.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Editar materia", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 14.dp)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            TextoCalmo("Nombre", TipografiaPapelCalmo.subtitulo11(c.muted, FontWeight.Medium))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.paperAlt)
+                    .border(
+                        1.dp,
+                        if (!errorNombre.isNullOrBlank()) c.peligro.copy(alpha = 0.6f) else c.border,
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+            ) {
+                if (nombre.isEmpty()) {
+                    TextoCalmo("Nombre de la materia…", TipografiaPapelCalmo.cuerpo12(c.muted))
+                }
+                BasicTextField(
+                    value = nombre,
+                    onValueChange = {
+                        nombre = it
+                        errorNombre = null
+                    },
+                    singleLine = true,
+                    enabled = !guardando,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { enviar() }),
+                    textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (!errorNombre.isNullOrBlank()) {
+                TextoCalmo(errorNombre!!, TipografiaPapelCalmo.subtitulo11(c.peligro))
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextoCalmo("COLOR", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ColoresMaterias.PaletaCreacion.forEach { tono ->
+                    val act = colorSel.toArgb() == tono.toArgb()
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .then(if (act) Modifier.border(2.dp, c.accent, CircleShape) else Modifier)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { colorSel = tono },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(tono),
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonModalCalmo(
+                texto = "Cancelar",
+                fondo = c.rowHover,
+                textoColor = c.muted,
+                onClick = onCerrar,
+            )
+            Spacer(Modifier.width(8.dp))
+            BotonModalCalmo(
+                texto = if (guardando) "Guardando…" else "Guardar cambios",
+                fondo = c.accent,
+                textoColor = Color.White,
+                peso = FontWeight.Medium,
+                onClick = { enviar() },
+            )
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
+
+        if (!confirmarEliminacion) {
+            BotonModalCalmo(
+                texto = "Eliminar materia",
+                fondo = c.peligroSuave,
+                textoColor = c.peligro,
+                peso = FontWeight.Medium,
+                onClick = { confirmarEliminacion = true },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.paperAlt)
+                    .border(1.dp, c.peligro.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val detalle = if (materia.conteo > 0) {
+                    "Esta materia tiene ${materia.conteo} apunte(s). Tus cuadernos NO se borrarán: pasarán a «Sin clasificar» y seguirán visibles en «Todas»."
+                } else {
+                    "Se quitará esta materia de tu lista. Ningún cuaderno se borrará y podrás volver a añadirla cuando quieras."
+                }
+                TextoCalmo(detalle, TipografiaPapelCalmo.subtitulo11(c.muted))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BotonModalCalmo(
+                        texto = "Volver",
+                        fondo = c.rowHover,
+                        textoColor = c.ink,
+                        onClick = { confirmarEliminacion = false },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    BotonModalCalmo(
+                        texto = "Confirmar eliminación",
+                        fondo = c.peligro,
+                        textoColor = Color.White,
+                        peso = FontWeight.Medium,
+                        onClick = onEliminar,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModalEliminarMateria(
+    hazeState: HazeState,
+    materia: MateriaUi,
+    onConfirmar: () -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 430.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo("Eliminar materia", TipografiaPapelCalmo.titulo14(c.ink))
+            Box(
+                modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 14.dp)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.paperAlt)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(materia.color))
+                TextoCalmo(
+                    texto = materia.nombreCompleto,
+                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
+                )
+            }
+            val detalle = if (materia.conteo > 0) {
+                "Esta materia tiene ${materia.conteo} apunte(s). Tus cuadernos NO se borrarán: seguirán visibles en «Todas» para abrirlos o moverlos cuando quieras."
+            } else {
+                "Se quitará esta materia de tu lista. Podrás volver a añadirla cuando quieras."
+            }
+            TextoCalmo(detalle, TipografiaPapelCalmo.subtitulo11(c.muted))
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonModalCalmo(
+                texto = "Cancelar",
+                fondo = c.rowHover,
+                textoColor = c.ink,
+                onClick = onCerrar,
+            )
+            Spacer(Modifier.width(8.dp))
+            BotonModalCalmo(
+                texto = "Eliminar materia",
+                fondo = c.peligro,
+                textoColor = Color.White,
+                peso = FontWeight.Medium,
+                onClick = onConfirmar,
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

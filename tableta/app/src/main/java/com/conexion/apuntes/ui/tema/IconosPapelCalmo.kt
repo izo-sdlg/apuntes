@@ -242,6 +242,47 @@ object IconosPapelCalmo {
             "M16 16h5v5",
         )
     }
+
+    val Sidebar: ImageVector by lazy {
+        construir(
+            "sidebar",
+            1.75f,
+            "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z",
+            "M9 3v18",
+        )
+    }
+
+    val Sort: ImageVector by lazy {
+        construir(
+            "sort",
+            1.75f,
+            "M3 6h13",
+            "M3 12h9",
+            "M3 18h5",
+            "M16 15l3 3 3-3",
+            "M19 8v10",
+        )
+    }
+
+    val Edit: ImageVector by lazy {
+        construir(
+            "edit",
+            1.75f,
+            "M12 20h9",
+            "M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z",
+        )
+    }
+
+    val FilePdf: ImageVector by lazy {
+        construir(
+            "filePdf",
+            1.75f,
+            "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z",
+            "M14 2v6h6",
+            "M8 13h8",
+            "M8 17h5",
+        )
+    }
 }
 
 /**

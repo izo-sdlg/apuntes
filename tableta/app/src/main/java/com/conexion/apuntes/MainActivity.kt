@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         solicitarRefrescoAlto()
         anotarCaidas()
         procesarIntentExterno(intent)
+        Thread { com.conexion.apuntes.documento.ExportadorPdf.asegurarPdfBoxInicializado(applicationContext) }.start()
 
         setContent {
             AppApuntes(

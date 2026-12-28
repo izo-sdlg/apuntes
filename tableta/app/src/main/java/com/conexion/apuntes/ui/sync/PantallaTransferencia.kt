@@ -109,19 +109,25 @@ fun PantallaTransferencia(
                 onSincronizar = { viewModel.sincronizarAhora() },
             )
 
-            // --- Cuerpo responsivo (2 columnas >= 720dp, 1 columna vertical) ---
+            // --- Cuerpo responsivo centrado (maxWidth = 1160dp H / 760dp V) ---
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding(),
             ) {
-                val dosColumnas = maxWidth >= maxHeight && maxWidth >= 720.dp
-                Column(
+                val dosColumnas = maxWidth >= maxHeight && maxWidth >= 760.dp
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = if (dosColumnas) 1160.dp else 760.dp)
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     if (estado.ultimoFallo.isNotEmpty()) {
                         BannerUltimoFallo(
@@ -141,7 +147,7 @@ fun PantallaTransferencia(
                     if (dosColumnas) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             ColumnaDestinos(
@@ -160,6 +166,7 @@ fun PantallaTransferencia(
                                 onPegarEnNota = { onPegarEnNotaAbierta(estado.ultimoPortapapeles) },
                                 onEnviarCopiado = { viewModel.enviarLoCopiado(contexto) },
                                 onCambiarPuntaQuieta = { viewModel.guardarPuntaQuietaMs(it) },
+                                onCambiarTouchDrawing = { viewModel.guardarTouchDrawing(it) },
                                 onCambiarTema = {
                                     viewModel.guardarModoTema(it)
                                     onCambiarTema(it)
@@ -185,6 +192,7 @@ fun PantallaTransferencia(
                             onPegarEnNota = { onPegarEnNotaAbierta(estado.ultimoPortapapeles) },
                             onEnviarCopiado = { viewModel.enviarLoCopiado(contexto) },
                             onCambiarPuntaQuieta = { viewModel.guardarPuntaQuietaMs(it) },
+                            onCambiarTouchDrawing = { viewModel.guardarTouchDrawing(it) },
                             onCambiarTema = {
                                 viewModel.guardarModoTema(it)
                                 onCambiarTema(it)
@@ -193,6 +201,7 @@ fun PantallaTransferencia(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
                 }
             }
         }
@@ -282,18 +291,18 @@ private fun CabeceraTransferencia(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(38.dp)
                         .applePressScale(interaccionBack)
                         .clip(CircleShape)
                         .clickable(
@@ -303,12 +312,12 @@ private fun CabeceraTransferencia(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconoCalmo(IconosPapelCalmo.Back, tint = c.ink, tamano = 16.dp)
+                    IconoCalmo(IconosPapelCalmo.Back, tint = c.ink, tamano = 18.dp)
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextoCalmo(
                         texto = "Transferencia, Destinos y Portapapeles",
-                        estilo = TipografiaPapelCalmo.titulo14(c.ink),
+                        estilo = TipografiaPapelCalmo.tituloSeccion18(c.ink),
                         maxLines = 1,
                     )
                     TextoCalmo(
@@ -319,10 +328,11 @@ private fun CabeceraTransferencia(
                 }
             }
 
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
 
             Row(
                 modifier = Modifier
+                    .height(40.dp)
                     .applePressScale(interaccionSync)
                     .clip(CircleShape)
                     .background(c.accent)
@@ -331,11 +341,11 @@ private fun CabeceraTransferencia(
                         indication = null,
                         onClick = onSincronizar,
                     )
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                IconoCalmo(IconosPapelCalmo.Sync, tint = Color.White, tamano = 15.dp)
+                IconoCalmo(IconosPapelCalmo.Sync, tint = Color.White, tamano = 16.dp)
                 TextoCalmo(
                     texto = if (sincronizando) "Sincronizando…" else "Sincronizar ahora",
                     estilo = TipografiaPapelCalmo.cuerpo12(Color.White, FontWeight.Medium),
@@ -441,6 +451,7 @@ private fun ColumnaDerechaSync(
     onPegarEnNota: () -> Unit,
     onEnviarCopiado: () -> Unit,
     onCambiarPuntaQuieta: (Int) -> Unit,
+    onCambiarTouchDrawing: (Boolean) -> Unit,
     onCambiarTema: (ModoTema) -> Unit,
     onAbrirDiagnostico: () -> Unit,
     modifier: Modifier = Modifier,
@@ -560,6 +571,54 @@ private fun ColumnaDerechaSync(
                 )
             }
 
+            // Toggle opcional touchDrawing (desactivado por defecto por rechazo de palma estricto)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.paperAlt)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onCambiarTouchDrawing(!estado.touchDrawing) },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    TextoCalmo(
+                        texto = "Escribir con el dedo (sin lápiz)",
+                        estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.Medium),
+                    )
+                    TextoCalmo(
+                        texto = if (estado.touchDrawing) {
+                            "1 dedo escribe · 2 dedos navegan y hacen zoom"
+                        } else {
+                            "Desactivado · Solo el lápiz escribe (rechazo de palma)"
+                        },
+                        estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    modifier = Modifier
+                        .size(width = 32.dp, height = 18.dp)
+                        .clip(CircleShape)
+                        .background(if (estado.touchDrawing) c.accent else c.border)
+                        .padding(2.dp),
+                    horizontalArrangement = if (estado.touchDrawing) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                }
+            }
+
             // Selector de apariencia (Papel Cálido / Noche Mate / Sistema)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextoCalmo(
@@ -601,8 +660,8 @@ private fun TarjetaSync(
             .clip(RoundedCornerShape(16.dp))
             .background(c.card)
             .border(1.dp, c.border, RoundedCornerShape(16.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         contenido()
     }
@@ -633,17 +692,17 @@ private fun FilaDestino(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(12.dp),
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            IconoCalmo(icono, tint = tintIcono, tamano = 16.dp)
-            Column(modifier = Modifier.weight(1f)) {
+            IconoCalmo(icono, tint = tintIcono, tamano = 18.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextoCalmo(
                     texto = titulo,
                     estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
@@ -656,12 +715,12 @@ private fun FilaDestino(
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Box(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(bgBadge)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             TextoCalmo(
                 texto = badge,
@@ -699,7 +758,7 @@ private fun BotonCalmo(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         TextoCalmo(
@@ -730,10 +789,10 @@ private fun <T> ControlSegmentadoApple(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(if (activa) c.card else Color.Transparent)
                     .clickable { onSeleccionar(valor) }
-                    .padding(vertical = 6.dp, horizontal = 6.dp),
+                    .padding(vertical = 8.dp, horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 TextoCalmo(

@@ -129,29 +129,44 @@
     #note-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
     .page-counter { position: absolute; bottom: 10px; left: 14px; font-size: 11px; opacity: 0.7; pointer-events: none; }
 
-    /* BIBLIOTECA (MAQUETA 1 EXACTA) */
-    .lib-root { flex: 1; display: flex; overflow: hidden; }
-    .lib-sidebar { width: 208px; flex-shrink: 0; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+    /* BIBLIOTECA (CALIBRADA HONOR PAD 9 1422×889 dp + ERGONOMÍA HONOR NOTES) */
+    .lib-root { flex: 1; display: flex; overflow: hidden; position: relative; }
+    .lib-sidebar { width: 224px; flex-shrink: 0; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; transition: width 0.2s ease; }
+    .lib-sidebar.collapsed { display: none; }
     .tablet-bezel.portrait .lib-sidebar { display: none; }
-    .lib-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-    .lib-header { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .lib-search { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 12px; font-size: 12px; }
-    .lib-search input { background: transparent; border: none; outline: none; width: 150px; font-size: 12px; }
-    .lib-grid-wrap { flex: 1; overflow-y: auto; padding: 0 20px 20px; }
-    .lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-    .tablet-bezel.portrait .lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .nb-card { text-align: left; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.16s ease; }
+    .lib-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+    .lib-header { padding: 16px 22px 10px; display: flex; flex-direction: column; gap: 10px; }
+    .lib-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .lib-search { display: flex; align-items: center; gap: 9px; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; width: 100%; }
+    .lib-search input { background: transparent; border: none; outline: none; flex: 1; font-size: 12.5px; }
+    .lib-grid-wrap { flex: 1; overflow-y: auto; padding: 6px 22px 76px; }
+    .lib-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+    .tablet-bezel.portrait .lib-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .nb-card { text-align: left; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.16s ease; position: relative; }
     .nb-card:hover { transform: translateY(-2px); }
     .nb-thumb { aspect-ratio: 3 / 2; width: 100%; position: relative; overflow: hidden; }
+    .nb-thumb.night-dim svg { opacity: 0.56; filter: brightness(0.86); }
     .nb-fmt { position: absolute; top: 8px; left: 8px; font-size: 10px; font-weight: 500; padding: 2px 8px; border-radius: 999px; }
-    .nb-body { padding: 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; flex: 1; }
+    .nb-more { position: absolute; top: 7px; right: 7px; width: 26px; height: 26px; border-radius: 999px; display: flex; align-items: center; justify-content: center; opacity: 0.85; }
+    .nb-body { padding: 11px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 7px; flex: 1; }
+    .fab-plus { position: absolute; right: 20px; bottom: 20px; z-index: 25; width: 48px; height: 48px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #fff; box-shadow: 0 10px 24px -6px rgba(0, 122, 255, 0.45); transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
+    .fab-plus.open { transform: rotate(45deg); }
+    .fab-bubble { position: absolute; right: 20px; bottom: 78px; z-index: 26; border-radius: 20px; padding: 8px; display: flex; align-items: stretch; gap: 6px; }
+    .fab-action { padding: 10px 14px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; min-width: 116px; }
+    .modal-scrim { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .modal-glass { width: 100%; max-width: 360px; border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-input { width: 100%; padding: 9px 12px; border-radius: 12px; font-size: 12.5px; outline: none; }
+    .color-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .color-ring { width: 28px; height: 28px; border-radius: 999px; display: flex; align-items: center; justify-content: center; }
+    .color-dot { width: 19px; height: 19px; border-radius: 999px; display: block; }
 
-    /* TRANSFERENCIA & PORTAPAPELES (MAQUETA 1 EXACTA) */
+    /* TRANSFERENCIA & PORTAPAPELES (CENTRADO HONOR PAD 9) */
     .sync-root { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-    .sync-header { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .sync-grid { flex: 1; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; }
-    .tablet-bezel.portrait .sync-grid { grid-template-columns: 1fr; }
-    .sync-card { border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .sync-header { padding: 14px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .sync-body-wrap { flex: 1; overflow-y: auto; padding: 20px 22px; display: flex; justify-content: center; }
+    .sync-grid { width: 100%; max-width: 920px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; }
+    .tablet-bezel.portrait .sync-grid { grid-template-columns: 1fr; max-width: 560px; }
+    .sync-card { border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
     .sync-row { padding: 12px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
 
     /* NOTAS INFERIORES */
@@ -287,6 +302,13 @@
       openTabs: ['calc-1', 'arqui-pdf', 'disc-1'],
       selectedSubject: 'Todas',
       searchQuery: '',
+      sidebarCollapsed: false,
+      editingSubjects: false,
+      editSubjectModal: null,
+      sortMode: 'recent',
+      sortMenuOpen: false,
+      plusMenuOpen: false,
+      editingDocIdInIsland: false,
       activeTool: 'pen',
       eraserMode: 'deleteStroke',
       activeColor: '#1D1F24',
@@ -328,8 +350,109 @@
       search: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
       pc: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>`,
       cloud: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
-      sync: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`
+      sync: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
+      sidebar: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3"/><path d="M9 3v18"/></svg>`,
+      sort: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h14"/><path d="M3 12h10"/><path d="M3 18h6"/><path d="m17 15 3 3 3-3"/><path d="M20 9v9"/></svg>`,
+      edit: `<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+      filePdf: `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>`
     };
+
+    function renameNotebook(id, ev) {
+      if (ev) ev.stopPropagation();
+      const nb = NOTEBOOKS.find(d => d.id === id);
+      if (!nb) return;
+      const nuevo = prompt('Nuevo título del cuaderno:', nb.title);
+      if (nuevo && nuevo.trim()) { nb.title = nuevo.trim(); render(); }
+    }
+    const SUBJECT_COLORS = ['#007AFF', '#7D63D9', '#309C74', '#E07A38', '#C8567D', '#4B8FA3', '#D65A4F', '#7B8F4E'];
+    function addSubjectPrompt() {
+      const nombre = prompt('Nombre de la nueva materia (ej. Física II):');
+      if (!nombre || !nombre.trim()) return;
+      const limpio = nombre.trim();
+      if (SUBJECTS.some(s => s.id.toLowerCase() === limpio.toLowerCase())) return;
+      SUBJECTS.push({ id: limpio, short: limpio, color: SUBJECT_COLORS[SUBJECTS.length % SUBJECT_COLORS.length], count: 0 });
+      state.selectedSubject = limpio;
+      render();
+    }
+    function openEditSubjectModal(id, ev) {
+      if (ev) ev.stopPropagation();
+      if (id === 'Todas') return;
+      const subj = SUBJECTS.find(s => s.id === id);
+      if (!subj) return;
+      state.editSubjectModal = {
+        originalId: subj.id,
+        name: subj.id,
+        color: subj.color,
+        confirmDelete: false,
+        error: ''
+      };
+      render();
+    }
+    function closeEditSubjectModal() {
+      state.editSubjectModal = null;
+      render();
+    }
+    function saveEditSubjectModal() {
+      const m = state.editSubjectModal;
+      if (!m) return;
+      const limpio = (m.name || '').trim();
+      const norm = limpio.toLowerCase();
+      if (!limpio || norm === 'todas' || norm === 'sin clasificar') {
+        m.error = 'Escribe un nombre válido (no vacío ni reservado).';
+        render(); return;
+      }
+      const dup = SUBJECTS.find(s => s.id !== m.originalId && s.id.toLowerCase() === norm);
+      if (dup) {
+        m.error = `Ya existe otra materia llamada «${dup.id}».`;
+        render(); return;
+      }
+      const subj = SUBJECTS.find(s => s.id === m.originalId);
+      if (subj) {
+        const cambioNombre = subj.id !== limpio;
+        const oldId = subj.id;
+        subj.id = limpio;
+        if (cambioNombre) subj.short = limpio;
+        subj.color = m.color;
+        NOTEBOOKS.forEach(nb => {
+          if (nb.subject === oldId) {
+            nb.subject = limpio;
+            if (cambioNombre) nb.shortSub = limpio;
+            nb.color = m.color;
+          }
+        });
+        if (state.selectedSubject === oldId) state.selectedSubject = limpio;
+      }
+      state.editSubjectModal = null;
+      render();
+    }
+    function confirmDeleteSubjectFromModal() {
+      const m = state.editSubjectModal;
+      if (!m) return;
+      const idx = SUBJECTS.findIndex(s => s.id === m.originalId);
+      if (idx >= 0) SUBJECTS.splice(idx, 1);
+      NOTEBOOKS.forEach(nb => {
+        if (nb.subject === m.originalId) {
+          nb.subject = 'Sin clasificar';
+          nb.shortSub = 'Sin clasificar';
+          nb.color = '#64748B';
+        }
+      });
+      if (state.selectedSubject === m.originalId) state.selectedSubject = 'Todas';
+      state.editSubjectModal = null;
+      render();
+    }
+    function deleteSubject(id, ev) {
+      if (ev) ev.stopPropagation();
+      if (id === 'Todas') return;
+      if (!confirm(`¿Eliminar la materia «${id}»?\nLos cuadernos no se borrarán: pasarán a «Sin clasificar» y seguirán visibles en «Todas».`)) return;
+      const idx = SUBJECTS.findIndex(s => s.id === id);
+      if (idx >= 0) SUBJECTS.splice(idx, 1);
+      NOTEBOOKS.forEach(nb => {
+        if (nb.subject === id) { nb.subject = 'Sin clasificar'; nb.shortSub = 'Sin clasificar'; nb.color = '#64748B'; }
+      });
+      if (state.selectedSubject === id) state.selectedSubject = 'Todas';
+      render();
+    }
 
     function getP() { return PALETTE[state.theme]; }
     function getDoc(id = state.activeDocId) { return NOTEBOOKS.find(d => d.id === id) || NOTEBOOKS[0]; }
@@ -824,7 +947,7 @@
                       </div>
                     </div>
                     <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-                      ${act ? `<span style="color:${p.accent};">${ICONS.check}</span>` : ''}
+                      ${act ? `<button onclick="renameNotebook('${tid}', event)" title="Renombrar" style="width:24px;height:24px;border-radius:999px;display:flex;align-items:center;justify-content:center;color:${p.muted};">${ICONS.edit}</button><span style="color:${p.accent};">${ICONS.check}</span>` : ''}
                       ${state.openTabs.length > 1 ? `<button onclick="closeTab('${tid}', event)" class="row-close" style="color:${p.muted};">${ICONS.close}</button>` : ''}
                     </div>
                   </div>`;
@@ -962,63 +1085,94 @@
     }
 
     function renderLibrary(p) {
-      const filtered = NOTEBOOKS.filter(nb => (state.selectedSubject === 'Todas' || nb.subject === state.selectedSubject) && (!state.searchQuery.trim() || nb.title.toLowerCase().includes(state.searchQuery.trim().toLowerCase()) || nb.subject.toLowerCase().includes(state.searchQuery.trim().toLowerCase())));
+      const sortLabels = { recent: 'Recientes', title: 'Título A–Z', pages: 'Más páginas' };
+      const filtered = NOTEBOOKS
+        .filter(nb => (state.selectedSubject === 'Todas' || nb.subject === state.selectedSubject) && (!state.searchQuery.trim() || nb.title.toLowerCase().includes(state.searchQuery.trim().toLowerCase()) || nb.subject.toLowerCase().includes(state.searchQuery.trim().toLowerCase())))
+        .sort((a, b) => state.sortMode === 'title' ? a.title.localeCompare(b.title) : state.sortMode === 'pages' ? b.pages - a.pages : 0);
       const badge = (nb) => nb.statusType==='ok' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:rgba(46,158,107,0.13);color:#2E9E6B;">✓ ${nb.status}</span>` : nb.statusType==='queue' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:rgba(217,119,54,0.14);color:#D97736;">↻ ${nb.status}</span>` : nb.statusType==='pc' ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:${p.accentSoft};color:${p.accent};">↓ ${nb.status}</span>` : `<span style="font-size:10px;padding:2px 6px;border-radius:6px;font-weight:500;background:${p.paperAlt};color:${p.muted};">☁ ${nb.status}</span>`;
 
       return `
         <div class="lib-root" style="background:${p.desk};color:${p.ink};">
-          <aside class="lib-sidebar" style="background:${p.sidebar};border-right:1px solid ${p.border};">
+          <aside class="lib-sidebar ${state.sidebarCollapsed ? 'collapsed' : ''}" style="background:${p.sidebar};border-right:1px solid ${p.border};">
             <div style="display:flex;flex-direction:column;gap:16px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:0 6px;">
-                <span style="font-size:14px;font-weight:600;letter-spacing:-0.01em;">Apuntes</span>
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button onclick="state.sidebarCollapsed=true;render();" class="tool-btn btn-32" style="color:${p.muted};" title="Ocultar panel">${ICONS.sidebar}</button>
+                  <span style="font-size:16px;font-weight:600;letter-spacing:-0.015em;">Apuntes</span>
+                </div>
                 <span style="width:8px;height:8px;border-radius:999px;background:#2E9E6B;"></span>
               </div>
-              <div style="display:flex;flex-direction:column;gap:2px;font-size:12px;">
-                <div style="padding:0 8px 4px;font-size:10px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${p.muted};">Materias</div>
+              <div style="display:flex;flex-direction:column;gap:3px;font-size:12.5px;">
+                <div style="padding:0 8px 4px;display:flex;align-items:center;justify-content:space-between;">
+                  <span style="font-size:10px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${p.muted};">Materias</span>
+                  <button onclick="state.editingSubjects=!state.editingSubjects;render();" style="font-size:11px;font-weight:500;color:${p.accent};">${state.editingSubjects ? 'Listo' : 'Editar'}</button>
+                </div>
                 ${SUBJECTS.map(s => `
-                  <button onclick="state.selectedSubject='${s.id}';render();" style="width:100%;padding:6px 10px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;${state.selectedSubject===s.id?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`color:${p.ink};`}">
+                  <div onclick="state.selectedSubject='${s.id}';render();" oncontextmenu="event.preventDefault();openEditSubjectModal('${s.id}', event);" style="width:100%;padding:7px 10px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;${state.selectedSubject===s.id?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`color:${p.ink};`}">
                     <span style="display:flex;align-items:center;gap:8px;min-width:0;"><span style="width:8px;height:8px;border-radius:999px;background:${s.color};flex-shrink:0;"></span><span class="truncate">${s.short}</span></span>
-                    <span style="font-size:11px;opacity:0.6;">${s.count}</span>
-                  </button>`).join('')}
+                    ${state.editingSubjects && s.id !== 'Todas'
+                      ? `<span style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                          <button onclick="openEditSubjectModal('${s.id}', event)" title="Editar materia" style="width:22px;height:22px;border-radius:999px;display:flex;align-items:center;justify-content:center;background:${p.accentSoft};color:${p.accent};">${ICONS.edit}</button>
+                          <button onclick="deleteSubject('${s.id}', event)" title="Eliminar materia" style="width:22px;height:22px;border-radius:999px;display:flex;align-items:center;justify-content:center;background:rgba(192,57,43,0.14);color:#C0392B;">${ICONS.close}</button>
+                        </span>`
+                      : `<span style="font-size:11px;opacity:0.65;">${s.count}</span>`}
+                  </div>`).join('')}
+                <button onclick="addSubjectPrompt()" style="width:100%;margin-top:4px;padding:7px 10px;border-radius:12px;display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500;color:${p.accent};">
+                  ${ICONS.plus}<span>Nueva materia</span>
+                </button>
               </div>
             </div>
-            <button onclick="setScreen('sync')" style="width:100%;padding:10px;border-radius:12px;text-align:left;background:${p.card};border:1px solid ${p.border};display:flex;flex-direction:column;gap:4px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:500;">
+            <button onclick="setScreen('sync')" style="width:100%;padding:11px;border-radius:14px;text-align:left;background:${p.card};border:1px solid ${p.border};display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:500;">
                 <span style="display:flex;align-items:center;gap:6px;">${ICONS.pc}<span>PC + Drive</span></span>
-                <span style="font-size:10px;color:#2E9E6B;">Online</span>
+                <span style="font-size:10.5px;color:#2E9E6B;">Online</span>
               </div>
               <div class="truncate" style="font-size:11px;color:${p.muted};">Portapapeles activo</div>
             </button>
           </aside>
           <main class="lib-main">
             <div class="lib-header">
-              <div>
-                <div style="font-size:14px;font-weight:600;">${state.selectedSubject==='Todas'?'Recientes y Cuadernos':state.selectedSubject}</div>
-                <div style="font-size:11px;color:${p.muted};">Toca cualquier cuaderno para abrir el editor</div>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <div class="lib-search" style="background:${p.card};border:1px solid ${p.border};">
-                  <span style="color:${p.muted};">${ICONS.search}</span>
-                  <input value="${state.searchQuery}" oninput="state.searchQuery=this.value;render();" placeholder="Buscar…" style="color:${p.ink};"/>
+              <div class="lib-title-row">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  ${state.sidebarCollapsed ? `<button onclick="state.sidebarCollapsed=false;render();" class="tool-btn btn-32" style="background:${p.card};border:1px solid ${p.border};color:${p.ink};" title="Mostrar materias">${ICONS.sidebar}</button>` : ''}
+                  <div style="min-width:0;">
+                    <div class="truncate" style="font-size:21px;font-weight:600;letter-spacing:-0.02em;">${state.selectedSubject==='Todas'?'Recientes y Cuadernos':state.selectedSubject}</div>
+                    <div style="font-size:11.5px;color:${p.muted};margin-top:2px;">${filtered.length} ${filtered.length===1?'apunte':'apuntes'}</div>
+                  </div>
                 </div>
-                <button onclick="switchTab('calc-1')" style="padding:6px 12px;border-radius:12px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.accent};color:#fff;">
-                  ${ICONS.plus}<span>Nuevo</span>
-                </button>
+                <div style="position:relative;display:flex;align-items:center;gap:8px;">
+                  <button onclick="state.sortMenuOpen=!state.sortMenuOpen;state.plusMenuOpen=false;render();" style="padding:7px 12px;border-radius:999px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.card};border:1px solid ${p.border};color:${p.ink};">
+                    <span style="color:${p.muted};">${ICONS.sort}</span><span>${sortLabels[state.sortMode]}</span>
+                  </button>
+                  ${state.sortMenuOpen ? `
+                    <div class="popover menu-in ${p.glass}" style="top:40px;right:0;width:168px;padding:6px;color:${p.ink};display:flex;flex-direction:column;gap:2px;">
+                      ${Object.entries(sortLabels).map(([k, lbl]) => `
+                        <button onclick="state.sortMode='${k}';state.sortMenuOpen=false;render();" style="padding:7px 10px;border-radius:11px;display:flex;justify-content:space-between;align-items:center;font-size:12px;${state.sortMode===k?`background:${p.accentSoft};color:${p.accent};font-weight:600;`:`color:${p.ink};`}">
+                          <span>${lbl}</span>${state.sortMode===k?ICONS.check:''}
+                        </button>`).join('')}
+                    </div>` : ''}
+                </div>
+              </div>
+              <div class="lib-search" style="background:${p.card};border:1px solid ${p.border};">
+                <span style="color:${p.muted};">${ICONS.search}</span>
+                <input value="${state.searchQuery}" oninput="state.searchQuery=this.value;render();" placeholder="Buscar apuntes por título o materia…" style="color:${p.ink};"/>
+                ${state.searchQuery ? `<button onclick="state.searchQuery='';render();" style="color:${p.muted};">${ICONS.close}</button>` : ''}
               </div>
             </div>
             <div class="lib-grid-wrap no-scroll">
               <div class="lib-grid">
                 ${filtered.map(nb => `
-                  <button onclick="switchTab('${nb.id}')" class="nb-card" style="background:${p.card};border:1px solid ${p.border};">
-                    <div class="nb-thumb" style="border-bottom:1px solid ${p.border};">
+                  <div onclick="switchTab('${nb.id}')" class="nb-card" style="background:${p.card};border:1px solid ${p.border};cursor:pointer;">
+                    <div class="nb-thumb ${state.theme==='dark'?'night-dim':''}" style="background:${p.paper};border-bottom:1px solid ${p.border};">
                       ${renderThumbSvg(nb, p)}
                       <span class="nb-fmt" style="background:${p.card};color:${p.ink};border:1px solid ${p.border};">${nb.format}</span>
+                      <button onclick="renameNotebook('${nb.id}', event)" title="Renombrar / opciones" class="nb-more" style="background:${p.card};color:${p.muted};border:1px solid ${p.border};">${ICONS.edit}</button>
                     </div>
                     <div class="nb-body">
                       <div>
-                        <div class="truncate" style="font-size:12px;font-weight:600;">${nb.title}</div>
+                        <div class="truncate" style="font-size:12.5px;font-weight:600;">${nb.title}</div>
                         <div style="display:flex;align-items:center;gap:6px;font-size:11px;margin-top:2px;color:${p.muted};">
-                          <span style="width:8px;height:8px;border-radius:999px;background:${nb.color};flex-shrink:0;"></span>
+                          <span style="width:7px;height:7px;border-radius:999px;background:${nb.color};flex-shrink:0;"></span>
                           <span class="truncate">${nb.shortSub}</span><span>· ${nb.pages} p.</span>
                         </div>
                       </div>
@@ -1027,10 +1181,72 @@
                         <span style="font-size:10px;color:${p.muted};">${nb.updated}</span>
                       </div>
                     </div>
-                  </button>`).join('')}
+                  </div>`).join('')}
               </div>
             </div>
+
+            ${state.plusMenuOpen ? `
+              <div class="fab-bubble bloom-in ${p.glass}" style="color:${p.ink};">
+                <button onclick="state.plusMenuOpen=false;switchTab('calc-1');" class="fab-action" style="background:${p.rowHover};">
+                  <span style="width:34px;height:34px;border-radius:999px;background:${p.accentSoft};color:${p.accent};display:flex;align-items:center;justify-content:center;">${ICONS.pen}</span>
+                  <span>Nuevo cuaderno</span>
+                </button>
+                <button onclick="state.plusMenuOpen=false;switchTab('arqui-pdf');" class="fab-action" style="background:${p.rowHover};">
+                  <span style="width:34px;height:34px;border-radius:999px;background:rgba(224,122,56,0.16);color:#E07A38;display:flex;align-items:center;justify-content:center;">${ICONS.filePdf}</span>
+                  <span>Importar PDF</span>
+                </button>
+              </div>` : ''}
+
+            <button onclick="state.plusMenuOpen=!state.plusMenuOpen;state.sortMenuOpen=false;render();" class="fab-plus ${state.plusMenuOpen?'open':''}" style="background:${p.accent};" title="Crear cuaderno o importar PDF">
+              ${ICONS.plus}
+            </button>
           </main>
+          ${state.editSubjectModal ? (() => {
+            const m = state.editSubjectModal;
+            const subj = SUBJECTS.find(s => s.id === m.originalId);
+            const cnt = subj ? subj.count : 0;
+            return `
+            <div onclick="closeEditSubjectModal()" class="modal-scrim" style="background:${state.theme==='dark'?'rgba(0,0,0,0.48)':'rgba(0,0,0,0.22)'};">
+              <div onclick="event.stopPropagation()" class="modal-glass menu-in ${p.glass}" style="color:${p.ink};">
+                <div style="display:flex;align-items:center;justify-content:space-between;">
+                  <span style="font-size:14px;font-weight:600;">Editar materia</span>
+                  <button onclick="closeEditSubjectModal()" style="width:26px;height:26px;border-radius:999px;display:flex;align-items:center;justify-content:center;color:${p.muted};">${ICONS.close}</button>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:5px;">
+                  <span style="font-size:11px;font-weight:500;color:${p.muted};">Nombre</span>
+                  <input class="modal-input" value="${m.name.replace(/"/g,'&quot;')}" oninput="state.editSubjectModal.name=this.value;state.editSubjectModal.error='';" onkeydown="if(event.key==='Enter')saveEditSubjectModal();" style="background:${p.paperAlt};border:1px solid ${p.border};color:${p.ink};"/>
+                  ${m.error ? `<span style="font-size:11px;color:#C0392B;">${m.error}</span>` : ''}
+                </div>
+                <div style="display:flex;flex-direction:column;gap:7px;">
+                  <span style="font-size:10px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:${p.muted};">Color</span>
+                  <div class="color-row">
+                    ${SUBJECT_COLORS.map(hex => `
+                      <button onclick="state.editSubjectModal.color='${hex}';render();" class="color-ring" style="${m.color===hex?`border:2px solid ${p.accent};`:''}">
+                        <span class="color-dot" style="background:${hex};"></span>
+                      </button>`).join('')}
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:2px;">
+                  <button onclick="closeEditSubjectModal()" style="padding:8px 13px;border-radius:12px;font-size:12px;background:${p.rowHover};color:${p.muted};">Cancelar</button>
+                  <button onclick="saveEditSubjectModal()" style="padding:8px 14px;border-radius:12px;font-size:12px;font-weight:500;background:${p.accent};color:#fff;">Guardar cambios</button>
+                </div>
+                <div style="height:1px;background:${p.border};"></div>
+                ${!m.confirmDelete ? `
+                  <button onclick="state.editSubjectModal.confirmDelete=true;render();" style="width:100%;padding:8px 12px;border-radius:12px;font-size:12px;font-weight:500;background:rgba(192,57,43,0.12);color:${state.theme==='dark'?'#FF6961':'#C0392B'};">Eliminar materia</button>
+                ` : `
+                  <div style="padding:11px;border-radius:12px;background:${p.paperAlt};border:1px solid rgba(192,57,43,0.28);display:flex;flex-direction:column;gap:9px;">
+                    <span style="font-size:11.5px;line-height:1.45;color:${p.muted};">
+                      ${cnt > 0 ? `Esta materia tiene ${cnt} apunte(s). Tus cuadernos NO se borrarán: pasarán a «Sin clasificar» y seguirán visibles en «Todas».` : 'Se quitará esta materia de tu lista. Ningún cuaderno se borrará.'}
+                    </span>
+                    <div style="display:flex;justify-content:flex-end;gap:8px;">
+                      <button onclick="state.editSubjectModal.confirmDelete=false;render();" style="padding:6px 12px;border-radius:10px;font-size:11.5px;background:${p.rowHover};color:${p.ink};">Volver</button>
+                      <button onclick="confirmDeleteSubjectFromModal()" style="padding:6px 12px;border-radius:10px;font-size:11.5px;font-weight:500;background:${state.theme==='dark'?'#FF6961':'#C0392B'};color:#fff;">Confirmar eliminación</button>
+                    </div>
+                  </div>
+                `}
+              </div>
+            </div>`;
+          })() : ''}
         </div>`;
     }
 
@@ -1041,15 +1257,16 @@
             <div style="display:flex;align-items:center;gap:10px;">
               <button onclick="setScreen('library')" class="tool-btn btn-32">${ICONS.back}</button>
               <div>
-                <div style="font-size:14px;font-weight:600;">Transferencia, Destinos y Portapapeles</div>
-                <div style="font-size:11px;color:${p.muted};">Tu app actual de conexión integrada dentro del editor (actualización sin duplicados)</div>
+                <div style="font-size:16px;font-weight:600;">Transferencia, Destinos y Portapapeles</div>
+                <div style="font-size:11.5px;color:${p.muted};">Tu app actual de conexión integrada dentro del editor (actualización sin duplicados)</div>
               </div>
             </div>
-            <button onclick="triggerSync()" style="padding:7px 14px;border-radius:999px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.accent};color:#fff;">
+            <button onclick="triggerSync()" style="padding:8px 15px;border-radius:999px;font-size:12.5px;font-weight:500;display:flex;align-items:center;gap:6px;background:${p.accent};color:#fff;">
               ${ICONS.sync}<span>${state.syncStatus==='syncing'?'Sincronizando…':'Sincronizar ahora'}</span>
             </button>
           </div>
-          <div class="sync-grid no-scroll">
+          <div class="sync-body-wrap no-scroll">
+          <div class="sync-grid">
             <div class="sync-card" style="background:${p.card};border:1px solid ${p.border};">
               <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:${p.muted};">Destinos activos (.xopp + PDF)</div>
               <div class="sync-row" style="background:${p.paperAlt};">
@@ -1083,13 +1300,14 @@
               <div class="sync-card" style="background:${p.card};border:1px solid ${p.border};gap:6px;">
                 <div style="display:flex;justify-content:space-between;font-size:12px;">
                   <span style="font-weight:600;">Honor Choice Pencil</span>
-                  <span style="color:${p.muted};">Listo para Fase 0B</span>
+                  <span style="color:${p.muted};">Listo para Fase 3</span>
                 </div>
-                <div style="font-size:11px;line-height:1.5;color:${p.muted};">
+                <div style="font-size:11.5px;line-height:1.5;color:${p.muted};">
                   Rechazo de palma estricto activado (solo lápiz escribe · dedos navegan). Calibración de presión, inclinación y botón físico disponible al emparejar el lápiz.
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </div>`;
     }

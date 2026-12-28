@@ -77,10 +77,10 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Fase activa:** `Fase 3 — Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» (1:1)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `F3.3` (`GestorEntradaStylus.kt`: rechazo de palma estricto, pellizco `0.15x`–`10x`, tap 2/3 dedos Undo/Redo y máquina de estados «Punta quieta» `130ms → 460ms`; `F3.1` y `F3.9` esperan el Honor Choice Pencil físico cuando llegue)
-- **Último hito completado:** `F3.2` — Motor de Lienzo 120 Hz verificado (`IndiceEspacial.kt`, `MotorTrazo.kt`, `CacheTeselas.kt`, `VistaLienzo.kt`, integración real sin demo en `AppApuntes.kt`, solicitud de modo 120 Hz en `MainActivity.kt`, `largeHeap` + `singleTop` en `AndroidManifest.xml`, y parser ASCII sin asignaciones en `CodecXopp.kt`; 30/30 tests JVM + 3/3 tests Python + verificación real en Honor Pad 9 con `2026-12-09-Nota-17-04.xopp`: 6,713 trazos, 17 imágenes, 8 páginas, GPU P95 `6 ms` / P99 `8 ms`, 0 costuras y blur real `26dp`)
-- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi) conectada y verificada por `adb` (nota: la política actual de MagicOS está en *Estándar 60 Hz*; al cambiar *Ajustes → Pantalla → Frecuencia de actualización* a *Dinámica* o *Alta*, `MainActivity` fija automáticamente el modo `120 Hz`); **Honor Choice Pencil en camino** (continuamos con `F3.3`–`F3.8` y dejamos `F3.1` + `F3.9` al recibir el lápiz).
-- **Última actualización:** `2026-12-25` (`F3.2` → `[x]`, Fase 3 `1 / 9 (11%)`).
+- **Siguiente tarea pendiente:** `F3.1` (Calibración empírica del Honor Choice Pencil en hardware real) y `F3.9` (Prueba real de estudio de 15 min) + Gate `G3.1`–`G3.4` *(todas las tareas de Fase 3 realizables sin lápiz `F3.2`–`F3.8` están 100% completadas y verificadas; esperando llegada del Honor Choice Pencil físico para cerrar Fase 3 antes de desbloquear Fase 4)*
+- **Último hito completado:** `F3.A6` — Edición completa de materias en Biblioteca (**renombrar** + **cambiar color** de la paleta Papel Calmo + **eliminar seguro** con confirmación explícita en modal Apple Glass con blur real `26dp` vía Haze; accesible desde `✎` junto a `×` en modo `Editar` de la sidebar o por pulsación larga en sidebar y chips verticales; lógica persistente `GestorMaterias.aplicarEdicion`/`editarMateria` inmune a reconexiones `/api/materias`, conservando el código corto cuando solo cambia el color y reasignando cuadernos en SQLite cuando cambia el nombre; color personalizado aplicado también en notas solo-en-PC, Editor y `CompartirActivity`; sincronizados `ESPECIFICACION_DISENO.md` y `maqueta_papel_calmo.html`; 68/68 tests JVM + 3/3 tests Python + `assembleDebug` + `assembleRelease` + `lintVitalRelease` + verificación real en Honor Pad 9)
+- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi) conectada y verificada por `adb` (nota: la política actual de MagicOS está en *Estándar 60 Hz*; al cambiar *Ajustes → Pantalla → Frecuencia de actualización* a *Dinámica* o *Alta*, `MainActivity` fija automáticamente el modo `120 Hz`); **Honor Choice Pencil en camino** (Fase 3 lista en todo lo implementable sin lápiz; queda en espera de `F3.1` + `F3.9` + Gate `G3.1`–`G3.4` al recibir el lápiz).
+- **Última actualización:** `2026-12-27` (`F3.A6` → `[x]`, Fase 3 `7 / 9 (78%)` + `6 / 6` modif. usuario).
 
 ---
 
@@ -91,7 +91,7 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 | **Pre** | Análisis (`conexion` + Xournal++ 1.3.8) y Diseño 1:1 «Papel Calmo» | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Pre-requisitos](#pre-requisitos-completados) |
 | **Fase 1** | Entorno SDK, Base Kotlin/Compose y UI 1:1 (Biblioteca + Transferencia) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 1](#fase-1--entorno-sdk-base-kotlincompose-y-ui-papel-calmo-11) |
 | **Fase 2** | Modelo `.xopp` v4, Catálogo Local y Sincronización Sin Duplicados (Android + PC) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 2](#fase-2--modelo-xopp-v4-catálogo-local-y-sincronización-sin-duplicados) |
-| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 1 / 9 (11%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
+| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 7 / 9 (78%) | 6 / 6 | 🟡 EN PROGRESO | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
 | **Fase 4** | Reglas Directas, Formas, Selección, Espacio Vertical, Capas y Portapapeles Imagen | 0 / 8 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 4](#fase-4--reglas-directas-formas-selección-capas-y-portapapeles-imagen) |
 | **Fase 5** | LaTeX Offline, Láser, Audio, Sincronización Bidireccional y Release Final | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 5](#fase-5--extras-xournal-sincronización-bidireccional-y-release-final) |
 
@@ -148,6 +148,8 @@ com.conexion.apuntes/
 │   ├── IndiceEspacial.kt             # Grid espacial por página para hit-test O(1) en 2,000+ trazos
 │   ├── MotorTrazo.kt                 # Presión 4096, suavizado Catmull-Rom, estabilizador, estilos línea
 │   ├── MotorBorrador.kt              # deleteStroke + standard (splitting) + whiteout
+│   ├── RenderizadorFondo.kt          # Plantillas vectoriales (graph/lined/ruled/dotted/iso/staves)
+│   ├── RenderizadorPreview.kt        # Miniatura real PNG de página 1 (fondo/PDF + capas visibles)
 │   ├── MotorSeleccion.kt             # Lazo, rectángulo, objeto, multicapa, transformación, orden Z
 │   ├── MotorFormas.kt                # Recta, flechas, rect, elipse, ejes X/Y, spline, reconocedor, snap
 │   ├── MotorEspacioVertical.kt       # Desplazamiento vertical de elementos bajo línea de corte
@@ -396,14 +398,14 @@ com.conexion.apuntes/
     - **Trazo con presión variable:** Polígonos/cápsulas suavizadas (interpolación Catmull-Rom) que reflejan el ancho variable de cada punto, y al guardar escriben los anchos exactos en el atributo `width` de `.xopp`.
   - **Verificación:** Benchmark en la Honor Pad 9 cargando `2026-12-09-Nota-17-04.xopp` (6,713 trazos, 17 imágenes): paneo/zoom a `6x` y escritura fluida manteniendo `>= 100–120 fps`.
 
-- [ ] **F3.3 — Gestor de Entrada Stylus, Rechazo de Palma y Gestos Táctiles**
+- [x] **F3.3 — Gestor de Entrada Stylus, Rechazo de Palma y Gestos Táctiles**
   - **Archivos a crear:** `tableta/app/src/main/java/com/conexion/apuntes/motor/GestorEntradaStylus.kt`
   - **Qué implementar:**
     - Filtrado estricto: `TOOL_TYPE_STYLUS` (y `TOOL_TYPE_ERASER`) ejecutan herramientas de dibujo/edición; `TOOL_TYPE_FINGER` controla exclusivamente paneo, pellizco continuo de zoom con 2 dedos (`0.15x` para hojas grandes `A1`/`A2` hasta `10x`, centrado en el punto medio de los dedos, con inercia física `OverScroller`) y gestos rápidos (`tap` 2 dedos = `Undo`, `tap` 3 dedos = `Redo`). Toggle opcional `touchDrawing` desactivado por defecto.
     - Máquina de estados del gesto **«Punta quieta»** (`IDLE` → `TENTATIVE_STROKE` → a `130ms` con `dist < 8dp`: `HOLD_HALO` → a `460ms` con `dist < 8dp`: `SUMMON_TOOLBAR` descartando el trazo tentativo del front-buffer sin manchar la hoja). Distingue automáticamente toques rápidos `< 250ms` (dejan punto/tilde) y recorrido `>= 30dp` antes de detenerse (reservado para reconocedor de formas en Fase 4).
   - **Verificación:** Probar en la Honor Pad 9 apoyando toda la palma mientras se escribe, poniendo tildes/puntos rápidos e invocando la barra manteniendo la punta quieta.
 
-- [ ] **F3.4 — Interfaz del Editor «Papel Calmo» 1:1 (Isla Apple + Cápsula Der + Barra Desplegable)**
+- [x] **F3.4 — Interfaz del Editor «Papel Calmo» 1:1 (Isla Apple + Cápsula Der + Barra Desplegable)**
   - **Archivos a crear:**
     - `tableta/app/src/main/java/com/conexion/apuntes/ui/editor/PantallaEditor.kt`
     - `tableta/app/src/main/java/com/conexion/apuntes/ui/editor/IslaDocumentosApple.kt`
@@ -418,7 +420,7 @@ com.conexion.apuntes/
     - `HaloPuntaQuieta`: Canvas Compose `44×44dp` animado sobre el punto exacto del stylus.
   - **Verificación:** Captura en la Honor Pad 9 comparada pixel a pixel contra `diseno/maqueta_papel_calmo.html`.
 
-- [ ] **F3.5 — Herramientas MVP: Bolígrafo, Resaltador, Borrador (3 modos) y Undo/Redo**
+- [x] **F3.5 — Herramientas MVP: Bolígrafo, Resaltador, Borrador (3 modos) y Undo/Redo**
   - **Archivos a crear:**
     - `tableta/app/src/main/java/com/conexion/apuntes/motor/MotorBorrador.kt`
     - `tableta/app/src/main/java/com/conexion/apuntes/documento/HistorialComandos.kt`
@@ -432,7 +434,7 @@ com.conexion.apuntes/
     - `HistorialComandos`: pila `Undo`/`Redo` de 100+ pasos (añadir trazo, borrar/dividir trazo, mover/añadir imagen, añadir/borrar página).
   - **Verificación:** Probar los 3 modos de borrador, deshacer/rehacer y guardar en `.xopp` comprobando que los trazos divididos por `standard` abren limpios en Xournal++ 1.3.8.
 
-- [ ] **F3.6 — Plantillas Vectoriales, Páginas e Imágenes Básicas**
+- [x] **F3.6 — Plantillas Vectoriales, Páginas e Imágenes Básicas**
   - **Archivos a crear:** `tableta/app/src/main/java/com/conexion/apuntes/motor/RenderizadorFondo.kt`
   - **Qué implementar:**
     - Renderizado vectorial nítido a cualquier zoom de `plain`, `ruled`, `lined` (margen izquierdo y derecho `m1=-72`), `graph`, `dotted`, + selector de color de papel y tamaño por página (`A1`, `A2`, `A3`, `A4`, `A5`, `Carta`, `Legal`, personalizado en `mm`/`cm` + Vertical/Horizontal).
@@ -440,7 +442,7 @@ com.conexion.apuntes/
     - Insertar imágenes desde galería/cámara (`PickVisualMedia`), redimensionar y mover sobre la hoja, guardar como `<image>` PNG Base64.
   - **Verificación:** Crear un cuaderno multipágina con diferentes plantillas e imágenes y comprobar su renderizado a zoom `6x`.
 
-- [ ] **F3.7 — Anotación de PDFs y Exportador PDF Vectorial (`ExportadorPdf.kt`)**
+- [x] **F3.7 — Anotación de PDFs y Exportador PDF Vectorial (`ExportadorPdf.kt`)**
   - **Archivos a crear/modificar:**
     - `tableta/app/src/main/java/com/conexion/apuntes/documento/ExportadorPdf.kt`
     - `tableta/app/build.gradle.kts` (añadir `com.tom-roush:pdfbox-android:2.0.27.0` e inicializar `PDFBoxResourceLoader.init(context)`).
@@ -450,8 +452,8 @@ com.conexion.apuntes/
     - Exportación de **PDF anotado** (con `doc.xopp.bg.pdf`): cargar el PDF original con `PDDocument.load(...)`, insertar páginas en blanco si el usuario intercaló hojas, y para cada página anotada abrir `PDPageContentStream(doc, page, AppendMode.APPEND, true, true)` dibujando los trazos vectoriales con conversión de eje Y (`yPdf = pageHeight - yXopp`), `PDExtendedGraphicsState` para opacidad del resaltador y `PDImageXObject` para imágenes. **Así el PDF exportado conserva texto buscable/seleccionable 100% vectorial y pesa poco.**
   - **Verificación:** Exportar un cuaderno normal y un PDF anotado; abrir ambos en Chrome/Edge y en `escritorio.py` haciendo zoom al `400%` para confirmar nitidez vectorial y texto seleccionable.
 
-- [ ] **F3.8 — Autoguardado Incremental y Sincronización 1-Toque desde el Editor**
-  - **Archivos a modificar:** `EditorViewModel.kt`, `JournalAutoguardado.kt`, `Envio.java`
+- [x] **F3.8 — Autoguardado Incremental y Sincronización 1-Toque desde el Editor**
+  - **Archivos a modificar:** `EditorViewModel.kt`, `JournalAutoguardado.kt`, `Envio.java` *(+ `RenderizadorPreview.kt`, `ModeloDocumento.kt`, `BaseDatosApuntes.kt`, `RepositorioApuntes.kt`, `PantallaEditor.kt`, `IslaDocumentosApple.kt`, `AppApuntes.kt`)*
   - **Qué implementar:** Debounce de escritura del `journal.bin` tras cada trazo (`< 2ms`), compilación en segundo plano de `doc.xopp` + `preview.png` al pausar/salir o pulsar `Actualizar`, y disparo automático del lote dual (`.xopp` + `.pdf` + `.bg.pdf`) hacia PC1, PC2 y Drive.
   - **Verificación:** Escribir, forzar cierre de la app (simular caída) y reabrir comprobando 0 pérdida de trazos; pulsar `Actualizar` y verificar llegada inmediata a Windows y Drive.
 
@@ -459,7 +461,27 @@ com.conexion.apuntes/
   - **Qué probar:** Escribir 15 minutos reales con el Honor Choice Pencil (cuadrícula, zoom `5x`, trazo `0.85 pt`, imágenes, un PDF anotado) y validar apertura y edición posterior en Xournal++ 1.3.8 en Windows.
 
 ### Modificaciones Adicionales del Usuario (Fase 3)
-> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] F3.A1`, etc.)*
+- [x] **F3.A1 — Sincronización de Especificación y Maqueta 1:1 para Honor Pad 9 (`1422 × 889 dp`) + Ergonomía Honor Notes**
+  - **Archivos a modificar:** `diseno/ESPECIFICACION_DISENO.md`, `diseno/maqueta_papel_calmo.html`, `diseno/maqueta_iconos_papel_calmo.html`
+  - **Qué hacer:** Calibrar la escala tipográfica (`11–26 sp`), cápsulas (`46 dp` / `54 dp` / `42 dp`), popovers (`280–330 dp`), sidebar colapsable (`264 dp`), buscador ancho tipo píldora bajo el título, menú `Ordenar`, botón flotante `+` abajo a la derecha con burbuja Apple Glass (`Nuevo cuaderno` / `Importar PDF`), renombrado rápido de títulos en Biblioteca y Editor, atenuado nocturno de miniaturas en *Noche Mate*, centrado `maxWidth = 1160 dp` en Transferencia y documentación del icono oficial **Propuesta A («Papel Calmo · Trazo Vivo»)**.
+- [x] **F3.A2 — Nuevo Icono Adaptativo Vectorial de «Apuntes» (Propuesta A — «Papel Calmo · Trazo Vivo»)**
+  - **Archivos a crear/modificar:** `tableta/app/src/main/res/drawable/ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `mipmap-anydpi-v26/ic_launcher.xml`, `ic_launcher_round.xml`, respaldos `mipmap-*/ic_launcher*.png` (API 24–25) y `tableta/app/src/main/AndroidManifest.xml` (`android:icon` + `android:roundIcon`).
+  - **Verificación:** `assembleDebug`, `assembleRelease`, `lintVitalRelease` y verificación visual en el launcher MagicOS de la Honor Pad 9.
+- [x] **F3.A3 — Biblioteca y Transferencia calibradas a Honor Pad 9 (`1422 × 889 dp`) + Ergonomía Honor Notes**
+  - **Archivos a modificar:** `PaletaPapelCalmo.kt`, `IconosPapelCalmo.kt`, `BibliotecaViewModel.kt`, `PantallaBiblioteca.kt`, `PantallaTransferencia.kt`
+  - **Qué hacer:** Aplicar nueva escala tipográfica, sidebar `264 dp` colapsable, cabecera grande (`26 sp` + conteo) con buscador ancho y selector `Ordenar` (*Recientes / Nombre A–Z / Más páginas*), grid adaptativo (`4` cols horizontal / `3` vertical), miniaturas atenuadas en *Noche Mate*, acción rápida de renombrado/opciones en cada tarjeta, botón flotante `+` (`56 dp`) con burbuja Apple Glass (`Nuevo cuaderno` / `Importar PDF`) y contenedor centrado (`1160 dp`) en Transferencia.
+- [x] **F3.A4 — Editor calibrado a Honor Pad 9, Renombrado Rápido en Isla y Reajuste al Rotar**
+  - **Archivos a modificar:** `PantallaEditor.kt`, `IslaDocumentosApple.kt`, `BarraFlotanteApple.kt`, `EditorViewModel.kt`, `VistaLienzo.kt`, `AppApuntes.kt`
+  - **Qué hacer:** Escalar cápsulas (`46 dp`), barra flotante (`54 dp`), micro-píldora (`42 dp`), popovers (`240–330 dp`), paleta espaciada y márgenes de hoja (`72 / 136 dp`); atenuar miniaturas en *Noche Mate*; permitir renombrar el título del cuaderno directamente desde la Isla del Editor (actualizando SQLite, `.xopp` en memoria y Biblioteca); reajustar automáticamente escala/centrado de `VistaLienzo` al rotar Horizontal ↔ Vertical sin desbordar la hoja.
+- [x] **F3.A5 — Gestión de Materias en Biblioteca (Añadir con color y Eliminar de forma segura)**
+  - **Archivos a crear/modificar:** `diseno/ESPECIFICACION_DISENO.md`, `diseno/maqueta_papel_calmo.html`, `tableta/app/src/main/java/com/conexion/apuntes/datos/GestorMaterias.kt` (nuevo), `Envio.java`, `PaletaPapelCalmo.kt`, `CompartirActivity.kt`, `BibliotecaViewModel.kt`, `PantallaBiblioteca.kt`
+  - **Qué hacer:** Permitir añadir nuevas materias con nombre y color elegido (paleta Papel Calmo) desde `+ Nueva materia` en la sidebar (`+ Materia` en vertical) y eliminar materias mediante modo `Editar` en `MATERIAS` o pulsación larga (con confirmación Apple Glass; los cuadernos existentes **nunca se borran**, pasan a `Sin clasificar` y siguen visibles en `Todas`). Persistir materias creadas y eliminadas de forma inmune a reconexiones con PC (`/api/materias`), reflejándolas automáticamente en Biblioteca, Nuevo cuaderno, Mover a materia y `CompartirActivity`.
+- [x] **F3.A6 — Editar Materias en Biblioteca (Renombrar + Cambiar color + Eliminar seguro)**
+  - **Archivos a modificar:** `diseno/ESPECIFICACION_DISENO.md`, `diseno/maqueta_papel_calmo.html`, `tableta/app/src/main/java/com/conexion/apuntes/datos/GestorMaterias.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/tema/PaletaPapelCalmo.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/biblioteca/BibliotecaViewModel.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/biblioteca/PantallaBiblioteca.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/editor/EditorViewModel.kt`, `tableta/app/src/test/java/com/conexion/apuntes/datos/GestorMateriasTest.kt`
+  - **Qué hacer:** Permitir **editar** cualquier materia existente (de fábrica o creada por el usuario) para renombrarla y/o cambiar su color de la paleta Papel Calmo:
+    - Lógica persistente `GestorMaterias.editarMateria(...)`: validar nombres vacíos/reservados y colisiones; si cambia el nombre ocultar el nombre/código previo en `materias_ocultas` (inmune a `/api/materias` y materias de fábrica), desocultar el nuevo nombre si estuvo oculto y reasignar en SQLite todos los cuadernos locales de esa materia; si solo cambia el color conservar intacto el código corto (`calc`, `arqui`, etc.). Mantener el filtro activo en el nuevo nombre y aplicar el color personalizado también en notas remotas (`notaRemotaAUi`), Editor (Isla de documentos) y `CompartirActivity`.
+    - UI Apple Glass (blur real `26dp`): en sidebar `MATERIAS` modo `Editar`, mostrar botones discretos `✎` (editar) y `×` (eliminar rápida) junto a cada materia (excepto `Todas`); pulsación larga en fila de sidebar o chip vertical abre directamente el modal Apple Glass **«Editar materia»** con nombre prellenado, selector de color con el tono actual marcado, `Guardar cambios`, `Cancelar` y opción segura `Eliminar materia` con confirmación explícita (nunca borra cuadernos).
+    - Pruebas JVM completas en `GestorMateriasTest.kt`, builds `assembleDebug`/`assembleRelease`/`lintVitalRelease`, tests Python y verificación visual real en Honor Pad 9.
 
 ### Puerta de Salida — Gate Fase 3 (100% Obligatorio)
 - [ ] `G3.1` 120 Hz estables con el Honor Choice Pencil, rechazo de palma perfecto y sin lag perceptible en 2,000+ trazos/página.

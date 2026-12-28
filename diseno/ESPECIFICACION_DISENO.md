@@ -1,8 +1,8 @@
 # Especificación de Diseño UI/UX 1:1 — «Papel Calmo» (Honor Pad 9)
 
 > **DIRECTIVA ESTRICTA DE FIDELIDAD (PARA TODOS LOS FUTUROS CHATS E IMPLEMENTACIONES):**
-> Esta especificación define el **diseño visual exacto e innegociable** aprobado por el usuario.
-> **NO** implementar «algo parecido» con componentes genéricos de Material 3 (`TopAppBar`, `NavigationRail`, `FloatingActionButton`, tarjetas por defecto ni diálogos estándar).
+> Esta especificación define el **diseño visual exacto e innegociable** aprobado por el usuario, calibrado específicamente para la pantalla real de la **Honor Pad 9 (12.1", `2560 × 1600 px @ 288 dpi`, `density = 1.8` → `1422 × 889 dp` en Horizontal / `889 × 1422 dp` en Vertical)**.
+> **NO** implementar «algo parecido» con componentes genéricos de Material 3 (`TopAppBar`, `NavigationRail`, `FloatingActionButton` opaco de Material, tarjetas por defecto ni diálogos estándar).
 > La app final en **Jetpack Compose + Canvas** debe verse y sentirse **idéntica 1:1** a la referencia interactiva guardada en [`diseno/maqueta_papel_calmo.html`](maqueta_papel_calmo.html), en **Modo Papel Cálido (Día)** y **Modo Noche Mate (Oscuro)**, tanto en **Horizontal (`16:10`)** como en **Vertical (`10:16`)**.
 
 ---
@@ -32,10 +32,13 @@
 | `rulerFill` | `rgba(252,250,246,0.78)` | `Color(0xC7FCFAF6)` | `rgba(42,45,52,0.78)` | `Color(0xC72A2D34)` | Relleno translúcido de Regla y Escuadra |
 | `rulerStroke` | `rgba(29,31,36,0.26)` | `Color(0x421D1F24)` | `rgba(234,232,227,0.30)` | `Color(0x4DEAE8E3)` | Contorno de Regla y Escuadra |
 
+#### Atenuado Nocturno de Miniaturas (Noche Mate)
+- En **Modo Noche Mate (`esOscuro == true`)**, las vistas previas de papel claro (`preview.png` en tarjetas de Biblioteca y en miniaturas `44 × 34 dp` de la Isla del Editor) se atenúan visualmente sobre fondo `paper` (`#1B1C20`) con `alpha = 0.56f` + velo sutil cálido-oscuro (`#1B1C20` al `14%`) sin alterar el archivo `preview.png` guardado en disco ni los colores reales exportados en `.xopp` / `.pdf`. Así se elimina el deslumbramiento nocturno conservando la legibilidad de cuadrícula, trazos e imágenes.
+
 #### 4 Colores rápidos en la cápsula de herramientas
 - **Modo Día:** `#1D1F24` (Tinta carbón), `#007AFF` (Azul), `#D9383A` (Rojo), `#2A8C55` (Verde).
 - **Modo Noche (visual recolor):** `#EAE8E3`, `#5AA9FF`, `#FF6961`, `#65C486`.
-- Al mantener pulsada una bolita (o abrir el selector completo en el popover de Bolígrafo) se accede a toda la paleta clásica `xournal.gpl` y selector libre.
+- Al mantener pulsada una bolita (o abrir el selector completo en el popover de Bolígrafo) se accede a toda la paleta clásica `xournal.gpl`, `xournalpp.gpl` y selector libre.
 
 #### Colores de Materias y Badges de Estado
 - **Materias por defecto:** Todas `#64748B`, Cálculo II `#007AFF`, Discretas `#7D63D9`, Estadística `#309C74`, Arquitectura `#E07A38`, Modelado `#C8567D`, Organizacionales `#4B8FA3`.
@@ -44,198 +47,151 @@
 - **Estado Editado en PC:** texto `accent`, fondo `accentSoft`.
 - **Estado Solo en PC / En PC (Wi-Fi):** texto `muted`, fondo `paperAlt`.
 
-### 1.2 Efecto «Apple Glass» en Android (Honor Pad 9 — Android 13/14)
-La Honor Pad 9 corre Android 13/14 (`API >= 33`), por lo que soporta blur de fondo en tiempo real sin trucos:
-- **Radio de desenfoque:** `26dp` (`Modifier.hazeEffect` / `RenderEffect.createBlurEffect` con `Shader.TileMode.CLAMP` sobre la capa detrás de la cápsula).
+### 1.2 Efecto «Apple Glass» en Android (Honor Pad 9 — Android 14)
+La Honor Pad 9 corre Android 14 (`API 34`), con blur de fondo real en hardware:
+- **Radio de desenfoque:** `26dp` (`Modifier.hazeEffect` / `RenderEffect.createBlurEffect`).
 - **Capas exactas de una superficie `AppleGlass`:**
-  1. Fondo desenfocado (`blur = 26dp`, saturación `1.5–1.6x` si el shader lo soporta).
+  1. Fondo desenfocado (`blur = 26dp`).
   2. Tinte translúcido (`glassBg`).
   3. Borde exterior `1dp` (`glassBorder`).
-  4. Línea superior interior `1dp` (`glassHighlight`) para efecto de cristal pulido.
-  5. Sombra difusa suave (`elevation` custom con `spotColor = Color(0x1F14120F)` en Light y `Color(0x9E000000)` en Dark; **nunca** sombra dura gris de Material).
+  4. Línea superior interior `1dp` (`glassHighlight`) para efecto cristal pulido.
+  5. Sombra difusa suave (`spotColor = Color(0x1F14120F)` en Light y `Color(0x9E000000)` en Dark; **nunca** sombra gris dura de Material).
 
-### 1.3 Geometría, Tipografía, Iconografía y Movimiento
-- **Tipografía:** Sans-serif limpia (sistema o Inter), pesos únicamente `Regular (400)`, `Medium (500)` y `SemiBold (600)`. Tracking `-0.01em` en títulos de `14sp`. Etiquetas de sección en mayúsculas: `10sp`, `SemiBold`, letter-spacing `0.06em`, color `muted`.
+### 1.3 Geometría, Tipografía Calibrada 12.1", Iconografía y Movimiento
+- **Tipografía calibrada para Honor Pad 9 (`1422 × 889 dp`, distancia 40–50 cm):** Sans-serif limpia, pesos `Regular (400)`, `Medium (500)` y `SemiBold (600)`:
+  - `tituloPantalla26`: `26 sp`, `SemiBold`, tracking `-0.5 sp` (título de materia/sección en Biblioteca).
+  - `tituloSeccion18`: `18 sp`, `SemiBold`, tracking `-0.25 sp` (cabecera `Apuntes` en sidebar y cabecera de Transferencia).
+  - `titulo16` (`titulo14`): `16 sp`, `SemiBold`, tracking `-0.16 sp` (títulos de modales y tarjetas principales).
+  - `cuerpo14` (`cuerpo12`): `14 sp`, `Regular/Medium/SemiBold` (filas de sidebar, títulos de tarjeta, buscador, controles, botones, título en Isla del Editor).
+  - `subtitulo12` (`subtitulo11`): `12.5 sp`, `Regular/Medium` (subtítulos, conteos, metadatos, contador de página).
+  - `etiquetaSeccion11` (`etiquetaSeccion10`): `11 sp`, `SemiBold`, mayúsculas, letter-spacing `0.7 sp`, color `muted`.
+  - `badge11` (`badge10`): `11 sp`, `Medium` (badges de formato y estado).
 - **Radios de esquina exactos:**
-  - Cápsulas flotantes (Isla izquierda, Cápsula derecha, Barra de herramientas, Micro-píldora, Botón `Sincronizar ahora`): `CircleShape` (`999dp`).
-  - Popovers y menús flotantes: `RoundedCornerShape(20.dp)`.
+  - Cápsulas flotantes (Isla izquierda, Cápsula derecha, Barra de herramientas, Micro-píldora, Botón `Sincronizar ahora`, Botón flotante `+`, Buscador píldora): `CircleShape` (`999dp`).
+  - Popovers, menús flotantes y burbuja de acción `+`: `RoundedCornerShape(20.dp)`.
   - Hoja de papel, Tarjetas de Biblioteca y Tarjetas de Sync: `RoundedCornerShape(16.dp)`.
   - Ítems de menú Apple (`doc-row`): `RoundedCornerShape(13.dp)`.
-  - Buscador, botón `+ Nuevo`, botones internos y filas de destinos: `RoundedCornerShape(12.dp)`.
-  - Miniaturas de documento dentro del menú Apple: `RoundedCornerShape(6.dp)`.
+  - Botones internos, filas de destinos y chips: `RoundedCornerShape(12.dp)`.
+  - Miniaturas de documento dentro del menú Apple: `RoundedCornerShape(7.dp)`.
   - Regla recta: `RoundedCornerShape(8.dp)`.
-- **Iconografía:** Vectores SVG monocromos estilo Lucide/SF Symbols con trazo exacto **`1.75dp`**, `StrokeCap.Round`, `StrokeJoin.Round`, tamaño base `16dp` (`14dp` para `chevDown`, `swap`, `pin`, `plus`; `12dp` para `close`).
+- **Iconografía:** Vectores SVG monocromos estilo Lucide/SF Symbols con trazo **`1.75dp`**, `StrokeCap.Round`, `StrokeJoin.Round`, tamaño calibrado **`18–19 dp`** en barras y botones principales (`15–16 dp` para `chevDown`, `swap`, `pin`, `edit`; `13 dp` para `close`).
 - **Curva de animación (Apple Spring):** `CubicBezierEasing(0.22f, 1f, 0.36f, 1f)`:
   - Aparición de barra invocada (`bloomIn`): `200ms`, `alpha 0 → 1`, `scale 0.92 → 1.0`, `offsetY +5dp → 0dp`.
-  - Apertura de menús/popovers (`menuIn`): `170ms`, `alpha 0 → 1`, `scale 0.95 → 1.0`, `offsetY -4dp → 0dp`, pivote superior izquierdo/centro.
+  - Apertura de menús/popovers (`menuIn`): `170ms`, `alpha 0 → 1`, `scale 0.95 → 1.0`, `offsetY -4dp → 0dp`.
   - Pulsación de botón (`tool-btn`): escala `0.92f` en `120ms`.
+
+### 1.4 Icono Oficial de la App («Papel Calmo · Trazo Vivo» — Propuesta A)
+- Referencia interactiva: [`diseno/maqueta_iconos_papel_calmo.html`](maqueta_iconos_papel_calmo.html) (**Propuesta A · variante Papel Cálido**).
+- **Adaptive Icon vectorial (`108 × 108 dp`, zona segura circular `66 dp`):**
+  - **Capa de fondo (`ic_launcher_background.xml`):** papel cálido degradado vertical (`#FDFBF7` → `#EFEAE0`) con cuadrícula fina `#E3DDD2` (paso `12 dp`) y línea vertical de margen `#E5B4B4` (`x = 33.5`).
+  - **Capa principal (`ic_launcher_foreground.xml`):** resalte amarillo cálido suave (`#FFDE5C`, 48%), línea de apunte sutil, trazo caligráfico fluido en **Azul Apple `#007AFF`** (`strokeWidth = 4.4`) y punta de stylus minimalista (`#23262E` con collar `#007AFF`, inclinado `+34°` desde arriba a la derecha descansando en el extremo del trazo).
+  - **Capa monocroma Android 14 (`ic_launcher_monochrome.xml`):** silueta nítida del trazo caligráfico + línea guía + stylus para iconos temáticos del sistema.
 
 ---
 
 ## 2. Especificación Pixel a Pixel: Pantalla 1 — Editor (Lienzo)
 
-### 2.1 Lienzo y Hoja de Papel
+### 2.1 Lienzo, Hoja de Papel y Rotación
 - Fondo completo de ventana: `desk` (`#EBE8E1` / `#111214`).
 - Hoja centrada sobre `desk` con `RoundedCornerShape(16.dp)` y sombra `paperShadow`.
-- Márgenes de reposo alrededor de la hoja: `top = 56dp` (o `112dp` cuando la barra está fijada con `📌`), `horizontal = 20dp`, `bottom = 18dp`. Al hacer zoom o scroll multipágina, la hoja puede extenderse libremente debajo de las cápsulas translúcidas (el blur real de las cápsulas difumina las fórmulas/cuadrícula al pasar por debajo).
-- **Contador de página:** esquina inferior izquierda interna de la hoja (`bottom = 10dp, start = 14dp`), formato minimalista `3 / 8` (`11sp`, `muted`, `alpha = 0.70`, no interactivo o 1 toque para ir a página).
+- **Márgenes de reposo calibrados Honor Pad 9** (dando respiro limpio respecto a las cápsulas `46 dp` y la píldora superior de MagicOS):
+  - `top = 72dp` (barra desplegable) / `136dp` (barra fijada con `📌`), `horizontal = 24dp`, `bottom = 22dp`.
+- **Reajuste inteligente al rotar (`Horizontal ↔ Vertical`):** al cambiar el ancho de viewport en `VistaLienzo.onSizeChanged`, si el usuario estaba en encuadre ajustado (o la hoja desborda el nuevo ancho más estrecho), la cámara reajusta escala y centrado horizontal automáticamente conservando la página y altura vertical de lectura, sin recortar el borde derecho.
+- **Contador de página:** esquina inferior izquierda (`bottom = 14dp, start = 18dp`), cápsula discreta `AppleGlass` ligera (`12.5 sp`, `muted`, tocable para abrir gestión de páginas y plantilla).
 
-### 2.2 Isla Superior Izquierda (Multipestañas estilo Apple)
-- Posición fija flotante: `top = 14dp, start = 14dp`, altura exacta `40dp`, `CircleShape`, `AppleGlass`, `paddingHorizontal = 6dp`, `gap = 2dp`.
-- **Estructura exacta (monocroma — prohibido usar cajas azules o badges numéricos visibles en reposo):**
-  1. Botón Volver (`<`): `32×32dp`, circular, color `ink` → navega a Biblioteca.
-  2. Divisor vertical: `1dp × 16dp`, color `border`.
-  3. Trigger de documento activo: altura `32dp`, `paddingHorizontal = 10dp`, `CircleShape`, fondo transparente en reposo y `rowHover` cuando el menú está desplegado:
-     - Punto de materia: `6×6dp` circular con el color de la materia.
-     - Título del documento: `12sp`, `FontWeight.Medium`, `ink`, `maxWidth = 165dp`, `TextOverflow.Ellipsis`.
-     - Chevron (`⌄`): `14dp`, `muted`, rota `180°` en `160ms` al abrir.
-  4. *(Solo si hay `> 1` documento abierto)* Divisor vertical (`1dp × 16dp`) + botón silencioso `⇄` (`32×32dp`, `muted`) → alterna en 1 toque al siguiente documento abierto.
-- **Menú Desplegable de Documentos (`top = 60dp, start = 14dp, width = 285dp, radius = 20dp, padding = 6dp`, `AppleGlass`):**
-  - Cabecera (`padding = 6dp 10dp 4dp`): `ABIERTOS` a la izquierda y conteo numérico a la derecha (`10sp`, `SemiBold`, `muted`, `0.06em`). **Sin textos de ayuda ni subtítulos explicativos.**
-  - Filas de documentos abiertos (`padding = 6dp 8dp`, `radius = 13dp`, `gap = 10dp`, fondo `rowHover` únicamente en el activo):
-    - Miniatura real de página 1: `36×28dp`, `radius = 6dp`, borde `0.5dp` `border`.
-    - Columna texto: Título (`12sp`, `Medium`, 1 línea) + fila subtítulo (`punto 6dp` + `Materia corta · pág/total`, `11sp`, `muted`).
-    - Derecha: check `✓` (`14dp`, `accent`) en el activo + botón cerrar `×` (`24×24dp`, `muted`, discreto) si hay `> 1` abierto.
-  - Divisor horizontal (`1dp`, margen `6dp 8dp`, `border`) + acción `+ Abrir otro documento` (`padding = 8dp 10dp`, `radius = 12dp`, color `accent`, `Medium`), que despliega recientes in-place con sus miniaturas.
+### 2.2 Isla Superior Izquierda (Multipestañas Apple + Renombrado Rápido)
+- Posición fija flotante: `top = 16dp, start = 16dp`, altura exacta **`46dp`**, `CircleShape`, `AppleGlass`, `paddingHorizontal = 7dp`, `gap = 3dp`.
+- **Estructura monocroma en reposo:**
+  1. Botón Volver (`<`): `36×36dp`, circular, color `ink` → navega a Biblioteca.
+  2. Divisor vertical: `1dp × 18dp`, color `border`.
+  3. Trigger de documento activo: altura `36dp`, `paddingHorizontal = 12dp`, `CircleShape`, fondo transparente en reposo y `rowHover` cuando el menú está desplegado:
+     - Punto de materia: `7×7dp` circular con el color de la materia.
+     - Título del documento: `14sp`, `FontWeight.Medium`, `ink`, `maxWidth = 220dp`, `TextOverflow.Ellipsis`.
+     - Chevron (`⌄`): `15dp`, `muted`, rota `180°` en `160ms` al abrir.
+  4. *(Solo si hay `> 1` documento abierto)* Divisor vertical + botón silencioso `⇄` (`36×36dp`, `muted`).
+- **Menú Desplegable de Documentos (`top = 68dp, start = 16dp, width = 330dp, radius = 20dp, padding = 8dp`, `AppleGlass`):**
+  - Cabecera (`ABIERTOS` + conteo).
+  - Filas de documentos abiertos (`padding = 8dp 10dp`, `radius = 13dp`, `gap = 11dp`):
+    - Miniatura real `44×34dp` (`radius = 7dp`, borde `0.5dp`, **atenuada suavemente en Noche Mate**).
+    - Título (`14sp` Medium) + subtítulo (`punto 6dp` + `Materia · pág/total`, `12sp muted`).
+    - En el documento activo: botón discreto **Renombrar (`✎`)** (`28×28dp`, `muted`) que despliega un campo inline dentro del propio menú (o confirmación rápida `Guardar`) para cambiar el título de la nota sin salir del Editor, además de `✓` (`accent`) y botón cerrar `×` (`26×26dp`) si hay `> 1` abierto.
+  - Divisor horizontal + `+ Abrir otro documento`.
 
 ### 2.3 Cápsula Superior Derecha (Controles Silenciosos)
-- Posición fija flotante: `top = 14dp, end = 14dp`, altura `40dp`, `CircleShape`, `AppleGlass`, `paddingHorizontal = 6dp`, `gap = 2dp`.
-- Contenido exacto:
-  1. `Undo` (`32×32dp`, `ink`; `alpha 0.4` si no hay historial).
-  2. `Redo` (`32×32dp`, `ink`; `alpha 0.4` si no hay historial).
-  3. Divisor vertical (`1dp × 16dp`).
-  4. `Capas` (`32×32dp`) → abre popover `top = 60dp, end = 14dp, width = 192dp, radius = 20dp` (cabecera `Capas` + `+ Nueva`, lista de capas con `✓` en activa y fila `Fondo`).
-  5. Indicador de Sincronización (`32×32dp`, punto circular de `8dp`: `#30A46C` al día, `accent` sincronizando, `#D97736` pendiente en cola) → abre popover `width = 224dp, radius = 20dp` con resumen `PC principal · .xopp + PDF ✓`, `Google Drive · PATCH ✓`, botón `Actualizar` (`accentSoft`/`accent`) y botón `Ajustes` (`rowHover`/`ink`, abre Pantalla 3).
+- Posición fija flotante: `top = 16dp, end = 16dp`, altura **`46dp`**, `CircleShape`, `AppleGlass`, `paddingHorizontal = 7dp`, `gap = 3dp`.
+- Botones `36×36dp` (`Undo`, `Redo`, divisor `1dp × 18dp`, `Capas`, punto `Sync` de `9dp`).
+- Popover `Capas`: `top = 68dp, end = 16dp, width = 236dp, radius = 20dp`.
+- Popover `Sincronización`: `top = 68dp, end = 16dp, width = 272dp, radius = 20dp`.
 
 ### 2.4 Barra de Herramientas Desplegable (Gesto «Punta Quieta» + Micro-píldora + Pin)
-
-#### Estado A — Colapsado (por defecto, ~98% de lienzo libre)
-- Micro-píldora flotante centrada abajo: `bottom = 14dp`, altura `36dp`, `paddingHorizontal = 12dp`, `CircleShape`, `AppleGlass`, `gap = 8dp`.
-- Contenido exacto **SIN TEXTO**:
-  - Icono de herramienta activa (`16dp`, `ink`).
-  - Punto de color activo (`10×10dp` circular).
-  - *(Solo si hay una regla activa)* Divisor (`1dp × 14dp`) + icono de regla (`16dp`, `accent`).
-- Tocar la micro-píldora abre la barra completa en la parte inferior (`bottom = 16dp`, centrada).
-
-#### Estado B — Gesto «Mantener punta quieta» (Invocación en sitio)
-Implementación obligatoria en el gestor de `MotionEvent` del lienzo para `TOOL_TYPE_STYLUS` (cuando `toolbarPinned == false`):
-1. Al recibir `ACTION_DOWN`:
-   - Si la barra desplegable o algún popover estaban abiertos, se ocultan inmediatamente **sin bloquear el inicio del trazo**.
-   - Se inicia trazo tentativo en `(x0, y0)` y un temporizador de quietud.
-2. Durante `ACTION_MOVE`:
-   - Si la distancia desde `(x0, y0)` alcanza `>= 8dp` antes del umbral (`460ms`), se cancelan los temporizadores y el halo, continuando el trazo con 0 ms de pérdida.
-3. A los **`130ms`** de quietud (`dist < 8dp`):
-   - Aparece alrededor de la punta el **Halo de progreso circular** (`44×44dp`, circunferencia base `2dp border` + arco progreso `2.4dp accent` animando de `0°` a `360°` desde `130ms` hasta `460ms`).
-4. Al soltar (`ACTION_UP`) antes de `460ms`:
-   - Se cancela el halo y se conserva el punto trazado (permite poner puntos y tildes normales sin interferencia).
-5. Al cumplir **`460ms`** (configurable en Ajustes: `350 / 460 / 700 ms`) con `dist < 8dp`:
-   - **Se descarta el trazo tentativo** de la memoria y del front-buffer (jamás mancha la hoja).
-   - Se dispara respuesta háptica sutil (si el dispositivo dispone) y aparece la cápsula flotante con animación `bloomIn` centrada en `x0` y ubicada **`22dp` arriba de `y0`** (o `24dp` debajo si `y0 < 136dp`), siempre acotada con un margen de seguridad de `14dp` dentro de la pantalla.
-6. **Diferenciación respecto a «mantener al final para enderezar forma»:**
-   - Recorrido inicial `< 8dp` + quietud `460ms` → **invoca barra flotante**.
-   - Recorrido `>= 30dp` + quietud al final del trazo → **reconoce/endereza forma** (recta/círculo/rectángulo).
-7. Al volver a tocar el papel con el lápiz (en modo desplegable), la barra desaparece limpiamente dejando todo el papel despejado.
-
-#### Estado C — Cápsula Completa (Flotante o Anclada arriba con `📌`)
-- Dimensiones exactas: altura **`48dp`**, `paddingHorizontal = 8dp`, `CircleShape`, `AppleGlass`, `gap = 2dp`.
-- Si `toolbarPinned == true`: fija centrada arriba en `top = 62dp`.
-- **Secuencia exacta de controles (izquierda a derecha):**
-  1. **Bolígrafo** (`36×36dp`): 2.º toque abre popover `256dp` (`radius = 20dp`) con 5 grosores Xournal++ (`0.42`, `0.85`, `1.41`, `2.26`, `5.67 pt` con bolitas proporcionales), control segmentado `Continua | Guión | Puntos` (`rowHover` exterior + `card` en activo), toggle Presión y Relleno/Opacidad.
-  2. **Resaltador** (`36×36dp`): 2.º toque abre grosores y opacidad.
-  3. **Borrador** (`36×36dp`): sin etiqueta de texto colgando; muestra únicamente un micro-punto `6dp` `accent` en `(bottom = 4dp, end = 6dp)` cuando está activo `Trazo entero`. 2.º toque abre popover `256dp` con control segmentado Apple: `Trazo | Segmento | Corrector`.
-  4. **Selección / Lazo** (`36×36dp`): 2.º toque selecciona `Lazo | Rectángulo | Objeto | Multicapa | Texto PDF`.
-  5. **Reglas** (`36×36dp`, resaltado si algún instrumento está activo): abre popover `256dp` con rejilla de 3 tarjetas (`radius = 14dp`): **`Regla`** · **`Escuadra`** · **`Compás`**, acción `Quitar` en `accent` si hay uno activo, divisor hairline y 2 interruptores estilo iOS (`32×18dp`, `CircleShape`): **`Imán a cuadrícula`** e **`Imán ángulos (15°)`**.
-  6. **Formas** (`36×36dp`): popover `240dp`, rejilla 2 columnas (`radius = 12dp`): `Recta`, `Flecha`, `Doble flecha`, `Rectángulo`, `Elipse`, `Ejes X/Y`, `Spline`, `Auto-formas`.
-  7. **Espacio vertical** (`36×36dp`).
-  8. **Insertar (`+`)** (`36×36dp`): popover `210dp` con lista limpia: `Pegar captura de PC` (en `accent`), `Imagen`, `Cuadro de texto`, `Fórmula LaTeX (Σ)`, `Puntero láser / Audio`.
-  - Divisor vertical (`1dp × 20dp`, margen horizontal `6dp`).
-  - **4 bolitas de color rápidas** (`16×16dp` cada una, `gap = 6dp`; la seleccionada tiene aro `2dp` color `accent` separado `2dp`).
-  - Divisor vertical (`1dp × 20dp`, margen horizontal `6dp`).
-  - **Pin (`📌`)** (`32×32dp`): alterna entre **Desplegable** (`muted`) y **Fija arriba** (`accentSoft` / `accent`).
+- **Estado A — Colapsado:** Micro-píldora inferior `bottom = 16dp`, altura **`42dp`**, `paddingHorizontal = 14dp`, `CircleShape`, `AppleGlass`, **SIN TEXTO** (`icono 18dp` + `punto color 11dp` + regla si activa).
+- **Estado B — Gesto «Punta quieta»:** sin cambios funcionales (`130ms` halo `48×48dp` → `460ms` descarta trazo tentativo e invoca barra).
+- **Estado C — Cápsula Completa (`54dp` de altura, `paddingHorizontal = 9dp`, `gap = 3dp`):**
+  - Si `toolbarPinned == true`: fija centrada arriba en `top = 72dp`.
+  - 8 botones de herramientas **`40×40dp`** (iconos `19dp`), divisor `1dp × 22dp`, **4 bolitas de color rápidas** (`20×20dp` dentro de contenedor `28×28dp` con aro `2dp accent` bien separado), divisor, **Pin (`📌`)** (`36×36dp`).
+  - **Popovers calibrados (`radius = 20dp`, `AppleGlass`):**
+    - `Bolígrafo` / `Resaltador` / `Borrador` / `Reglas`: **`312dp`** de ancho (paleta de 11 colores con círculos `16dp` bien espaciados).
+    - `Selección` / `Formas`: **`280dp`**.
+    - `Insertar`: **`248dp`**.
 
 ### 2.5 Instrumentos Geométricos Directos (Fidelidad Xournal++ 1.3.8)
-> **REGLA ESTRICTA:** **PROHIBIDO** renderizar barras o botones externos de `−15° / +15°` o `Trazar`. Toda rotación, escala, radio y cierre se manipula **directamente sobre el instrumento** (manijas integradas con el lápiz + gesto multitáctil con 2 dedos).
-
-1. **Regla Recta (`StraightRuler`):**
-   - Barra translúcida (`rulerFill`, borde `1.2dp rulerStroke`, `radius = 8dp`, altura `48dp`), marcas milimétricas/cm en filo superior e inferior (`alpha 0.65` cm, `0.30` mm).
-   - **Cuerpo central:** arrastrar mueve la regla.
-   - **Badge central de ángulo:** cápsula `48×20dp`, `radius = 10dp`, fondo `card`, borde `border`, texto `0°`–`359°` (`11sp` SemiBold).
-   - **Manija circular de rotación (`↻`):** círculo `23dp` diámetro (`card`, borde `1.6dp accent`, icono `↻` en `accent`) a `42dp` del borde derecho; arrastrarla rota la regla alrededor de su centro con snap suave (`±3.8°`) cada `15°` si `Imán ángulos` está activo.
-   - **Manijas de extensión izquierda y derecha (`|`):** barras verticales `2.2dp × 20dp` (`accent`, `StrokeCap.Round`) a `5dp` de cada extremo para alargar o acortar la regla (`resizeFromLeft` / `resizeFromRight`).
-   - **Botón cierre (`×`):** círculo discreto `19dp` (`paperAlt`, borde `border`, `×` en `muted`) a `28dp` del extremo izquierdo.
-   - **Trazo imantado:** al escribir a `< 18dp` del filo superior o inferior, el trazo se proyecta en línea recta exacta y muestra una píldora flotante `accent` (`52×20dp`, texto blanco `X.X cm`) sobre el trazo mientras dibujas.
-2. **Escuadra (`Setsquare`):**
-   - Triángulo rectángulo isósceles translúcido (`base = 2 × altura`), marcas en cm sobre la hipotenusa (0 centrado), línea perpendicular `90°` punteada (`accent`, `alpha 0.5`), arco transportador interior (`ink`, `alpha 0.24`), badge de ángulo al centro.
-   - **Manija circular `↻`** a la derecha del centro (`+22% base, 36% altura`), **cierre `×`** simétrico a la izquierda (`-22% base, 36% altura`), **manija de escala `↕`** (`16dp`, borde `accent`) en el vértice `90°`.
-   - Trazo imantado sobre la hipotenusa (y líneas radiales desde el origen).
-3. **Compás (`Compass`):**
-   - Circunferencia guía punteada (`accent`, `alpha 0.48`, `1.6dp`), brazo del radio (`ink`, `alpha 0.72`) con píldora `r X.X cm` (`56×20dp`, `card`).
-   - **Pin central movible:** círculo `17dp` (`card`, borde `2dp accent` + punto central `5dp accent`).
-   - **Manija azul de radio (`↔`):** círculo `20dp` (`accent`, borde `2dp #FFFFFF`, símbolo `↔` blanco) en el extremo del brazo; arrastrar ajusta radio y ángulo del brazo en vivo.
-   - **Botón cierre `×`** opuesto al brazo a `28dp` del centro.
-   - **Trazado directo sobre la circunferencia (`createOutlineStroke`):** al pasar el lápiz a `< 22dp` del aro punteado, los puntos se imantan exactamente a la circunferencia y dibujan el arco o círculo real en vivo.
+> **REGLA ESTRICTA:** **PROHIBIDO** renderizar barras o botones externos de `−15° / +15°` o `Trazar`. Toda rotación, escala, radio y cierre se manipula directamente sobre el instrumento (manijas integradas + 2 dedos). *(Geometría sin cambios respecto a Fase 4.)*
 
 ---
 
-## 3. Especificación Pixel a Pixel: Pantalla 2 — Biblioteca Apuntes
+## 3. Especificación Pixel a Pixel: Pantalla 2 — Biblioteca Apuntes (Calibrada 12.1" + Ergonomía Honor Notes)
 
-Debe coincidir exactamente con la pestaña **Biblioteca Apuntes** de [`diseno/maqueta_papel_calmo.html`](maqueta_papel_calmo.html):
+Combina la serenidad y materiales de **Papel Calmo** con la claridad espacial y accesos rápidos de **Honor Notes** en 12.1":
 
-- **Distribución Horizontal (12.1"):** 2 columnas:
-  - **Sidebar izquierda (`width = 208dp`, fondo `sidebar`, borde derecho `1dp border`, `padding = 14dp`):**
-    - Encabezado: `Apuntes` (`14sp` SemiBold) + punto verde `#2E9E6B` (`8dp`).
-    - Etiqueta `MATERIAS` (`10sp` uppercase, `SemiBold`, `0.06em`, `muted`).
-    - Lista vertical (`gap = 2dp`): ítems de ancho completo (`padding = 6dp 10dp`, `radius = 12dp`), con punto de color (`8dp`), nombre corto de materia (`12sp`) y contador numérico (`11sp`, `alpha 0.6`). El ítem activo usa fondo `accentSoft` y texto `accent` SemiBold.
-    - Tarjeta inferior fija (`card`, borde `1dp border`, `radius = 12dp`, `padding = 10dp`): fila 1 `[icono PC] PC + Drive` + texto derecho `Online` (`10sp`, `#2E9E6B`); fila 2 `Portapapeles activo` (`11sp`, `muted`). Al tocarla abre Pantalla 3.
-  - **En orientación Vertical (`< 640dp`):** la sidebar pasa a cajón deslizable (o fila horizontal de chips de materias) manteniendo las tarjetas en 2 columnas.
+- **Distribución Horizontal (`width >= 680dp` y horizontal):**
+  - **Sidebar izquierda colapsable (`width = 264dp`, fondo `sidebar`, borde derecho `1dp border`, `padding = 16dp`):**
+    - Cabecera: botón discreto **Colapsar sidebar** (`36×36dp`) + marca **`Apuntes`** (`18sp` SemiBold) + punto de estado (`9dp`, `#2E9E6B`).
+    - Fila de sección `MATERIAS` (`11sp` uppercase SemiBold `muted`) + enlace discreto **`Editar` / `Listo`** (`12sp Medium`, `accent`) a la derecha para mostrar junto a cada materia (excepto `Todas`) los botones circulares discretos de edición (`✎`, `26dp`, `accentSoft`/`accent`) y borrado rápido (`×`, `26dp`, `peligroSuave`/`peligro`).
+    - Lista de materias (`gap = 3dp`, filas `padding = 9dp 12dp`, `radius = 12dp`): punto de color (`9dp`), nombre (`14sp`), conteo (`12.5sp`, `alpha 0.65`). Al tocar `✎` en modo edición o hacer **pulsación larga** sobre cualquier materia (excepto `Todas`), se abre directamente el **modal Apple Glass «Editar materia»** (`blur = 26dp`, `radius = 20dp`, `maxWidth = 430dp`) con:
+      - Campo de **nombre** prellenado (validando vacíos, reservados `Todas`/`Sin clasificar` y colisiones con otras materias).
+      - Selector de **8 colores Papel Calmo** con el color actual marcado (`2dp accent` ring); si solo cambia el color se conserva intacto el código corto (`calc`, `arqui`, etc.), y si cambia el nombre se reasignan los cuadernos locales en SQLite y se oculta el nombre previo para que la PC no lo resucite.
+      - Acciones **`Cancelar`** y **`Guardar cambios`** (`accent`), más opción segura **`Eliminar materia`** con confirmación explícita inline aclarando que los cuadernos nunca se borran (pasan a `Sin clasificar` y siguen visibles en `Todas`). Al tocar `×` en modo edición se abre directamente la confirmación rápida de eliminación.
+    - Acción **`+ Nueva materia`** justo al final de la lista (`accent`, `14sp Medium`, abre modal Apple Glass con campo de nombre y selector de 8 colores Papel Calmo; persiste en la tableta de forma inmune a reconexiones con PC y queda disponible también en Nuevo cuaderno, Mover a materia, notas solo-en-PC, Isla del Editor y `CompartirActivity`).
+    - Tarjeta inferior fija **`PC + Drive`** (`card`, `radius = 14dp`, `padding = 12dp`): icono PC + `PC + Drive` (`14sp Medium`) + estado (`Online`/`Listo`/`Local`, `11sp`) y subtítulo de portapapeles/cola (`12sp muted`).
+    - Cuando la sidebar está colapsada, aparece un botón discreto en la esquina superior izquierda del área principal para reabrirla.
+  - **En Vertical (`889 × 1422 dp`):** cabecera compacta `sidebar` con marca `Apuntes`, píldora `PC + Drive` y fila horizontal desplazable de chips de materias (`14sp`, cómodos al toque; **pulsación larga** sobre un chip distinto de `Todas` abre el modal Apple Glass **«Editar materia»**) rematada por el chip **`+ Materia`** (`accentSoft`/`accent`).
 - **Área Principal (`background = desk`):**
-  - **Cabecera (`padding = 14dp 20dp`):**
-    - Izquierda: título (`Recientes y Cuadernos` o materia seleccionada, `14sp` SemiBold) + subtítulo `Toca cualquier cuaderno para abrir el editor` (`11sp`, `muted`).
-    - Derecha (`gap = 8dp`):
-      - Buscador (`card`, borde `1dp border`, `radius = 12dp`, `padding = 6dp 12dp`, icono lupa `16dp muted` + input `12sp`).
-      - Botón **`+ Nuevo`** (`accent`, texto blanco, `radius = 12dp`, `padding = 6dp 12dp`, `12sp Medium`).
-  - **Cuadrícula de tarjetas (`padding = 0 20dp 20dp`, `gap = 14dp`, `3 columnas` en horizontal / `2 columnas` en vertical):**
+  - **Cabecera espaciosa (`padding = 18dp 24dp 12dp`):**
+    - Fila superior:
+      - Izquierda: botón abrir sidebar (solo si colapsada) + **Título grande** (`26sp` SemiBold: `Recientes y Cuadernos` o materia seleccionada) + **conteo debajo** (`N apuntes`, `13sp muted`, estilo Honor Notes).
+      - Derecha (`gap = 8dp`): botón **`Ordenar`** (`card`, borde `border`, `CircleShape`, altura `38dp`, muestra criterio activo `Recientes` / `A–Z` / `Páginas` y abre popover `AppleGlass` de ordenación) + acceso silencioso a **`Ajustes`** (en caso de sidebar colapsada).
+    - Fila de búsqueda (**buscador ancho tipo píldora**, `marginTop = 12dp`, altura `44dp`, `CircleShape`, fondo `card`, borde `1dp border`, `paddingHorizontal = 16dp`): lupa `17dp`, campo `Buscar apuntes por título o materia…` (`14sp`), botón limpiar `×` si hay texto.
+  - **Cuadrícula adaptativa de tarjetas (`padding = 8dp 24dp 92dp`, `gap = 16dp`, `GridCells.Adaptive(minSize = 250.dp)` → 4 columnas en horizontal / 3 en vertical):**
     - Tarjeta (`card`, borde `1dp border`, `radius = 16dp`, clip):
-      - Zona superior (`aspectRatio = 3:2`, borde inferior `1dp border`): miniatura real de página 1 + píldora flotante en `(top = 8dp, start = 8dp)` (`card`, borde `1dp border`, `CircleShape`, `padding = 2dp 8dp`, `10sp Medium`): `.xopp + PDF` / `PDF anotado` / `Solo en PC`.
-      - Zona inferior (`padding = 12dp`):
-        - Título del cuaderno (`12sp` SemiBold, 1 línea elipsis).
-        - Metadatos (`marginTop = 2dp`, `11sp muted`): punto de color (`8dp`) + materia corta + `· N p.`.
-        - Pie (`paddingTop = 4dp`, extremos opuestos): badge de estado (`10sp Medium`, `radius = 6dp`, `padding = 2dp 6dp`: `✓ Sincronizado`, `↻ En cola Drive`, `↓ Editado en PC`, `☁ En PC (Wi-Fi)`) + fecha relativa (`10sp muted`).
+      - Zona superior (`aspectRatio = 3:2`, borde inferior `1dp border`): miniatura real de página 1 (**atenuada en Noche Mate** para evitar deslumbramiento) + píldora de formato en `(top = 10dp, start = 10dp)` (`card`, `CircleShape`, `11sp Medium`) + botón discreto de **acciones / renombrar (`⋮`)** en `(top = 8dp, end = 8dp)` (`30×30dp`, `CircleShape`, `card` translúcido) que abre directo el modal de renombrar / mover / sincronizar / eliminar sin depender solo de mantener pulsado.
+      - Zona inferior (`padding = 14dp`):
+        - Título del cuaderno (`14sp` SemiBold, 1–2 líneas elipsis).
+        - Metadatos (`12.5sp muted`): punto de materia (`8dp`) + materia corta + `· N p.`.
+        - Pie (`paddingTop = 4dp`): badge de estado (`11sp Medium`, `radius = 7dp`) + fecha relativa (`11sp muted`).
+  - **Botón Flotante Circular `+` (abajo a la derecha, `end = 24dp, bottom = 24dp`, inspirado en Honor Notes en lenguaje Papel Calmo):**
+    - Botón circular `56×56dp` (`CircleShape`, `accent`, sombra ambiental difusa, icono `+` `22dp` blanco que rota `45°` → `×` al desplegar).
+    - Al tocarlo despliega encima una **burbuja Apple Glass (`radius = 20dp`, `26dp` blur real)** con 2 acciones rápidas lado a lado (con divisoria sutil `border`):
+      1. **`Nuevo cuaderno`** (icono bolígrafo en círculo `accentSoft` + texto `13sp Medium` → abre el modal Papel Calmo preseleccionando la materia actual).
+      2. **`Importar PDF`** (icono documento en círculo cálido suave + texto `13sp Medium` → abre directamente el selector de PDF para anotar).
 
 ---
 
 ## 4. Especificación Pixel a Pixel: Pantalla 3 — Transferencia, Destinos y Portapapeles
 
-Debe coincidir exactamente con la pestaña **Sincronización & Portapapeles** de [`diseno/maqueta_papel_calmo.html`](maqueta_papel_calmo.html):
-
-- **Cabecera (`background = sidebar`, borde inferior `1dp border`, `padding = 14dp 20dp`):**
-  - Izquierda: botón `<` (`32×32dp`) + título `Transferencia, Destinos y Portapapeles` (`14sp` SemiBold) + subtítulo descriptivo (`11sp` `muted`).
-  - Derecha: botón píldora `Sincronizar ahora` (`accent`, `CircleShape`, `padding = 7dp 14dp`, icono sync + `12sp Medium` blanco).
-- **Cuerpo (`background = desk`, `padding = 20dp`, rejilla `2 columnas` en horizontal / `1 columna` en vertical, `gap = 16dp`):**
-  - **Columna Izquierda — Tarjeta `DESTINOS ACTIVOS (.XOPP + PDF)` (`card`, borde `1dp border`, `radius = 16dp`, `padding = 16dp`, `gap = 12dp`):**
-    - Título de sección (`11sp` uppercase SemiBold `muted`, tracking `0.05em`).
-    - 3 filas internas (`paperAlt`, `radius = 12dp`, `padding = 12dp`):
-      1. `PC principal · <IP:puerto>` + subtítulo `Actualiza por doc_id · N apuntes indexados` + píldora `Conectada`.
-      2. `PC secundaria · <IP:puerto>` + subtítulo estado/cola + píldora `En cola` / `Sin usar`.
-      3. `Google Drive (directo · PATCH)` + subtítulo `Carpeta Apuntes-tableta · Sin duplicados` + píldora `Activo` / `Sin conectar`.
-    - Tocar cualquier fila abre una hoja modal con los campos de configuración ya existentes (dirección, clave, JSON OAuth, probar conexión).
-  - **Columna Derecha (`gap = 16dp`):**
-    1. **Tarjeta `PORTAPAPELES COMPARTIDO` (`card`, `radius = 16dp`, `padding = 16dp`):**
-       - Cabecera + píldora verde `Escuchando PC` (o toggle Activar/Desactivar).
-       - Caja interna (`paperAlt`, `radius = 12dp`, `padding = 12dp`): `Último recibido desde PC principal:` + vista previa de texto o captura PNG.
-       - Botones (`gap = 8dp`): `Pegar en nota abierta` (`accentSoft`/`accent`, `radius = 12dp`) y `Enviar lo copiado` (`paperAlt`/`ink`, `radius = 12dp`).
-    2. **Tarjeta `Honor Choice Pencil` (`card`, `radius = 16dp`, `padding = 16dp`):**
-       - Título `Honor Choice Pencil` + estado a la derecha (`Calibrado` / `Listo para Fase 0B`).
-       - Descripción de rechazo de palma estricto, sensibilidad a presión, selector de tiempo de «punta quieta» (`350 / 460 / 700 ms`) y acceso al diagnóstico del lápiz.
+- **Cabecera (`background = sidebar`, borde inferior `1dp border`, `padding = 16dp 24dp`):**
+  - Izquierda: botón `<` (`38×38dp`) + título `Transferencia, Destinos y Portapapeles` (`18sp` SemiBold) + subtítulo (`12.5sp muted`).
+  - Derecha: botón píldora `Sincronizar ahora` (`accent`, `CircleShape`, altura `40dp`, `paddingHorizontal = 18dp`, `14sp Medium` blanco).
+- **Cuerpo (`background = desk`, contenido centrado con `widthIn(max = 1160.dp)` en horizontal / `760.dp` en vertical, `padding = 24dp`, `gap = 20dp`):**
+  - Rejilla 2 columnas en horizontal (`>= 760dp`) / 1 columna en vertical.
+  - Tarjetas `card` (`radius = 16dp`, `padding = 20dp`, `gap = 14dp`), filas internas `paperAlt` (`radius = 12dp`, `padding = 14dp`), tipografía `14sp` / `12.5sp`, segmentos `350 ms | 460 ms | 700 ms` y `Papel Cálido | Noche Mate | Sistema` con altura cómoda (`38dp`, `13sp`).
 
 ---
 
 ## 5. Checklist de Verificación Visual Antes de Dar por Terminada Cualquier Pantalla
 
-Cuando se implemente en Android (Fases 1–3), verificar punto por punto contra [`diseno/maqueta_papel_calmo.html`](maqueta_papel_calmo.html):
-- [ ] ¿Las cápsulas y popovers usan cristal translúcido con blur real (`26dp`) y bordes hairline (`1dp`), sin cajas opacas ni sombras duras de Material?
-- [ ] ¿La Isla Superior Izquierda es monocroma en reposo (sin fondos azules ni contadores cuadrados) y despliega miniaturas reales de `36×28dp`?
-- [ ] ¿La micro-píldora inferior muestra solo herramienta + punto de color (cero texto) y la barra responde al gesto de punta quieta descartando el punto temporal?
-- [ ] ¿Las 3 reglas (`Regla recta`, `Escuadra`, `Compás`) se rotan, escalan y trazan **directamente sobre el instrumento** sin barritas externas de ángulos ni botón «Trazar»?
-- [ ] ¿La Biblioteca y la pantalla de Transferencia replican exactamente la distribución, proporciones, badges, radios y paleta de la maqueta?
-- [ ] ¿Ambos modos (**Papel Cálido** `#FAF8F4` y **Noche Mate** `#1B1C20`) mantienen contraste suave sin blanco puro `#FFFFFF` ni negro absoluto `#000000`?
+- [ ] ¿Las cápsulas, burbuja `+` y popovers usan cristal translúcido con blur real (`26dp`) y bordes hairline (`1dp`), sin widgets genéricos de Material 3?
+- [ ] ¿La tipografía (`11–26 sp`), sidebar (`264 dp`), tarjetas (4 cols H / 3 cols V) y Transferencia (`maxWidth = 1160 dp`) se ven equilibradas en la Honor Pad 9 (`1422 × 889 dp`)?
+- [ ] ¿Las miniaturas de papel claro se atenúan suavemente en **Noche Mate** sin deslumbrar ni alterar `preview.png`?
+- [ ] ¿El botón flotante `+`, el buscador ancho, la ordenación y el renombrado rápido (tanto en Biblioteca como desde la Isla del Editor) funcionan en 1–2 toques?
+- [ ] ¿Al rotar el Editor entre Horizontal y Vertical la hoja se reajusta limpiamente sin recortarse por el borde derecho?
+- [ ] ¿El nuevo Adaptive Icon **Propuesta A («Papel Calmo · Trazo Vivo»)** se ve nítido en MagicOS squircle y en Android 14 monocromo?

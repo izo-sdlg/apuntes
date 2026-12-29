@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W4.1` — Anotación de PDFs de Fondo + Exportador PDF Vectorial (`Apache PDFBox JVM`).
-- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W3` — Fase W3 cerrada al 100% (`W3.1`–`W3.6`, `W3.A1`–`W3.A5`, `GW3.1`–`GW3.4`), fusionada limpiamente de `windows` → `main` y Release portable `v0.3-w3.5-editor-mvp` actualizado con `W3.A5` en `izo-sdlg/descargas-personales`; `18/18` tests JVM en verde y pruebas reales aprobadas en PC + tableta gráfica, Lenovo IdeaPad 5 2-en-1 y Xournal++ 1.3.8.
+- **Siguiente tarea pendiente:** `W4.5` — Completar prueba E2E post-`W4.A2` de sincronización 2 PCs vía Google Drive (`IdeaPad 5` `archivar = false` ↔ `PC Escritorio` `archivar = true`; el portable actualizado ya está subido en `v0.4-w4.4-biblioteca-sync` y la app instalada en PC ya está actualizada, pendiente únicamente re-probar en la IdeaPad 5 tras `W4.A2`) + Gate `GW4.1`–`GW4.3`.
+- **Último hito completado:** `W4.A2` — Correcciones de prueba E2E real (IdeaPad 5 ↔ Drive ↔ PC): `VerticalScrollbar` interactivo Papel Calmo + desplazamiento táctil nativo de 1 dedo (`PT_TOUCH`) + teclas en [PantallaBibliotecaDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/PantallaBibliotecaDesktop.kt) y [MainDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/MainDesktop.kt), reconciliación ligera cada `3.5 s` en [VigilanteDrive.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/VigilanteDrive.kt) para unidad virtual `G:\` de Google Drive, depuración automática de filas `.pdf` duplicadas cuando existe su `.xopp` hermano en [BaseDatosDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt) y guardado seguro SHA-256 al cerrar ventana en [EditorDesktopViewModel.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt). **`35/35` tests JVM en verde.**
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`🔒 CIERRE OFICIAL FASE W3` aprobado al 100%, fusionado `windows` → `main`, Fase W4 desbloqueada y lista para iniciar `W4.1`).
+- **Última actualización:** `2026-12-29` (`W4.A2` completada y verificada con `35/35` tests JVM + portable actualizado; siguiente tarea pendiente: completar `W4.5`).
 
 ---
 
@@ -110,7 +110,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 4 / 5 (80%) | 2 / 2 | 🟡 EN PROGRESO | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
@@ -385,7 +385,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ### Tareas Base (Fase W4)
 
-- [ ] **W4.1 — Anotación de PDFs de Fondo + Exportador PDF Vectorial (`Apache PDFBox JVM`)**
+- [x] **W4.1 — Anotación de PDFs de Fondo + Exportador PDF Vectorial (`Apache PDFBox JVM`)**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/RenderizadorPdfDesktop.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/ExportadorPdfDesktop.kt`
@@ -395,7 +395,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Exportación vectorial con `PDDocument` + `PDPageContentStream(AppendMode.APPEND)` (conservando texto seleccionable/buscable, eje Y convertido y opacidad de resaltador).
   - **Verificación:** Anotar un PDF real en Windows, exportarlo, abrir en navegador al 400% (texto seleccionable y trazos vectoriales) y abrir su `.xopp` en Xournal++ 1.3.8.
 
-- [ ] **W4.2 — Índice SQLite Local (`sqlite-jdbc` + FTS5) y Lector `ConfigToml.kt`**
+- [x] **W4.2 — Índice SQLite Local (`sqlite-jdbc` + FTS5) y Lector `ConfigToml.kt`**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/ConfigToml.kt`
@@ -404,7 +404,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - `ConfigToml`: lee y guarda `conexion.toml` 100% compatible con la configuración existente (`[pc] archivar`, `[materias]`, `[materias_cortas]`, clave de red, puerto `8787`, auto-detección de carpeta de Google Drive).
   - **Verificación:** Tests JVM de lectura `conexion.toml` y búsqueda FTS5 sin acentos ni tildes.
 
-- [ ] **W4.3 — Vigilante de Google Drive Anti-Conflicto (`VigilanteDrive.kt`)**
+- [x] **W4.3 — Vigilante de Google Drive Anti-Conflicto (`VigilanteDrive.kt`)**
   - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/VigilanteDrive.kt`
   - **Qué implementar:**
     - `WatchService` sobre `<Drive>\Mi unidad\Apuntes\Clases\` con debounce de `1.5 s`.
@@ -412,7 +412,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Control optimista de conflictos por SHA-256: si cambió en Drive mientras había cambios locales sin guardar, **NUNCA sobreescribir** — guardar `<Título> (conflicto <Equipo> YYYY-MM-DD HH-mm).xopp` y avisar limpiamente.
   - **Verificación:** Tests JVM simulando los 3 casos (sin conflicto, cambio remoto limpio, conflicto offline simultáneo).
 
-- [ ] **W4.4 — Pantalla Biblioteca «Papel Calmo» 1:1 en Windows**
+- [x] **W4.4 — Pantalla Biblioteca «Papel Calmo» 1:1 en Windows**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/BibliotecaDesktopViewModel.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/PantallaBibliotecaDesktop.kt`
@@ -424,7 +424,19 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué probar:** Crear/editar cuaderno en IdeaPad 5 (`archivar = false`) → ver aparición y actualización automática en PC Escritorio (`archivar = true`) → provocar conflicto offline y validar creación segura de copia `(conflicto ...)`.
 
 ### Modificaciones Adicionales del Usuario (Fase W4)
-> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W4.A1`, etc.)*
+- [x] **W4.A1 — Herramientas de Reglas directas (Regla recta, Escuadra, Compás + Imán cuadrícula/ángulos 15°) en la barra desplegable y lienzo GPU Skia**
+  - **Archivos a crear/modificar:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/MotorInstrumentosDesktop.kt`, `BarraFlotanteDesktop.kt`, `EditorDesktopViewModel.kt`, `GestorEntradaWindows.kt`, `LienzoDesktop.kt`, `PantallaEditorDesktop.kt`, `MainDesktop.kt`, `MotorInstrumentosDesktopTest.kt`
+  - **Qué implementar (1:1 con `diseno/ESPECIFICACION_DISENO.md` §2.4–§2.5 y `diseno/maqueta_papel_calmo.html`):**
+    - Botón `Reglas` (`IconosPapelCalmo.Ruler`) en la barra flotante + indicador en micro-píldora colapsada + popover Apple Glass **`Reglas (Xournal++ 1.3.8)`** (`312dp`, `20dp` radius) con rejilla `Regla · Escuadra · Compás`, acción `Quitar` e interruptores iOS `Imán a cuadrícula` e `Imán ángulos (15°)`.
+    - Instrumentos vectoriales en Skia con manipulación directa sobre el lienzo (CERO barras externas): cuerpo arrastrable, manija circular `↻` de rotación (snap 15°), extremos `|` para alargar/acortar la Regla, vértice `↕` para escalar la Escuadra, pin central `⊕` y manija azul `↔` de radio en el Compás, y botón circular `×` para cerrar (manipulables con lápiz, mouse o dedo).
+    - Trazado imantado a los bordes de Regla/Escuadra (líneas rectas perfectas con píldora en vivo en `cm`) y al aro del Compás (arcos/círculos suaves con píldora en vivo en grados), además de imán opcional a la cuadrícula `5 mm`.
+- [x] **W4.A2 — Correcciones de prueba E2E real (IdeaPad 5 ↔ Drive ↔ PC): scroll vertical táctil y scrollbar en Biblioteca, reconciliación rápida para Google Drive (`G:\`), sin tarjeta duplicada `.pdf`+`.xopp` y guardado seguro al cerrar**
+  - **Archivos a modificar:** `VigilanteDrive.kt`, `BaseDatosDesktop.kt`, `BibliotecaDesktopViewModel.kt`, `PantallaBibliotecaDesktop.kt`, `EditorDesktopViewModel.kt`, `MainDesktop.kt`, `VigilanteDriveTest.kt`, `BibliotecaDesktopTest.kt`
+  - **Qué corregir:**
+    - **Scroll vertical completo en Biblioteca:** añadir `VerticalScrollbar` interactivo estilo Papel Calmo en grid y sidebar, desplazamiento táctil nativo de 1 dedo vía `PuenteWinInk` (`PT_TOUCH`) para pantalla táctil IdeaPad 5, y navegación por teclado (`RePág`/`AvPág`/`↑`/`↓`).
+    - **Reconciliación automática rápida en Google Drive (`G:\`):** activar barrido ligero de metadatos cada `3.5 s` en `VigilanteDrive` (complementando `WatchService` en la unidad virtual de Drive), registrando subcarpetas nuevas (`YYYY-MM/`) y emitiendo `ArchivoActualizado` / `ArchivoEliminado` para refrescar Biblioteca y recargar pestañas abiertas al instante.
+    - **Cero tarjetas duplicadas `.pdf` + `.xopp`:** al indexar `<nombre>.xopp`, depurar automáticamente la fila redundante `<nombre>.pdf` de SQLite (sin borrar el PDF en disco) y evitar extensiones encadenadas `.xopp.bg.xopp`.
+    - **Guardado seguro al cerrar ventana:** al cerrar `Apuntes.exe`, guardar vía `VigilanteDrive` (SHA-256 anti-conflicto) cualquier pestaña vinculada a Drive con cambios pendientes para no dejar trazos sin sincronizar.
 
 ### Puerta de Salida — Gate Fase W4 (100% Obligatorio)
 - [ ] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.

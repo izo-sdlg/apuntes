@@ -188,7 +188,7 @@ class EditorDesktopViewModelTest {
             }
             capa.elementos.add(ElementoPagina.Imagen(90f, 300f, 170f, 380f, pngBytes))
             // Texto con acentos españoles
-            capa.elementos.add(ElementoPagina.Texto(80f, 420f, "Cálculo II · Distribución Γ", size = 14f))
+            capa.elementos.add(ElementoPagina.Texto(x = 80f, y = 420f, size = 14f, contenido = "Cálculo II · Distribución Γ"))
 
             // Añadir segunda página
             vm.agregarPagina(alFinal = true, navegar = false)

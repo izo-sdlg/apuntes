@@ -56,6 +56,11 @@ interface CallbacksEntradaWindows {
     fun alDeshacer() {}
     fun alRehacer() {}
 
+    /** Manipulación directa de instrumentos geométricos (Regla, Escuadra, Compás) con lápiz, dedo o mouse. */
+    fun alIniciarInteraccionInstrumento(xPx: Float, yPx: Float): Boolean = false
+    fun alMoverInteraccionInstrumento(xPx: Float, yPx: Float) {}
+    fun alFinalizarInteraccionInstrumento() {}
+
     /** Manipulación directa de imagen seleccionada (mover / redimensionar por manijas) y tap simple con 1 dedo. */
     fun alIniciarInteraccionImagen(xPx: Float, yPx: Float): Boolean = false
     fun alMoverInteraccionImagen(xPx: Float, yPx: Float) {}
@@ -123,6 +128,7 @@ class GestorEntradaWindows(
     private var lapizEsBorradorRapido: Boolean = false
     private var lapizEnModoPan: Boolean = false
     private var lapizEnModoImagen: Boolean = false
+    private var lapizEnModoInstrumento: Boolean = false
     private var lapizUltimoXPx: Float = 0f
     private var lapizUltimoYPx: Float = 0f
     private var ultimoHoverMs: Long = 0L
@@ -133,6 +139,7 @@ class GestorEntradaWindows(
 
     // Seguimiento robusto de tap 1 / 2 / 3 dedos para pantallas táctiles Windows 11 (IdeaPad 5)
     private var dedoEnModoImagenId: Int = -1
+    private var dedoEnModoInstrumentoId: Int = -1
     private val dedosUnicosGestoTap = HashSet<Int>(4)
     private val origenesTap = HashMap<Int, Pair<Float, Float>>(4)
     private var tapInicioMs: Long = 0L
@@ -303,7 +310,15 @@ class GestorEntradaWindows(
         punterosUiIgnorados.clear()
         dedosActivos.clear()
         if (lapizActivoId != -1) {
-            if (lapizEnModoImagen) callbacks.alFinalizarInteraccionImagen() else callbacks.alCancelarTrazo()
+            when {
+                lapizEnModoInstrumento -> callbacks.alFinalizarInteraccionInstrumento()
+                lapizEnModoImagen -> callbacks.alFinalizarInteraccionImagen()
+                else -> callbacks.alCancelarTrazo()
+            }
+        }
+        if (dedoEnModoInstrumentoId != -1) {
+            callbacks.alFinalizarInteraccionInstrumento()
+            dedoEnModoInstrumentoId = -1
         }
         if (dedoEnModoImagenId != -1) {
             callbacks.alFinalizarInteraccionImagen()
@@ -313,6 +328,7 @@ class GestorEntradaWindows(
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
         lapizEnModoImagen = false
+        lapizEnModoInstrumento = false
         inerciaVxPxPorSeg = 0f
         inerciaVyPxPorSeg = 0f
         limpiarEstadoTap()
@@ -377,10 +393,18 @@ class GestorEntradaWindows(
                 lapizEsBorradorRapido = esBorradorRapido
                 lapizEnModoPan = herramientaManoActiva || espacioPanPulsado
                 lapizEnModoImagen = false
+                lapizEnModoInstrumento = false
                 lapizUltimoXPx = ev.xPx
                 lapizUltimoYPx = ev.yPx
 
-                // Si hay una imagen seleccionada y la punta cae sobre su cuerpo o manijas, manipularla directamente
+                // Prioridad 1: manipular Regla / Escuadra / Compás directamente (mover, rotar, escalar, cerrar)
+                if (!esBorradorRapido && !espacioPanPulsado && callbacks.alIniciarInteraccionInstrumento(ev.xPx, ev.yPx)) {
+                    lapizEnModoInstrumento = true
+                    maquinaPuntaQuieta.reset()
+                    return
+                }
+
+                // Prioridad 2: si hay una imagen seleccionada y la punta cae sobre su cuerpo o manijas, manipularla directamente
                 if (!esBorradorRapido && !espacioPanPulsado && callbacks.alIniciarInteraccionImagen(ev.xPx, ev.yPx)) {
                     lapizEnModoImagen = true
                     maquinaPuntaQuieta.reset()
@@ -408,6 +432,10 @@ class GestorEntradaWindows(
 
             AccionPunteroWin.MOVE -> {
                 if (ev.pointerId != lapizActivoId) return
+                if (lapizEnModoInstrumento) {
+                    callbacks.alMoverInteraccionInstrumento(ev.xPx, ev.yPx)
+                    return
+                }
                 if (lapizEnModoImagen) {
                     callbacks.alMoverInteraccionImagen(ev.xPx, ev.yPx)
                     return
@@ -447,7 +475,9 @@ class GestorEntradaWindows(
 
     private fun finalizarLapiz(tiempoMs: Long) {
         ocultarHaloSiVisible()
-        if (lapizEnModoImagen) {
+        if (lapizEnModoInstrumento) {
+            callbacks.alFinalizarInteraccionInstrumento()
+        } else if (lapizEnModoImagen) {
             callbacks.alFinalizarInteraccionImagen()
         } else if (!lapizEnModoPan) {
             if (!lapizEsBorradorRapido) {
@@ -465,12 +495,15 @@ class GestorEntradaWindows(
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
         lapizEnModoImagen = false
+        lapizEnModoInstrumento = false
         filtroPalma.registrarFinStylus(tiempoMs)
     }
 
     private fun cancelarLapiz(tiempoMs: Long) {
         ocultarHaloSiVisible()
-        if (lapizEnModoImagen) {
+        if (lapizEnModoInstrumento) {
+            callbacks.alFinalizarInteraccionInstrumento()
+        } else if (lapizEnModoImagen) {
             callbacks.alFinalizarInteraccionImagen()
         } else if (!lapizEnModoPan) {
             maquinaPuntaQuieta.cancelar()
@@ -480,6 +513,7 @@ class GestorEntradaWindows(
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
         lapizEnModoImagen = false
+        lapizEnModoInstrumento = false
         filtroPalma.registrarFinStylus(tiempoMs)
     }
 
@@ -508,7 +542,11 @@ class GestorEntradaWindows(
                 inerciaVxPxPorSeg = 0f
                 inerciaVyPxPorSeg = 0f
 
-                // Si había un dedo manipulando una imagen y entra un 2.º dedo, cerrar edición de imagen
+                // Si había un dedo manipulando un instrumento o imagen y entra un 2.º dedo, cerrar edición
+                if (dedoEnModoInstrumentoId != -1) {
+                    callbacks.alFinalizarInteraccionInstrumento()
+                    dedoEnModoInstrumentoId = -1
+                }
                 if (dedoEnModoImagenId != -1) {
                     callbacks.alFinalizarInteraccionImagen()
                     dedoEnModoImagenId = -1
@@ -517,6 +555,12 @@ class GestorEntradaWindows(
                 val eraPrimerDedo = dedosActivos.isEmpty()
                 if (eraPrimerDedo) {
                     callbacks.alTocarPapelConDedo()
+                    // Permitir mover/rotar/escalar Regla/Escuadra/Compás directamente con 1 dedo
+                    if (callbacks.alIniciarInteraccionInstrumento(ev.xPx, ev.yPx)) {
+                        dedoEnModoInstrumentoId = pid
+                        limpiarEstadoTap()
+                        return
+                    }
                     // Permitir mover/redimensionar directamente la imagen seleccionada con 1 dedo
                     if (callbacks.alIniciarInteraccionImagen(ev.xPx, ev.yPx)) {
                         dedoEnModoImagenId = pid
@@ -548,6 +592,10 @@ class GestorEntradaWindows(
             }
 
             AccionPunteroWin.MOVE -> {
+                if (pid == dedoEnModoInstrumentoId) {
+                    callbacks.alMoverInteraccionInstrumento(ev.xPx, ev.yPx)
+                    return
+                }
                 if (pid == dedoEnModoImagenId) {
                     callbacks.alMoverInteraccionImagen(ev.xPx, ev.yPx)
                     return
@@ -611,6 +659,11 @@ class GestorEntradaWindows(
             }
 
             AccionPunteroWin.UP, AccionPunteroWin.CANCEL -> {
+                if (pid == dedoEnModoInstrumentoId) {
+                    callbacks.alFinalizarInteraccionInstrumento()
+                    dedoEnModoInstrumentoId = -1
+                    return
+                }
                 if (pid == dedoEnModoImagenId) {
                     callbacks.alFinalizarInteraccionImagen()
                     dedoEnModoImagenId = -1

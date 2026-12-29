@@ -1,7 +1,10 @@
 package com.conexion.apuntes.desktop.editor
 
 import androidx.compose.ui.geometry.Rect
-import com.conexion.apuntes.desktop.documento.ExportadorPdfVectorialDesktop
+import com.conexion.apuntes.desktop.datos.ResultadoGuardadoDrive
+import com.conexion.apuntes.desktop.datos.VigilanteDrive
+import com.conexion.apuntes.desktop.documento.ExportadorPdfDesktop
+import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.desktop.documento.RenderizadorPreviewDesktop
 import com.conexion.apuntes.desktop.entrada.CallbacksEntradaWindows
 import com.conexion.apuntes.desktop.entrada.ConfigBotonesLapiz
@@ -10,7 +13,9 @@ import com.conexion.apuntes.desktop.entrada.GestorEntradaWindows
 import com.conexion.apuntes.desktop.lienzo.CacheTeselasSkia
 import com.conexion.apuntes.desktop.lienzo.CamaraLienzoDesktop
 import com.conexion.apuntes.desktop.lienzo.EstadoCursorLienzo
+import com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico
 import com.conexion.apuntes.desktop.lienzo.LayoutDocumentoDesktop
+import com.conexion.apuntes.desktop.lienzo.MotorInstrumentosDesktop
 import com.conexion.apuntes.desktop.lienzo.PlantillaFondoPreset
 import com.conexion.apuntes.desktop.lienzo.RenderizadorFondoSkia
 import com.conexion.apuntes.desktop.lienzo.TrazoHumedoActivo
@@ -19,6 +24,7 @@ import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.ComandoDocumento
 import com.conexion.apuntes.documento.ConstantesXopp
 import com.conexion.apuntes.documento.Documento
+import com.conexion.apuntes.documento.DominioRecurso
 import com.conexion.apuntes.documento.EfectoComando
 import com.conexion.apuntes.documento.ElementoPagina
 import com.conexion.apuntes.documento.EscritorJournalDebounced
@@ -49,6 +55,8 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import kotlin.math.max
@@ -97,6 +105,7 @@ enum class PopoverEditorDesktop {
     BOLIGRAFO,
     RESALTADOR,
     BORRADOR,
+    REGLAS,
     PAGINAS,
     INSERTAR,
 }
@@ -105,6 +114,9 @@ enum class PopoverEditorDesktop {
 class PestanaDocumentoDesktop(
     val documento: Documento,
     var archivoDestino: File? = null,
+    var archivoBgPdf: File? = null,
+    var carpetaSugeridaGuardar: File? = null,
+    var sha256Base: String? = null,
     val historial: HistorialComandos = HistorialComandos(capacidadMaxima = 150),
     val indiceEspacial: IndiceEspacialDocumento = IndiceEspacialDocumento(),
     var layout: LayoutDocumentoDesktop = LayoutDocumentoDesktop.construir(documento),
@@ -137,12 +149,14 @@ data class ResumenPestanaUi(
     val cambiosSinGuardar: Boolean,
     val rutaArchivo: String?,
     val previewPng: ByteArray?,
+    val esPdf: Boolean = false,
 )
 
 data class EstadoEditorDesktopUi(
     val tituloActivo: String = "Sin título",
     val materiaActiva: String = "General",
     val rutaArchivoActivo: String? = null,
+    val esDocumentoPdfActivo: Boolean = false,
     val paginaActual: Int = 0,
     val totalPaginas: Int = 1,
     val zoomPorcentaje: Int = 100,
@@ -176,6 +190,9 @@ data class EstadoEditorDesktopUi(
     val umbralPuntaQuietaMs: Long = 460L,
     val espacioPanActivo: Boolean = false,
     val imagenSeleccionada: EstadoImagenSeleccionada? = null,
+    val instrumentoActivo: InstrumentoGeometrico = InstrumentoGeometrico.NINGUNO,
+    val imanCuadricula: Boolean = false,
+    val imanAngulos: Boolean = true,
     val configBotones: ConfigBotonesLapiz = ConfigBotonesLapiz(),
 )
 
@@ -195,11 +212,22 @@ class EditorDesktopViewModel(
 
     val journal: JournalAutoguardado = JournalAutoguardado.desdeFilesDir(directorioDatosApp)
     val escritorJournal: EscritorJournalDebounced = EscritorJournalDebounced(journal)
+    private val stagingLocal: VigilanteDrive = VigilanteDrive(
+        raizClases = File(directorioDatosApp, "Notas"),
+        directorioStaging = VigilanteDrive.directorioStagingPorDefecto(directorioDatosApp),
+    )
+    @Volatile
+    private var vigilanteDriveActivo: VigilanteDrive? = null
+
+    fun vincularVigilanteDrive(vigilante: VigilanteDrive?) {
+        vigilanteDriveActivo = vigilante
+    }
     private val _versionRender = MutableStateFlow(0L)
     /** Contador observable thread-safe leído dentro de `Canvas { }` para garantizar redibujado GPU inmediato. */
     val versionRender: StateFlow<Long> = _versionRender.asStateFlow()
 
     val cacheTeselas: CacheTeselasSkia = CacheTeselasSkia(maxTeselas = 96, onTeselaLista = { solicitarRepintado() })
+    val motorInstrumentos: MotorInstrumentosDesktop = MotorInstrumentosDesktop()
     val gestorEntrada: GestorEntradaWindows = GestorEntradaWindows(this)
 
     private val _ui = MutableStateFlow(EstadoEditorDesktopUi())
@@ -265,6 +293,7 @@ class EditorDesktopViewModel(
 
     private var sesionBorradoActiva: SesionBorrado? = null
     private var ultimaPresionSuavizada: Float = 0.5f
+    private var anchoInicioTrazoGuiadoPt: Float = ConstantesXopp.GROSOR_FINO_PT
     private val zonasUiFlotantes = ConcurrentHashMap<String, Rect>()
 
     // Estado de arrastre/redimensionado en vivo de la imagen seleccionada
@@ -442,13 +471,25 @@ class EditorDesktopViewModel(
 
     override fun alIniciarTrazo(xPx: Float, yPx: Float, presion: Float, borradorRapido: Boolean): Boolean {
         val p = pestanaActiva
-        val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
-        val loc = p.layout.localizarPagina(docX, docY) ?: return false
-        val (pagIdx, xPt, yPt) = loc
-        p.paginaActual = pagIdx
+        val (docXRaw, docYRaw) = p.camara.pantallaADocPt(xPx, yPx)
 
         val st = _ui.value
         val usarBorrador = borradorRapido || st.herramienta == HerramientaEditorDesktop.BORRADOR
+
+        val (docX, docY) = if (!usarBorrador) {
+            val guiado = motorInstrumentos.iniciarTrazoGuiado(docXRaw, docYRaw, p.camara.pxPorPt)
+            guiado.docXPt to guiado.docYPt
+        } else {
+            motorInstrumentos.limpiarTrazoGuiado()
+            docXRaw to docYRaw
+        }
+
+        val loc = p.layout.localizarPagina(docX, docY) ?: p.layout.localizarPagina(docXRaw, docYRaw) ?: run {
+            motorInstrumentos.limpiarTrazoGuiado()
+            return false
+        }
+        val (pagIdx, xPt, yPt) = loc
+        p.paginaActual = pagIdx
 
         if (usarBorrador && st.modoBorrador != ModoBorradorDesktop.WHITEOUT) {
             val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return false
@@ -501,13 +542,14 @@ class EditorDesktopViewModel(
         }
 
         val anchoInicial = perfil.calcularAnchoPt(anchoBase, presion, usarPresion)
+        anchoInicioTrazoGuiadoPt = anchoInicial
         val humedo = TrazoHumedoActivo(
             paginaIndice = pagIdx,
             tool = toolXopp,
             colorArgb = colorArgb,
             anchoBasePt = anchoBase,
             estiloLinea = estilo,
-            usarPresion = usarPresion,
+            usarPresion = usarPresion && !motorInstrumentos.esTrazoLineaRectaGuiada,
         )
         humedo.agregarPunto(xPt, yPt, anchoInicial)
         trazoHumedo = humedo
@@ -535,17 +577,32 @@ class EditorDesktopViewModel(
         val humedo = trazoHumedo ?: return
         val marco = p.layout.marcos.getOrNull(humedo.paginaIndice) ?: return
         val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
-        val xPt = (docX - marco.leftPt).coerceIn(0f, marco.widthPt)
-        val yPt = (docY - marco.topPt).coerceIn(0f, marco.heightPt)
 
         val perfil = if (modoTablet2en1) CurvaPresionLapiz.PERFIL_2EN1 else CurvaPresionLapiz.PERFIL_TABLETA_GRAFICA
         ultimaPresionSuavizada = perfil.suavizar(ultimaPresionSuavizada, presion)
         val anchoPt = perfil.calcularAnchoPt(humedo.anchoBasePt, ultimaPresionSuavizada, humedo.usarPresion)
-        humedo.agregarPunto(xPt, yPt, anchoPt)
+
+        val puntosGuiados = motorInstrumentos.avanzarTrazoGuiado(docX, docY)
+        if (motorInstrumentos.esTrazoLineaRectaGuiada && puntosGuiados.isNotEmpty()) {
+            val (iniDocX, iniDocY) = motorInstrumentos.inicioLineaRectaDocPt()
+            val (finDocX, finDocY) = puntosGuiados.last()
+            val x0 = (iniDocX - marco.leftPt).coerceIn(0f, marco.widthPt)
+            val y0 = (iniDocY - marco.topPt).coerceIn(0f, marco.heightPt)
+            val x1 = (finDocX - marco.leftPt).coerceIn(0f, marco.widthPt)
+            val y1 = (finDocY - marco.topPt).coerceIn(0f, marco.heightPt)
+            humedo.fijarLineaRecta(x0, y0, anchoInicioTrazoGuiadoPt, x1, y1, anchoPt)
+        } else {
+            for ((gx, gy) in puntosGuiados) {
+                val xPt = (gx - marco.leftPt).coerceIn(0f, marco.widthPt)
+                val yPt = (gy - marco.topPt).coerceIn(0f, marco.heightPt)
+                humedo.agregarPunto(xPt, yPt, anchoPt)
+            }
+        }
         solicitarRepintado()
     }
 
     override fun alFinalizarTrazo() {
+        motorInstrumentos.limpiarTrazoGuiado()
         val p = pestanaActiva
         val sesion = sesionBorradoActiva
         if (sesion != null) {
@@ -601,8 +658,63 @@ class EditorDesktopViewModel(
     }
 
     override fun alCancelarTrazo() {
+        motorInstrumentos.limpiarTrazoGuiado()
         trazoHumedo = null
         sesionBorradoActiva = null
+        solicitarRepintado()
+    }
+
+    // --- Instrumentos geométricos directos (Regla, Escuadra, Compás) ---
+
+    fun seleccionarInstrumento(instrumento: InstrumentoGeometrico) {
+        val p = pestanaActiva
+        val (cxDoc, cyDoc) = p.camara.pantallaADocPt(viewportAnchoPx * 0.5f, viewportAltoPx * 0.48f)
+        motorInstrumentos.seleccionarInstrumento(instrumento, cxDoc, cyDoc)
+        val activo = motorInstrumentos.instrumentoActivo
+        _ui.update { st ->
+            st.copy(
+                instrumentoActivo = activo,
+                popoverAbierto = PopoverEditorDesktop.NINGUNO,
+                barraVisible = if (activo != InstrumentoGeometrico.NINGUNO && !st.barraFijada) false else st.barraVisible,
+            )
+        }
+        solicitarRepintado()
+    }
+
+    fun alternarImanCuadricula() {
+        motorInstrumentos.imanCuadricula = !motorInstrumentos.imanCuadricula
+        _ui.update { it.copy(imanCuadricula = motorInstrumentos.imanCuadricula) }
+    }
+
+    fun alternarImanAngulos() {
+        motorInstrumentos.imanAngulos = !motorInstrumentos.imanAngulos
+        _ui.update { it.copy(imanAngulos = motorInstrumentos.imanAngulos) }
+    }
+
+    override fun alIniciarInteraccionInstrumento(xPx: Float, yPx: Float): Boolean {
+        if (motorInstrumentos.instrumentoActivo == InstrumentoGeometrico.NINGUNO) return false
+        val p = pestanaActiva
+        val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+        val consumido = motorInstrumentos.iniciarInteraccion(docX, docY, p.camara.pxPorPt)
+        if (consumido) {
+            if (_ui.value.instrumentoActivo != motorInstrumentos.instrumentoActivo) {
+                _ui.update { it.copy(instrumentoActivo = motorInstrumentos.instrumentoActivo) }
+            }
+            solicitarRepintado()
+        }
+        return consumido
+    }
+
+    override fun alMoverInteraccionInstrumento(xPx: Float, yPx: Float) {
+        val p = pestanaActiva
+        val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+        if (motorInstrumentos.moverInteraccion(docX, docY)) {
+            solicitarRepintado()
+        }
+    }
+
+    override fun alFinalizarInteraccionInstrumento() {
+        motorInstrumentos.finalizarInteraccion()
         solicitarRepintado()
     }
 
@@ -1106,8 +1218,17 @@ class EditorDesktopViewModel(
     fun agregarPagina(alFinal: Boolean = false, antes: Boolean = false, navegar: Boolean = true) {
         val p = pestanaActiva
         val actual = p.documento.paginas.getOrNull(p.paginaActual) ?: Pagina.crear(TamanoHojaPreset.A4)
-        val fondoCopia = actual.fondo.copiarProfundo()
-        val nueva = Pagina(width = actual.width, height = actual.height, fondo = fondoCopia)
+        // Si la página actual es PDF, insertar una hoja cuadriculada limpia en vez de duplicar la misma hoja del PDF
+        val fondoNueva = if (actual.fondo is FondoPagina.Pdf) {
+            FondoPagina.Solido(
+                colorArgb = ConstantesXopp.COLOR_PAPEL_BLANCO_ARGB,
+                estilo = EstiloFondoSolido.GRAPH,
+                config = ConstantesXopp.CONFIG_CUADRICULA_BORDE_NEGRITA_5,
+            )
+        } else {
+            actual.fondo.copiarProfundo()
+        }
+        val nueva = Pagina(width = actual.width, height = actual.height, fondo = fondoNueva)
         val idxDestino = when {
             alFinal -> p.documento.cantidadPaginas
             antes -> p.paginaActual
@@ -1327,7 +1448,7 @@ class EditorDesktopViewModel(
         sincronizarUi("Nuevo cuaderno creado")
     }
 
-    fun abrirArchivoXopp(archivo: File) {
+    fun abrirArchivoXopp(archivo: File, materiaDefecto: String? = null) {
         if (!archivo.isFile) return
         // Si ya está abierto en otra pestaña, cambiar a ella
         val yaIdx = pestanasAbiertas.indexOfFirst { it.archivoDestino?.absolutePath.equals(archivo.absolutePath, ignoreCase = true) }
@@ -1337,16 +1458,132 @@ class EditorDesktopViewModel(
         }
         try {
             val docId = GeneradorIds.generarDocId()
-            val doc = CodecXopp.leerArchivo(archivo, docId = docId)
-            val pestana = PestanaDocumentoDesktop(documento = doc, archivoDestino = archivo)
+            val doc = CodecXopp.leerArchivo(
+                archivo = archivo,
+                docId = docId,
+                materiaCorta = materiaDefecto?.takeIf { it.isNotBlank() } ?: "General",
+            )
+            if (!materiaDefecto.isNullOrBlank() &&
+                (doc.materiaCorta.isBlank() || doc.materiaCorta.equals("General", ignoreCase = true))
+            ) {
+                doc.materiaCorta = materiaDefecto
+            }
+            val shaBase = try {
+                VigilanteDrive.sha256Archivo(archivo)
+            } catch (_: Throwable) {
+                null
+            }
+            val bgPdf = RenderizadorPdfDesktop.resolverPdfBase(doc, archivoXoppReferencia = archivo)
+            if (bgPdf != null) {
+                val rutas = journal.rutas(docId)
+                rutas.asegurarDirectorio()
+                copiarArchivoAtomico(bgPdf, rutas.archivoBgPdf)
+            }
+            val pestana = PestanaDocumentoDesktop(
+                documento = doc,
+                archivoDestino = archivo,
+                archivoBgPdf = bgPdf,
+                carpetaSugeridaGuardar = archivo.parentFile,
+                sha256Base = shaBase,
+            )
             pestana.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
             pestanasAbiertas.add(pestana)
             indicePestanaActiva = pestanasAbiertas.lastIndex
             cacheTeselas.limpiar()
             encajarAnchoActual()
-            sincronizarUi("Abierto ${archivo.name} (${doc.cantidadPaginas} pág., ${doc.totalTrazos()} trazos)")
+            val sufijoPdf = if (bgPdf != null) " · PDF adjunto" else ""
+            sincronizarUi("Abierto ${archivo.name} (${doc.cantidadPaginas} pág., ${doc.totalTrazos()} trazos$sufijoPdf)")
         } catch (t: Throwable) {
             sincronizarUi("No se pudo abrir ${archivo.name}: ${t.message}")
+        }
+    }
+
+    /**
+     * Importa un archivo PDF existente para anotarlo sobre fondo vectorial (`doc.xopp.bg.pdf`),
+     * 100% compatible con Xournal++ 1.3.8 y Android (`W4.1`).
+     */
+    fun importarPdfParaAnotar(
+        archivoPdf: File,
+        materiaCorta: String = "General",
+        marcarEditado: Boolean = true,
+    ): PestanaDocumentoDesktop? {
+        if (!archivoPdf.isFile || archivoPdf.length() == 0L) {
+            sincronizarUi("Archivo PDF inválido o vacío")
+            return null
+        }
+        // Si ya tenemos una pestaña abierta para este mismo PDF sin destino distinto, reutilizarla
+        val yaIdx = pestanasAbiertas.indexOfFirst { tab ->
+            tab.archivoDestino == null &&
+                tab.carpetaSugeridaGuardar != null &&
+                tab.documento.titulo.equals(archivoPdf.nameWithoutExtension.trim(), ignoreCase = true) &&
+                mismoArchivo(tab.carpetaSugeridaGuardar!!, archivoPdf.parentFile ?: File("."))
+        }
+        if (yaIdx >= 0) {
+            seleccionarPestana(yaIdx)
+            return pestanaActiva
+        }
+        return try {
+            val resumen = RenderizadorPdfDesktop.inspeccionarPdf(archivoPdf)
+            val docId = GeneradorIds.generarDocId()
+            val rutas = journal.rutas(docId)
+            rutas.asegurarDirectorio()
+
+            copiarArchivoAtomico(archivoPdf, rutas.archivoBgPdf)
+
+            val paginas = resumen.paginas.mapTo(ArrayList(resumen.totalPaginas)) { info ->
+                Pagina(
+                    width = info.widthPt,
+                    height = info.heightPt,
+                    fondo = FondoPagina.Pdf(
+                        domain = DominioRecurso.ATTACH.valorXopp,
+                        filename = CodecXopp.FILENAME_PDF_ATTACH,
+                        pageNo = info.pageNo,
+                    ),
+                )
+            }
+            val titulo = archivoPdf.nameWithoutExtension
+                .removeSuffix(".xopp.bg")
+                .removeSuffix(".bg")
+                .removeSuffix(".xopp")
+                .trim()
+                .ifBlank { "PDF anotado" }
+            val doc = Documento(
+                docId = docId,
+                titulo = titulo,
+                materiaCorta = materiaCorta,
+                paginas = paginas,
+                pdfAdjunto = CodecXopp.FILENAME_PDF_ATTACH,
+                creator = "Apuntes-Windows (xopp v4)",
+            )
+            val preview = RenderizadorPreviewDesktop.generarPreviewPng(
+                documento = doc,
+                archivoBgPdf = rutas.archivoBgPdf,
+            )
+            if (preview != null) {
+                doc.previewPng = preview
+                journal.guardarPreviewPng(docId, preview)
+            }
+            journal.inicializarConSnapshot(doc)
+            CodecXopp.escribirArchivo(doc, rutas.archivoXopp)
+
+            deseleccionarImagen()
+            val pestana = PestanaDocumentoDesktop(
+                documento = doc,
+                archivoDestino = null,
+                archivoBgPdf = rutas.archivoBgPdf,
+                carpetaSugeridaGuardar = archivoPdf.parentFile,
+                cambiosSinGuardar = marcarEditado,
+            )
+            pestana.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
+            pestanasAbiertas.add(pestana)
+            indicePestanaActiva = pestanasAbiertas.lastIndex
+            cacheTeselas.limpiar()
+            encajarAnchoActual()
+            sincronizarUi("PDF abierto: ${archivoPdf.name} (${resumen.totalPaginas} pág.)")
+            pestana
+        } catch (t: Throwable) {
+            sincronizarUi("No se pudo importar PDF: ${t.message}")
+            null
         }
     }
 
@@ -1354,41 +1591,164 @@ class EditorDesktopViewModel(
         val p = pestanaActiva
         val destino = archivoForzado ?: p.archivoDestino ?: return null
         val destinoXopp = if (destino.name.endsWith(".xopp", ignoreCase = true)) destino else File(destino.parentFile, "${destino.name}.xopp")
+        val esMismoDestino = p.archivoDestino != null && mismoArchivo(destinoXopp, p.archivoDestino!!)
 
         return try {
             val genAntes = escritorJournal.generacionActual(p.documento.docId)
             escritorJournal.vaciarSincrono(p.documento.docId, forzarDisco = true)
 
-            // Generar <preview> PNG en Skia antes de serializar .xopp v4
-            val preview = RenderizadorPreviewDesktop.generarPreviewPng(p.documento)
+            val tienePaginasPdf = p.documento.paginas.any { it.fondo is FondoPagina.Pdf }
+            val pdfOrigen = if (tienePaginasPdf) {
+                RenderizadorPdfDesktop.resolverPdfBase(p.documento, p.archivoBgPdf, p.archivoDestino)
+            } else {
+                null
+            }
+            if (tienePaginasPdf && pdfOrigen != null) {
+                p.documento.pdfAdjunto = CodecXopp.FILENAME_PDF_ATTACH
+                // Normalizar páginas PDF a domain="attach" para portabilidad 100% entre PC, IdeaPad 5, Android y Xournal++
+                for (pag in p.documento.paginas) {
+                    val f = pag.fondo as? FondoPagina.Pdf ?: continue
+                    if (!f.domain.equals(DominioRecurso.ATTACH.valorXopp, ignoreCase = true) ||
+                        f.filename != CodecXopp.FILENAME_PDF_ATTACH
+                    ) {
+                        pag.fondo = f.copy(
+                            domain = DominioRecurso.ATTACH.valorXopp,
+                            filename = CodecXopp.FILENAME_PDF_ATTACH,
+                        )
+                    }
+                }
+                val bgInterno = journal.rutas(p.documento.docId).archivoBgPdf
+                if (!mismoArchivo(pdfOrigen, bgInterno)) {
+                    journal.rutas(p.documento.docId).asegurarDirectorio()
+                    copiarArchivoAtomico(pdfOrigen, bgInterno)
+                }
+            }
+
+            // Generar <preview> PNG en Skia (con fondo PDF si aplica) antes de serializar .xopp v4
+            val preview = RenderizadorPreviewDesktop.generarPreviewPng(
+                documento = p.documento,
+                archivoBgPdf = pdfOrigen ?: p.archivoBgPdf,
+                archivoXoppReferencia = destinoXopp,
+            )
             if (preview != null) {
                 p.documento.previewPng = preview
                 journal.guardarPreviewPng(p.documento.docId, preview)
             }
             p.documento.modificadoUtc = System.currentTimeMillis()
-            CodecXopp.escribirArchivo(p.documento, destinoXopp)
-            // También mantener copia interna en cuadernos/<docId>/doc.xopp para recuperación
-            CodecXopp.escribirArchivo(p.documento, journal.rutas(p.documento.docId).archivoXopp)
-            escritorJournal.confirmarCompilacionHasta(p.documento.docId, genAntes)
 
-            p.archivoDestino = destinoXopp
-            val tituloActual = p.documento.titulo.trim()
-            if (tituloActual.equals("Apunte rápido", ignoreCase = true) ||
-                tituloActual.equals("Nuevo apunte", ignoreCase = true) ||
-                tituloActual.equals("Sin título", ignoreCase = true)
-            ) {
-                p.documento.titulo = destinoXopp.nameWithoutExtension
+            // Guardado atómico vía staging + fsync + reintento Drive + control optimista SHA-256 (`W4.3`)
+            val motorDrive = vigilanteDriveActivo ?: stagingLocal
+            val resultado = motorDrive.guardarCuadernoSeguro(
+                documento = p.documento,
+                destinoXopp = destinoXopp,
+                sha256Base = if (esMismoDestino) p.sha256Base else null,
+                hayCambiosLocales = p.cambiosSinGuardar,
+                archivoBgPdfOrigen = pdfOrigen,
+            )
+
+            when (resultado) {
+                is ResultadoGuardadoDrive.GuardadoLimpio -> {
+                    CodecXopp.escribirArchivo(p.documento, journal.rutas(p.documento.docId).archivoXopp)
+                    escritorJournal.confirmarCompilacionHasta(p.documento.docId, genAntes)
+
+                    p.archivoDestino = resultado.archivo
+                    p.sha256Base = resultado.nuevoSha256
+                    if (resultado.archivoBgPdf != null) {
+                        p.archivoBgPdf = resultado.archivoBgPdf
+                    }
+                    val tituloActual = p.documento.titulo.trim()
+                    if (tituloActual.equals("Apunte rápido", ignoreCase = true) ||
+                        tituloActual.equals("Nuevo apunte", ignoreCase = true) ||
+                        tituloActual.equals("Sin título", ignoreCase = true)
+                    ) {
+                        p.documento.titulo = resultado.archivo.nameWithoutExtension
+                    }
+                    p.cambiosSinGuardar = false
+                    sincronizarUi("Guardado en ${resultado.archivo.name}")
+                    resultado.archivo
+                }
+
+                is ResultadoGuardadoDrive.RequiereRecargaRemota -> {
+                    recargarPestanaDesdeArchivoRemoto(p, resultado.archivo, resultado.sha256Remoto)
+                    resultado.archivo
+                }
+
+                is ResultadoGuardadoDrive.GuardadoComoConflicto -> {
+                    CodecXopp.escribirArchivo(p.documento, journal.rutas(p.documento.docId).archivoXopp)
+                    escritorJournal.confirmarCompilacionHasta(p.documento.docId, genAntes)
+
+                    p.archivoDestino = resultado.archivoConflictoLocal
+                    p.sha256Base = resultado.sha256Conflicto
+                    if (resultado.archivoBgPdfConflicto != null) {
+                        p.archivoBgPdf = resultado.archivoBgPdfConflicto
+                    }
+                    p.cambiosSinGuardar = false
+                    sincronizarUi(resultado.mensaje)
+                    resultado.archivoConflictoLocal
+                }
             }
-            p.cambiosSinGuardar = false
-            sincronizarUi("Guardado en ${destinoXopp.name}")
-            destinoXopp
         } catch (e: IOException) {
             sincronizarUi("Error al guardar: ${e.message}")
             null
         }
     }
 
-    /** Exporta el cuaderno activo como PDF 1.4 100% vectorial sin alterar la ruta `.xopp` abierta. */
+    /**
+     * Reacciona a una actualización remota notificada por [VigilanteDrive]:
+     * - Si no hay cambios locales sin guardar, recarga limpiamente con aviso «Actualizado desde otro dispositivo».
+     * - Si hay cambios locales sin guardar, conserva la edición local intacta y avisa que al guardar se creará copia de conflicto.
+     */
+    fun manejarCambioRemotoDrive(archivoRemoto: File, sha256Remoto: String): Boolean {
+        val tab = pestanasAbiertas.firstOrNull {
+            it.archivoDestino != null && mismoArchivo(it.archivoDestino!!, archivoRemoto)
+        } ?: return false
+        if (sha256Remoto.equals(tab.sha256Base, ignoreCase = true)) return false
+
+        return if (!tab.cambiosSinGuardar) {
+            recargarPestanaDesdeArchivoRemoto(tab, archivoRemoto, sha256Remoto)
+            true
+        } else {
+            sincronizarUi("Cambió en otro dispositivo; al guardar se creará copia de conflicto sin sobreescribir")
+            false
+        }
+    }
+
+    private fun recargarPestanaDesdeArchivoRemoto(
+        tab: PestanaDocumentoDesktop,
+        archivo: File,
+        sha256Remoto: String,
+    ) {
+        try {
+            val recargado = CodecXopp.leerArchivo(archivo, docId = tab.documento.docId)
+            tab.documento.titulo = recargado.titulo
+            tab.documento.materiaCorta = recargado.materiaCorta
+            tab.documento.pdfAdjunto = recargado.pdfAdjunto
+            tab.documento.previewPng = recargado.previewPng
+            tab.documento.modificadoUtc = recargado.modificadoUtc
+            tab.documento.paginas.clear()
+            tab.documento.paginas.addAll(recargado.paginas)
+            tab.archivoBgPdf = RenderizadorPdfDesktop.resolverPdfBase(tab.documento, tab.archivoBgPdf, archivo)
+            tab.sha256Base = sha256Remoto
+            tab.cambiosSinGuardar = false
+            tab.historial.limpiar()
+            tab.reconstruirLayout()
+            tab.indiceEspacial.reconstruir(tab.documento)
+            if (tab === pestanaActiva) {
+                deseleccionarImagen()
+                cacheTeselas.limpiar()
+                solicitarRepintado()
+            }
+            sincronizarUi("Actualizado desde otro dispositivo")
+        } catch (t: Throwable) {
+            sincronizarUi("No se pudo recargar versión remota: ${t.message}")
+        }
+    }
+
+    /**
+     * Exporta el cuaderno activo como PDF 100% vectorial mediante Apache PDFBox JVM (`W4.1`):
+     * - Si anota un PDF de fondo (`doc.xopp.bg.pdf`), usa `AppendMode.APPEND` preservando 100% el texto seleccionable.
+     * - No altera la ruta `.xopp` abierta.
+     */
     fun exportarPdfActual(archivoDestino: File): File? {
         val p = pestanaActiva
         val destinoPdf = if (archivoDestino.name.endsWith(".pdf", ignoreCase = true)) {
@@ -1397,8 +1757,13 @@ class EditorDesktopViewModel(
             File(archivoDestino.parentFile, "${archivoDestino.name}.pdf")
         }
         return try {
-            ExportadorPdfVectorialDesktop.exportar(p.documento, destinoPdf)
-            sincronizarUi("PDF exportado en ${destinoPdf.name}")
+            ExportadorPdfDesktop.exportarDocumento(
+                documento = p.documento,
+                salidaPdf = destinoPdf,
+                archivoBgPdf = p.archivoBgPdf,
+                archivoXoppReferencia = p.archivoDestino,
+            )
+            sincronizarUi("PDF vectorial exportado en ${destinoPdf.name}")
             destinoPdf
         } catch (e: IOException) {
             sincronizarUi("Error al exportar PDF: ${e.message}")
@@ -1406,17 +1771,45 @@ class EditorDesktopViewModel(
         }
     }
 
-    /** Guarda snapshot de autoguardado interno al cerrar la ventana sin perder ningún trazo. */
+    /**
+     * Guarda snapshot interno y sincroniza de forma segura (SHA-256 anti-conflicto) cualquier
+     * pestaña vinculada a Drive con cambios pendientes al cerrar la ventana sin perder trazos.
+     */
     fun guardarEstadoAlCerrar() {
+        val motorDrive = vigilanteDriveActivo ?: stagingLocal
         for (p in pestanasAbiertas) {
             try {
                 escritorJournal.vaciarSincrono(p.documento.docId, forzarDisco = true)
-                val preview = RenderizadorPreviewDesktop.generarPreviewPng(p.documento)
+                val rutas = journal.rutas(p.documento.docId)
+                val bgPdf = p.archivoBgPdf
+                if (bgPdf != null && bgPdf.isFile && !mismoArchivo(bgPdf, rutas.archivoBgPdf)) {
+                    rutas.asegurarDirectorio()
+                    copiarArchivoAtomico(bgPdf, rutas.archivoBgPdf)
+                }
+                val preview = RenderizadorPreviewDesktop.generarPreviewPng(
+                    documento = p.documento,
+                    archivoBgPdf = p.archivoBgPdf,
+                    archivoXoppReferencia = p.archivoDestino,
+                )
                 if (preview != null) {
                     p.documento.previewPng = preview
                     journal.guardarPreviewPng(p.documento.docId, preview)
                 }
-                val rutas = journal.rutas(p.documento.docId)
+                val destinoDrive = p.archivoDestino
+                if (destinoDrive != null && p.cambiosSinGuardar) {
+                    val tienePdf = p.documento.paginas.any { it.fondo is FondoPagina.Pdf }
+                    val pdfOrigen = if (tienePdf) {
+                        RenderizadorPdfDesktop.resolverPdfBase(p.documento, p.archivoBgPdf, destinoDrive)
+                    } else null
+                    motorDrive.guardarCuadernoSeguro(
+                        documento = p.documento,
+                        destinoXopp = destinoDrive,
+                        sha256Base = p.sha256Base,
+                        hayCambiosLocales = true,
+                        archivoBgPdfOrigen = pdfOrigen,
+                    )
+                    p.cambiosSinGuardar = false
+                }
                 CodecXopp.escribirArchivo(p.documento, rutas.archivoXopp)
                 val gen = escritorJournal.generacionActual(p.documento.docId)
                 escritorJournal.confirmarCompilacionHasta(p.documento.docId, gen)
@@ -1425,6 +1818,7 @@ class EditorDesktopViewModel(
         }
         escritorJournal.close()
         cacheTeselas.liberar()
+        RenderizadorPdfDesktop.liberarTodo()
     }
 
     fun renombrarCuadernoActual(nuevoTitulo: String) {
@@ -1509,14 +1903,17 @@ class EditorDesktopViewModel(
                 cambiosSinGuardar = tab.cambiosSinGuardar,
                 rutaArchivo = tab.archivoDestino?.absolutePath,
                 previewPng = tab.documento.previewPng,
+                esPdf = tab.documento.paginas.any { pag -> pag.fondo is FondoPagina.Pdf },
             )
         }
         val fondoSol = pag?.fondo as? FondoPagina.Solido
+        val esDocPdf = p.documento.paginas.any { it.fondo is FondoPagina.Pdf }
         _ui.update {
             it.copy(
                 tituloActivo = p.documento.titulo,
                 materiaActiva = p.documento.materiaCorta,
                 rutaArchivoActivo = p.archivoDestino?.absolutePath,
+                esDocumentoPdfActivo = esDocPdf,
                 paginaActual = p.paginaActual,
                 totalPaginas = p.documento.cantidadPaginas,
                 zoomPorcentaje = (p.camara.zoom * 100f).toInt(),
@@ -1564,7 +1961,43 @@ class EditorDesktopViewModel(
         if (rec != null && rec.registrosAplicados > 0) {
             escritorJournal.marcarRecuperadoDesdeJournal(docId)
         }
-        return PestanaDocumentoDesktop(documento = doc, cambiosSinGuardar = (rec?.registrosAplicados ?: 0) > 0)
+        val bgPdfInterno = journal.rutas(docId).archivoBgPdf.takeIf { it.isFile && it.length() > 0L }
+        return PestanaDocumentoDesktop(
+            documento = doc,
+            archivoBgPdf = bgPdfInterno,
+            cambiosSinGuardar = (rec?.registrosAplicados ?: 0) > 0,
+        )
+    }
+
+    private fun mismoArchivo(a: File, b: File): Boolean = try {
+        a.canonicalFile == b.canonicalFile
+    } catch (_: Throwable) {
+        a.absolutePath.equals(b.absolutePath, ignoreCase = true)
+    }
+
+    @Throws(IOException::class)
+    private fun copiarArchivoAtomico(origen: File, destino: File) {
+        if (mismoArchivo(origen, destino)) return
+        destino.parentFile?.mkdirs()
+        val tmp = File(destino.parentFile ?: File("."), "${destino.name}.tmp")
+        try {
+            origen.copyTo(tmp, overwrite = true)
+            RenderizadorPdfDesktop.cerrarArchivo(destino)
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    destino.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: Throwable) {
+                Files.move(tmp.toPath(), destino.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            tmp.delete()
+            if (t is IOException) throw t
+            throw IOException("No se pudo copiar ${origen.name}: ${t.message}", t)
+        }
     }
 
     private fun crearDocumentoInicial(): Documento = Documento(

@@ -73,7 +73,9 @@ fun PantallaEditorDesktop(
     esOscuro: Boolean,
     onCambiarModo: (PreferenciaModoDispositivo) -> Unit,
     onAlternarTema: () -> Unit,
+    onVolverBiblioteca: () -> Unit,
     onAbrirDialogoXopp: () -> Unit,
+    onImportarPdfDialogo: () -> Unit,
     onGuardarDialogoXopp: (forzarDialogo: Boolean) -> Unit,
     onExportarPdfDialogo: () -> Unit,
     onInsertarImagenDialogo: () -> Unit,
@@ -105,6 +107,9 @@ fun PantallaEditorDesktop(
             obtenerTrazoHumedo = { vm.trazoHumedo },
             obtenerCursor = { vm.cursorLienzo },
             obtenerImagenSeleccionada = { vm.imagenSeleccionada },
+            motorInstrumentos = vm.motorInstrumentos,
+            archivoBgPdf = pestana.archivoBgPdf,
+            archivoXoppReferencia = pestana.archivoDestino,
             modoNoche = esOscuro,
             versionRenderState = versionRenderState,
             modifier = Modifier
@@ -115,6 +120,7 @@ fun PantallaEditorDesktop(
                     var mouseArrastrandoPan = false
                     var mouseArrastrandoTrazo = false
                     var mouseArrastrandoImagen = false
+                    var mouseArrastrandoInstrumento = false
                     var prevMouseX = 0f
                     var prevMouseY = 0f
 
@@ -149,7 +155,21 @@ fun PantallaEditorDesktop(
                                     if (vm.estaSobreUiFlotante(x, y)) continue
                                     val botones = ev.buttons
 
-                                    // Prioridad: manipular imagen seleccionada (mover o redimensionar por manijas)
+                                    // Prioridad 1: manipular Regla / Escuadra / Compás directamente con clic izquierdo
+                                    if (botones.isPrimaryPressed && !vm.gestorEntrada.espacioPanPulsado &&
+                                        !vm.gestorEntrada.tuvoContactoWinInkReciente() &&
+                                        vm.alIniciarInteraccionInstrumento(x, y)
+                                    ) {
+                                        mouseArrastrandoInstrumento = true
+                                        mouseArrastrandoImagen = false
+                                        mouseArrastrandoPan = false
+                                        mouseArrastrandoPanUi = false
+                                        mouseArrastrandoTrazo = false
+                                        change.consume()
+                                        continue
+                                    }
+
+                                    // Prioridad 2: manipular imagen seleccionada (mover o redimensionar por manijas)
                                     if (botones.isPrimaryPressed && !vm.gestorEntrada.espacioPanPulsado &&
                                         !vm.gestorEntrada.tuvoContactoWinInkReciente()
                                     ) {
@@ -200,7 +220,10 @@ fun PantallaEditorDesktop(
                                 }
 
                                 PointerEventType.Move -> {
-                                    if (mouseArrastrandoImagen) {
+                                    if (mouseArrastrandoInstrumento) {
+                                        vm.alMoverInteraccionInstrumento(x, y)
+                                        change.consume()
+                                    } else if (mouseArrastrandoImagen) {
                                         vm.alMoverInteraccionImagen(x, y)
                                         change.consume()
                                     } else if (mouseArrastrandoPan) {
@@ -217,6 +240,11 @@ fun PantallaEditorDesktop(
                                 }
 
                                 PointerEventType.Release -> {
+                                    if (mouseArrastrandoInstrumento) {
+                                        mouseArrastrandoInstrumento = false
+                                        vm.alFinalizarInteraccionInstrumento()
+                                        change.consume()
+                                    }
                                     if (mouseArrastrandoImagen) {
                                         mouseArrastrandoImagen = false
                                         vm.alFinalizarInteraccionImagen()
@@ -236,7 +264,7 @@ fun PantallaEditorDesktop(
 
                                 PointerEventType.Exit -> {
                                     if (!mouseArrastrandoTrazo && !mouseArrastrandoPan && !mouseArrastrandoImagen &&
-                                        !vm.gestorEntrada.tuvoEntradaWinInkReciente()
+                                        !mouseArrastrandoInstrumento && !vm.gestorEntrada.tuvoEntradaWinInkReciente()
                                     ) {
                                         vm.alActualizarHover(false, x, y, borradorRapido = false)
                                     }
@@ -277,8 +305,10 @@ fun PantallaEditorDesktop(
             onAlternarUltimaPestana = vm::alternarUltimaPestana,
             onCerrarPestana = vm::cerrarPestana,
             onRenombrarActivo = vm::renombrarCuadernoActual,
+            onVolverBiblioteca = onVolverBiblioteca,
             onNuevoCuaderno = { vm.crearNuevoCuaderno() },
             onAbrirXopp = onAbrirDialogoXopp,
+            onImportarPdf = onImportarPdfDialogo,
             onGuardarXopp = { onGuardarDialogoXopp(false) },
             onGuardarComoXopp = { onGuardarDialogoXopp(true) },
             onExportarPdf = onExportarPdfDialogo,
@@ -310,6 +340,9 @@ fun PantallaEditorDesktop(
             onCambiarColorResaltador = vm::cambiarColorResaltador,
             onCambiarModoBorrador = vm::cambiarModoBorrador,
             onCambiarGrosorBorrador = vm::cambiarGrosorBorrador,
+            onSeleccionarInstrumento = vm::seleccionarInstrumento,
+            onAlternarImanCuadricula = vm::alternarImanCuadricula,
+            onAlternarImanAngulos = vm::alternarImanAngulos,
             onAgregarPagina = { alFinal, antes -> vm.agregarPagina(alFinal = alFinal, antes = antes) },
             onDuplicarPagina = vm::duplicarPaginaActual,
             onEliminarPagina = vm::eliminarPaginaActual,
@@ -323,6 +356,7 @@ fun PantallaEditorDesktop(
             onInsertarImagenArchivo = onInsertarImagenDialogo,
             onPegarImagenPortapapeles = { vm.pegarImagenDesdePortapapeles() },
             onAbrirXopp = onAbrirDialogoXopp,
+            onImportarPdf = onImportarPdfDialogo,
             onGuardarXopp = { onGuardarDialogoXopp(false) },
             onExportarPdf = onExportarPdfDialogo,
             onAbrirDiagnostico = onAbrirDiagnostico,

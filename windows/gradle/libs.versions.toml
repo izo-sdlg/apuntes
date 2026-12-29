@@ -3,11 +3,15 @@ kotlin = "2.2.10"
 compose-multiplatform = "1.9.0"
 haze = "1.7.2"
 coroutines = "1.10.2"
+pdfbox = "2.0.33"
+sqlite-jdbc = "3.47.1.0"
 junit = "4.13.2"
 
 [libraries]
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
+pdfbox = { group = "org.apache.pdfbox", name = "pdfbox", version.ref = "pdfbox" }
+sqlite-jdbc = { group = "org.xerial", name = "sqlite-jdbc", version.ref = "sqlite-jdbc" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

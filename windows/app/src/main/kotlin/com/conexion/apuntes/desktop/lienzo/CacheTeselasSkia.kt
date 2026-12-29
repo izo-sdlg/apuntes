@@ -1,5 +1,6 @@
 package com.conexion.apuntes.desktop.lienzo
 
+import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.Pagina
@@ -13,6 +14,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
+import java.io.File
 import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -85,6 +87,8 @@ class CacheTeselasSkia(
         clave: ClaveTeselaSkia,
         documento: Documento,
         indiceEspacial: IndiceEspacialDocumento,
+        archivoBgPdf: File? = null,
+        archivoXoppReferencia: File? = null,
     ) {
         if (obtener(clave) != null) return
         if (!enProceso.add(clave)) return
@@ -98,7 +102,13 @@ class CacheTeselasSkia(
 
         scope.launch {
             try {
-                val img = renderizarTeselaSincrona(clave, pagina, indiceEspacial)
+                val img = renderizarTeselaSincrona(
+                    clave = clave,
+                    pagina = pagina,
+                    indiceEspacial = indiceEspacial,
+                    archivoBgPdf = archivoBgPdf,
+                    archivoXoppReferencia = archivoXoppReferencia,
+                )
                 if (img != null) {
                     val versionActual = versionesPagina.getOrDefault(clave.paginaIndice, 0)
                     if (versionActual == versionInicio) {
@@ -117,6 +127,24 @@ class CacheTeselasSkia(
                         }
                     }
                 }
+                // Calentar preview rápido ligero de página PDF en segundo plano para futuros zooms sin parpadeo
+                val fondoPdf = pagina.fondo as? FondoPagina.Pdf
+                if (fondoPdf != null) {
+                    val pdfFile = RenderizadorPdfDesktop.resolverPdfParaFondo(
+                        fondo = fondoPdf,
+                        archivoBgPdf = archivoBgPdf,
+                        archivoXoppReferencia = archivoXoppReferencia,
+                    )
+                    if (pdfFile != null) {
+                        RenderizadorPdfDesktop.asegurarPreviewRapido(
+                            archivoPdf = pdfFile,
+                            pageNo = fondoPdf.pageNo,
+                            anchoPagPt = pagina.width,
+                            altoPagPt = pagina.height,
+                            modoNoche = clave.modoNoche,
+                        )
+                    }
+                }
             } finally {
                 enProceso.remove(clave)
             }
@@ -128,6 +156,8 @@ class CacheTeselasSkia(
         clave: ClaveTeselaSkia,
         pagina: Pagina,
         indiceEspacial: IndiceEspacialDocumento,
+        archivoBgPdf: File? = null,
+        archivoXoppReferencia: File? = null,
     ): Image? {
         val pxPorPt = escalaParaBucket(clave.zoomBucket)
         val tamanoTilePt = TAMANO_TESELA_PX / pxPorPt
@@ -143,15 +173,49 @@ class CacheTeselasSkia(
         val surface = Surface.makeRasterN32Premul(anchoPx, altoPx)
         return try {
             val canvas = surface.canvas
-            canvas.save()
-            canvas.scale(pxPorPt, pxPorPt)
-            canvas.translate(-leftPt, -topPt)
-
             val region = RectanguloPt(leftPt, topPt, rightPt, bottomPt)
             val colorPapelVisual = when (val f = pagina.fondo) {
                 is FondoPagina.Solido -> RenderizadorFondoSkia.resolverColorPapelVisual(f.colorArgb, clave.modoNoche)
+                is FondoPagina.Pdf -> if (clave.modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB else 0xFFFFFFFF.toInt()
                 else -> if (clave.modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
             }
+
+            // Si el fondo es PDF, rasterizar exactamente esta tesela 512×512 en espacio píxel con PDFBox
+            var fondoPdfDibujado = false
+            val fondoPdf = pagina.fondo as? FondoPagina.Pdf
+            if (fondoPdf != null) {
+                val pdfFile = RenderizadorPdfDesktop.resolverPdfParaFondo(
+                    fondo = fondoPdf,
+                    archivoBgPdf = archivoBgPdf,
+                    archivoXoppReferencia = archivoXoppReferencia,
+                )
+                if (pdfFile != null) {
+                    val pdfTile = RenderizadorPdfDesktop.renderizarTeselaPdf(
+                        archivoPdf = pdfFile,
+                        pageNo = fondoPdf.pageNo,
+                        anchoPagXoppPt = pagina.width,
+                        altoPagXoppPt = pagina.height,
+                        leftPt = leftPt,
+                        topPt = topPt,
+                        anchoPx = anchoPx,
+                        altoPx = altoPx,
+                        pxPorPt = pxPorPt,
+                        modoNoche = clave.modoNoche,
+                    )
+                    if (pdfTile != null) {
+                        try {
+                            canvas.drawImage(pdfTile, 0f, 0f)
+                            fondoPdfDibujado = true
+                        } finally {
+                            pdfTile.close()
+                        }
+                    }
+                }
+            }
+
+            canvas.save()
+            canvas.scale(pxPorPt, pxPorPt)
+            canvas.translate(-leftPt, -topPt)
 
             when (val f = pagina.fondo) {
                 is FondoPagina.Solido -> RenderizadorFondoSkia.dibujarFondoSolido(
@@ -163,7 +227,7 @@ class CacheTeselasSkia(
                     modoNoche = clave.modoNoche,
                     pintarRellenoPapel = true,
                 )
-                else -> {
+                else -> if (!fondoPdfDibujado) {
                     org.jetbrains.skia.Paint().use { p ->
                         p.color = colorPapelVisual
                         canvas.drawRect(Rect.makeLTRB(leftPt, topPt, rightPt, bottomPt), p)

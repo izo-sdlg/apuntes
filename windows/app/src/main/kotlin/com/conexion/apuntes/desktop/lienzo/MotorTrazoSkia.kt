@@ -70,6 +70,17 @@ class TrazoHumedoActivo(
         numPuntos++
     }
 
+    /** Fija el trazo húmedo como una recta exacta de 2 puntos (trazado imantado a Regla o Escuadra). */
+    fun fijarLineaRecta(x0Pt: Float, y0Pt: Float, ancho0Pt: Float, x1Pt: Float, y1Pt: Float, ancho1Pt: Float) {
+        pts[0] = x0Pt
+        pts[1] = y0Pt
+        anchos[0] = ancho0Pt.coerceAtLeast(0.12f)
+        pts[2] = x1Pt
+        pts[3] = y1Pt
+        anchos[1] = ancho1Pt.coerceAtLeast(0.12f)
+        numPuntos = 2
+    }
+
     fun puntosCrudos(): FloatArray = pts.copyOf(numPuntos * 2)
     fun anchosCrudos(): FloatArray = anchos.copyOf(numPuntos)
 
@@ -346,6 +357,7 @@ object MotorTrazoSkia {
                 capStyle = humedo.capStyle,
                 rellenoAlpha = null,
                 modoNoche = modoNoche,
+                sobrePapelOscuro = recolorearTintaOscura,
             )
         }
     }
@@ -398,6 +410,7 @@ object MotorTrazoSkia {
                 capStyle = trazo.capStyle,
                 rellenoAlpha = trazo.rellenoAlpha,
                 modoNoche = modoNoche,
+                sobrePapelOscuro = recolorearTintaOscura,
             )
         }
     }
@@ -472,6 +485,7 @@ object MotorTrazoSkia {
         capStyle: EstiloExtremo,
         rellenoAlpha: Int?,
         modoNoche: Boolean,
+        sobrePapelOscuro: Boolean,
     ) {
         val n = muestras.cantidad
         if (n <= 0) return
@@ -510,13 +524,14 @@ object MotorTrazoSkia {
                 if (tool == HerramientaTrazo.HIGHLIGHTER) {
                     val alphaActual = (colorArgb ushr 24) and 0xFF
                     val rgb = colorArgb and 0x00FFFFFF
-                    val alphaFinal = if (modoNoche) {
+                    val usarSrcOverOscuro = modoNoche && sobrePapelOscuro
+                    val alphaFinal = if (usarSrcOverOscuro) {
                         min(alphaActual, 98).coerceAtLeast(64)
                     } else {
                         min(alphaActual, 130).coerceAtLeast(90)
                     }
                     paint.color = (alphaFinal shl 24) or rgb
-                    paint.blendMode = if (modoNoche) BlendMode.SRC_OVER else BlendMode.MULTIPLY
+                    paint.blendMode = if (usarSrcOverOscuro) BlendMode.SRC_OVER else BlendMode.MULTIPLY
                 } else {
                     paint.color = colorArgb
                 }

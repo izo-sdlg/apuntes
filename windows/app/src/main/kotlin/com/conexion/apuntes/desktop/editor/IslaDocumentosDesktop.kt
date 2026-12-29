@@ -83,8 +83,10 @@ fun IslasSuperioresDesktop(
     onAlternarUltimaPestana: () -> Unit,
     onCerrarPestana: (Int) -> Unit,
     onRenombrarActivo: (String) -> Unit,
+    onVolverBiblioteca: () -> Unit,
     onNuevoCuaderno: () -> Unit,
     onAbrirXopp: () -> Unit,
+    onImportarPdf: () -> Unit,
     onGuardarXopp: () -> Unit,
     onGuardarComoXopp: () -> Unit,
     onExportarPdf: () -> Unit,
@@ -113,9 +115,9 @@ fun IslasSuperioresDesktop(
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             BotonIslaCircular(
-                icono = IconosPapelCalmo.Plus,
+                icono = IconosPapelCalmo.Back,
                 tint = c.ink,
-                onClick = onNuevoCuaderno,
+                onClick = onVolverBiblioteca,
             )
             DivisorIsla()
             Row(
@@ -216,7 +218,8 @@ fun IslasSuperioresDesktop(
                                 )
                                 TextoCalmo(
                                     texto = "pág. ${tab.paginaActual + 1}/${tab.totalPaginas}" +
-                                        if (tab.cambiosSinGuardar) " · editado" else "",
+                                        (if (tab.esPdf) " · PDF" else "") +
+                                        (if (tab.cambiosSinGuardar) " · editado" else ""),
                                     estilo = TipografiaPapelCalmo.badge10(c.muted),
                                     maxLines = 1,
                                 )
@@ -321,6 +324,10 @@ fun IslasSuperioresDesktop(
                     BotonMenuPlano("Abrir .xopp", c.ink, Modifier.weight(1f)) {
                         onAlternarPopover(PopoverEditorDesktop.DOCUMENTOS)
                         onAbrirXopp()
+                    }
+                    BotonMenuPlano("Importar PDF", c.accent, Modifier.weight(1f)) {
+                        onAlternarPopover(PopoverEditorDesktop.DOCUMENTOS)
+                        onImportarPdf()
                     }
                 }
                 Row(

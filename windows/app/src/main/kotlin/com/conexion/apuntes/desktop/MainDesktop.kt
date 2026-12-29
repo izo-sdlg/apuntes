@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -22,14 +23,19 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.conexion.apuntes.desktop.biblioteca.BibliotecaDesktopViewModel
+import com.conexion.apuntes.desktop.biblioteca.PantallaBibliotecaDesktop
 import com.conexion.apuntes.desktop.datos.PreferenciasDesktop
 import com.conexion.apuntes.desktop.editor.EditorDesktopViewModel
 import com.conexion.apuntes.desktop.editor.HerramientaEditorDesktop
 import com.conexion.apuntes.desktop.editor.PantallaEditorDesktop
+import com.conexion.apuntes.desktop.editor.PopoverEditorDesktop
+import com.conexion.apuntes.desktop.entrada.AccionPunteroWin
 import com.conexion.apuntes.desktop.entrada.AcumuladorDiagnosticoLapiz
 import com.conexion.apuntes.desktop.entrada.DetectorModoDispositivo
 import com.conexion.apuntes.desktop.entrada.PantallaDiagnosticoLapizWindows
 import com.conexion.apuntes.desktop.entrada.PuenteWinInk
+import com.conexion.apuntes.desktop.entrada.TipoPunteroWin
 import com.conexion.apuntes.desktop.tema.IconoVentanaPapelCalmo
 import com.conexion.apuntes.desktop.tema.TemaPapelCalmo
 import com.conexion.apuntes.documento.CodecXopp
@@ -42,6 +48,7 @@ import com.conexion.apuntes.documento.HerramientaTrazo
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import java.awt.Dimension
 import java.awt.FileDialog
@@ -147,6 +154,12 @@ internal fun crearDocumentoPruebaNucleo(): Pair<Documento, Int> {
     return recargado to bytes.size
 }
 
+private enum class PantallaActivaDesktop {
+    BIBLIOTECA,
+    EDITOR,
+    DIAGNOSTICO,
+}
+
 fun main(args: Array<String>) {
     val smokeMs = args.firstOrNull { it.startsWith("--smoke-test-ms=") }
         ?.substringAfter("=")
@@ -155,13 +168,19 @@ fun main(args: Array<String>) {
         ?.substringAfter("=")
         ?.takeIf { it.isNotBlank() }
         ?.let { File(it) }
-    val vistaInicial = args.firstOrNull { it.startsWith("--vista=") }
-        ?.substringAfter("=")
-        ?.lowercase()
-        ?: "editor"
-    val archivoInicial = args.firstOrNull { !it.startsWith("--") && it.endsWith(".xopp", ignoreCase = true) }
+    val archivoInicial = args.firstOrNull {
+        !it.startsWith("--") && (it.endsWith(".xopp", ignoreCase = true) || it.endsWith(".pdf", ignoreCase = true))
+    }
         ?.let { File(it) }
         ?.takeIf { it.isFile }
+    val vistaInicialArg = args.firstOrNull { it.startsWith("--vista=") }
+        ?.substringAfter("=")
+        ?.lowercase()
+    val pantallaInicial = when {
+        vistaInicialArg == "diagnostico" -> PantallaActivaDesktop.DIAGNOSTICO
+        vistaInicialArg == "editor" || archivoInicial != null -> PantallaActivaDesktop.EDITOR
+        else -> PantallaActivaDesktop.BIBLIOTECA
+    }
 
     application {
         val dirDatosApp = remember { EditorDesktopViewModel.directorioDatosPorDefecto() }
@@ -173,7 +192,12 @@ fun main(args: Array<String>) {
             position = WindowPosition(Alignment.Center),
         )
         var esOscuro by remember { mutableStateOf(prefsIniciales.modoNoche) }
-        var mostrarDiagnostico by remember { mutableStateOf(vistaInicial == "diagnostico") }
+        var pantallaActiva by remember { mutableStateOf(pantallaInicial) }
+        var haAbiertoEditor by remember { mutableStateOf(pantallaInicial == PantallaActivaDesktop.EDITOR) }
+        var tickAbrirNuevoCuaderno by remember { mutableStateOf(0) }
+        val searchFocusRequester = remember { FocusRequester() }
+        val canalScrollBiblioteca = remember { Channel<Pair<Float, Float>>(capacity = Channel.UNLIMITED) }
+        var ultimoScrollTactilBibliotecaMs by remember { mutableStateOf(0L) }
 
         val puenteWinInk = remember { PuenteWinInk() }
         val detectorModo = remember {
@@ -199,6 +223,12 @@ fun main(args: Array<String>) {
         var ultimaCarpetaImagen by remember {
             mutableStateOf<File?>(prefsIniciales.ultimaCarpetaImagen?.let(::File)?.takeIf { it.isDirectory })
         }
+        var ultimaCarpetaPdf by remember {
+            mutableStateOf<File?>(
+                archivoInicial?.takeIf { it.name.endsWith(".pdf", ignoreCase = true) }?.parentFile
+                    ?: prefsIniciales.ultimaCarpetaPdf?.let(::File)?.takeIf { it.isDirectory },
+            )
+        }
 
         val editorVm = remember {
             EditorDesktopViewModel(
@@ -211,7 +241,25 @@ fun main(args: Array<String>) {
                     umbralPuntaQuietaMs = prefsIniciales.umbralPuntaQuietaMs,
                 )
                 vm.actualizarModoNoche(prefsIniciales.modoNoche)
-                if (archivoInicial != null) vm.abrirArchivoXopp(archivoInicial)
+                if (archivoInicial != null) {
+                    if (archivoInicial.name.endsWith(".pdf", ignoreCase = true)) {
+                        vm.importarPdfParaAnotar(archivoInicial)
+                    } else {
+                        vm.abrirArchivoXopp(archivoInicial)
+                    }
+                }
+            }
+        }
+        val bibliotecaVm = remember {
+            BibliotecaDesktopViewModel(
+                directorioDatosApp = dirDatosApp,
+                onArchivoRemotoActualizado = { archivo, sha ->
+                    SwingUtilities.invokeLater {
+                        editorVm.manejarCambioRemotoDrive(archivo, sha)
+                    }
+                },
+            ).also { bvm ->
+                editorVm.vincularVigilanteDrive(bvm.vigilanteDrive)
             }
         }
         val uiEditor by editorVm.ui.collectAsState()
@@ -226,6 +274,7 @@ fun main(args: Array<String>) {
             uiEditor.umbralPuntaQuietaMs,
             ultimaCarpetaXopp,
             ultimaCarpetaImagen,
+            ultimaCarpetaPdf,
         ) {
             if (smokeMs == null) {
                 PreferenciasDesktop.guardar(
@@ -236,6 +285,7 @@ fun main(args: Array<String>) {
                         umbralPuntaQuietaMs = uiEditor.umbralPuntaQuietaMs,
                         ultimaCarpetaXopp = ultimaCarpetaXopp?.absolutePath,
                         ultimaCarpetaImagen = ultimaCarpetaImagen?.absolutePath,
+                        ultimaCarpetaPdf = ultimaCarpetaPdf?.absolutePath,
                     ),
                 )
             }
@@ -306,35 +356,79 @@ fun main(args: Array<String>) {
         }
 
         fun abrirDialogoXopp(padre: Frame) {
-            val carpeta = ultimaCarpetaXopp ?: editorVm.pestanaActiva.archivoDestino?.parentFile
+            val carpeta = ultimaCarpetaXopp
+                ?: editorVm.pestanaActiva.archivoDestino?.parentFile
+                ?: bibliotecaVm.config.apuntes
             ejecutarDialogoArchivo(
                 padre = padre,
                 esGuardar = false,
-                titulo = "Abrir cuaderno Xournal++ (.xopp)",
+                titulo = "Abrir cuaderno (.xopp) o importar PDF",
                 nombreSugerido = null,
                 carpetaInicial = carpeta,
-                etiquetaFiltro = "Cuadernos Xournal++ (*.xopp)",
-                patronFiltro = "*.xopp",
-                extensionDefecto = "xopp",
+                etiquetaFiltro = "Cuadernos y PDFs (*.xopp;*.pdf)|Cuadernos Xournal++ (*.xopp)|Documentos PDF (*.pdf)",
+                patronFiltro = "*.xopp;*.pdf|*.xopp|*.pdf",
+                extensionDefecto = "xopp|xopp|pdf",
             ) { archivo ->
-                ultimaCarpetaXopp = archivo.parentFile
-                editorVm.abrirArchivoXopp(archivo)
+                if (archivo.name.endsWith(".pdf", ignoreCase = true)) {
+                    ultimaCarpetaPdf = archivo.parentFile
+                    editorVm.importarPdfParaAnotar(archivo)
+                } else {
+                    ultimaCarpetaXopp = archivo.parentFile
+                    editorVm.abrirArchivoXopp(archivo)
+                }
+                haAbiertoEditor = true
+                pantallaActiva = PantallaActivaDesktop.EDITOR
+            }
+        }
+
+        fun abrirDialogoImportarPdf(padre: Frame, materiaBiblioteca: String? = null, tituloOpcional: String? = null) {
+            val carpeta = ultimaCarpetaPdf ?: ultimaCarpetaXopp ?: bibliotecaVm.config.apuntes
+            ejecutarDialogoArchivo(
+                padre = padre,
+                esGuardar = false,
+                titulo = "Importar PDF para anotar",
+                nombreSugerido = null,
+                carpetaInicial = carpeta,
+                etiquetaFiltro = "Documentos PDF (*.pdf)",
+                patronFiltro = "*.pdf",
+                extensionDefecto = "pdf",
+            ) { archivo ->
+                ultimaCarpetaPdf = archivo.parentFile
+                if (materiaBiblioteca != null) {
+                    val creado = bibliotecaVm.importarPdfEnBiblioteca(archivo, materiaBiblioteca, tituloOpcional)
+                    if (creado != null) {
+                        editorVm.abrirArchivoXopp(creado)
+                    } else {
+                        editorVm.importarPdfParaAnotar(archivo, materiaCorta = materiaBiblioteca)
+                    }
+                } else {
+                    editorVm.importarPdfParaAnotar(archivo)
+                }
+                haAbiertoEditor = true
+                pantallaActiva = PantallaActivaDesktop.EDITOR
             }
         }
 
         fun guardarDialogoXopp(padre: Frame, forzarDialogo: Boolean, preferirPdf: Boolean = false) {
             if (!forzarDialogo && !preferirPdf && editorVm.pestanaActiva.archivoDestino != null) {
                 editorVm.guardarCuadernoActual()
+                bibliotecaVm.refrescar()
                 return
             }
             val baseLimpia = editorVm.pestanaActiva.documento.titulo
                 .replace(Regex("[<>:\"/\\\\|?*]"), "_")
+                .removeSuffix(".xopp.bg.pdf")
+                .removeSuffix(".xopp.bg")
+                .removeSuffix(".bg.pdf")
                 .removeSuffix(".xopp")
                 .removeSuffix(".pdf")
                 .ifBlank { "apunte" }
             val extInicial = if (preferirPdf) "pdf" else "xopp"
             val nombre = "$baseLimpia.$extInicial"
-            val carpeta = editorVm.pestanaActiva.archivoDestino?.parentFile ?: ultimaCarpetaXopp
+            val carpeta = editorVm.pestanaActiva.archivoDestino?.parentFile
+                ?: editorVm.pestanaActiva.carpetaSugeridaGuardar
+                ?: ultimaCarpetaXopp
+                ?: bibliotecaVm.config.apuntes
             ejecutarDialogoArchivo(
                 padre = padre,
                 esGuardar = true,
@@ -352,6 +446,7 @@ fun main(args: Array<String>) {
                 } else {
                     editorVm.guardarCuadernoActual(archivo)
                 }
+                bibliotecaVm.refrescar()
             }
         }
 
@@ -372,24 +467,82 @@ fun main(args: Array<String>) {
             }
         }
 
-        val tituloVentana = if (mostrarDiagnostico) {
-            "Apuntes — Diagnóstico Windows Ink"
-        } else {
-            val sufijoEditado = if (uiEditor.cambiosSinGuardar) " •" else ""
-            "${uiEditor.tituloActivo}$sufijoEditado — Apuntes"
+        val tituloVentana = when (pantallaActiva) {
+            PantallaActivaDesktop.DIAGNOSTICO -> "Apuntes — Diagnóstico Windows Ink"
+            PantallaActivaDesktop.BIBLIOTECA -> "Apuntes — Biblioteca"
+            PantallaActivaDesktop.EDITOR -> {
+                val sufijoEditado = if (uiEditor.cambiosSinGuardar) " •" else ""
+                "${uiEditor.tituloActivo}$sufijoEditado — Apuntes"
+            }
         }
 
         Window(
             onCloseRequest = {
                 puenteWinInk.desinstalar()
                 editorVm.guardarEstadoAlCerrar()
+                bibliotecaVm.close()
                 exitApplication()
             },
             title = tituloVentana,
             icon = IconoVentanaPapelCalmo,
             state = windowState,
             onKeyEvent = { ev ->
-                if (mostrarDiagnostico) return@Window false
+                if (pantallaActiva == PantallaActivaDesktop.DIAGNOSTICO) return@Window false
+                if (pantallaActiva == PantallaActivaDesktop.BIBLIOTECA) {
+                    if (ev.type != KeyEventType.KeyDown) return@Window false
+                    return@Window when {
+                        ev.isCtrlPressed && ev.key == Key.F -> {
+                            try {
+                                searchFocusRequester.requestFocus()
+                            } catch (_: Throwable) {
+                            }
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.N -> {
+                            tickAbrirNuevoCuaderno++
+                            true
+                        }
+                        ev.isCtrlPressed && ev.isShiftPressed && ev.key == Key.O -> {
+                            ventanaAwt?.let {
+                                abrirDialogoImportarPdf(it, materiaBiblioteca = bibliotecaVm.ui.value.materiaSeleccionada)
+                            }
+                            true
+                        }
+                        ev.isCtrlPressed && ev.key == Key.O -> {
+                            ventanaAwt?.let { abrirDialogoXopp(it) }
+                            true
+                        }
+                        ev.key == Key.F5 -> {
+                            bibliotecaVm.reescanearAhora()
+                            true
+                        }
+                        ev.key == Key.PageDown -> {
+                            canalScrollBiblioteca.trySend(-1f to 420f)
+                            true
+                        }
+                        ev.key == Key.PageUp -> {
+                            canalScrollBiblioteca.trySend(-1f to -420f)
+                            true
+                        }
+                        ev.key == Key.DirectionDown -> {
+                            canalScrollBiblioteca.trySend(-1f to 110f)
+                            true
+                        }
+                        ev.key == Key.DirectionUp -> {
+                            canalScrollBiblioteca.trySend(-1f to -110f)
+                            true
+                        }
+                        ev.key == Key.F11 -> {
+                            windowState.placement = if (windowState.placement == WindowPlacement.Fullscreen) {
+                                WindowPlacement.Floating
+                            } else {
+                                WindowPlacement.Fullscreen
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 val permiteSimple = editorVm.puedeUsarAtajosTeclaSimple()
                 if (ev.key == Key.Spacebar && permiteSimple) {
                     editorVm.actualizarEspacioPan(ev.type == KeyEventType.KeyDown)
@@ -409,6 +562,9 @@ fun main(args: Array<String>) {
                     }
                     ev.isCtrlPressed && ev.key == Key.S -> {
                         ventanaAwt?.let { guardarDialogoXopp(it, forzarDialogo = ev.isShiftPressed) }; true
+                    }
+                    ev.isCtrlPressed && ev.isShiftPressed && ev.key == Key.O -> {
+                        ventanaAwt?.let { abrirDialogoImportarPdf(it) }; true
                     }
                     ev.isCtrlPressed && ev.key == Key.O -> {
                         ventanaAwt?.let { abrirDialogoXopp(it) }; true
@@ -445,6 +601,9 @@ fun main(args: Array<String>) {
                     }
                     permiteSimple && !ev.isCtrlPressed && ev.key == Key.H -> {
                         editorVm.seleccionarHerramienta(HerramientaEditorDesktop.MANO); true
+                    }
+                    permiteSimple && !ev.isCtrlPressed && ev.key == Key.R -> {
+                        editorVm.alternarPopover(PopoverEditorDesktop.REGLAS); true
                     }
                     permiteSimple && !ev.isCtrlPressed && ev.key == Key.PageDown -> {
                         editorVm.alPanear(0f, -editorVm.viewportAltoPx * 0.75f); true
@@ -523,9 +682,34 @@ fun main(args: Array<String>) {
                                     for (f in files) {
                                         val low = f.name.lowercase()
                                         when {
-                                            low.endsWith(".xopp") -> editorVm.abrirArchivoXopp(f)
-                                            low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") ->
+                                            low.endsWith(".xopp") -> {
+                                                editorVm.abrirArchivoXopp(f)
+                                                haAbiertoEditor = true
+                                                pantallaActiva = PantallaActivaDesktop.EDITOR
+                                            }
+                                            low.endsWith(".pdf") -> {
+                                                ultimaCarpetaPdf = f.parentFile
+                                                if (pantallaActiva == PantallaActivaDesktop.BIBLIOTECA) {
+                                                    val creado = bibliotecaVm.importarPdfEnBiblioteca(
+                                                        f,
+                                                        bibliotecaVm.ui.value.materiaSeleccionada,
+                                                    )
+                                                    if (creado != null) {
+                                                        editorVm.abrirArchivoXopp(creado)
+                                                    } else {
+                                                        editorVm.importarPdfParaAnotar(f)
+                                                    }
+                                                } else {
+                                                    editorVm.importarPdfParaAnotar(f)
+                                                }
+                                                haAbiertoEditor = true
+                                                pantallaActiva = PantallaActivaDesktop.EDITOR
+                                            }
+                                            low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") -> {
+                                                haAbiertoEditor = true
+                                                pantallaActiva = PantallaActivaDesktop.EDITOR
                                                 editorVm.insertarImagenDesdeArchivo(f)
+                                            }
                                         }
                                     }
                                 }
@@ -564,6 +748,9 @@ fun main(args: Array<String>) {
                 var ultimoCheckDesyncMs = 0L
                 var ultimoResyncMs = 0L
                 var cuentaDesync = 0
+                var dedoScrollId = -1
+                var dedoScrollPrevY = 0f
+                var dedoScrollAcumPx = 0f
                 while (true) {
                     val ahoraNs = withFrameNanos { it }
                     val dtSeg = ((ahoraNs - framePrevNs).coerceAtLeast(1_000_000L) / 1_000_000_000.0).toFloat()
@@ -604,67 +791,164 @@ fun main(args: Array<String>) {
                     }
 
                     val lote = puenteWinInk.drenarEventos()
-                    if (mostrarDiagnostico) {
-                        if (lote.isNotEmpty()) {
-                            acumuladorDiagnostico.procesarLote(lote)
-                            tickRender++
+                    when (pantallaActiva) {
+                        PantallaActivaDesktop.DIAGNOSTICO -> {
+                            if (lote.isNotEmpty()) {
+                                acumuladorDiagnostico.procesarLote(lote)
+                                tickRender++
+                            }
                         }
-                    } else {
-                        // Reloj monotónico unificado con ev.tiempoMs (GetTickCount64) -> «Punta quieta» exacto
-                        editorVm.procesarEventosWinInk(lote, ahoraTickMs, dtSeg)
+                        PantallaActivaDesktop.EDITOR -> {
+                            // Reloj monotónico unificado con ev.tiempoMs (GetTickCount64) -> «Punta quieta» exacto
+                            editorVm.procesarEventosWinInk(lote, ahoraTickMs, dtSeg)
+                        }
+                        PantallaActivaDesktop.BIBLIOTECA -> {
+                            // Desplazamiento táctil nativo de 1 dedo (PT_TOUCH) sobre la Biblioteca en 2-en-1
+                            for (ev in lote) {
+                                if (ev.tipo != TipoPunteroWin.TOUCH) continue
+                                when (ev.accion) {
+                                    AccionPunteroWin.DOWN -> {
+                                        if (dedoScrollId == -1) {
+                                            dedoScrollId = ev.pointerId
+                                            dedoScrollPrevY = ev.yPx
+                                            dedoScrollAcumPx = 0f
+                                        }
+                                    }
+                                    AccionPunteroWin.MOVE -> {
+                                        if (ev.pointerId == dedoScrollId) {
+                                            val dy = ev.yPx - dedoScrollPrevY
+                                            dedoScrollPrevY = ev.yPx
+                                            dedoScrollAcumPx += kotlin.math.abs(dy)
+                                            if (dedoScrollAcumPx > 8f && kotlin.math.abs(dy) > 0.25f) {
+                                                canalScrollBiblioteca.trySend(ev.xPx to -dy)
+                                                ultimoScrollTactilBibliotecaMs = System.currentTimeMillis()
+                                            }
+                                        }
+                                    }
+                                    AccionPunteroWin.UP, AccionPunteroWin.CANCEL -> {
+                                        if (ev.pointerId == dedoScrollId) {
+                                            dedoScrollId = -1
+                                            dedoScrollAcumPx = 0f
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             if (smokeMs != null) {
                 LaunchedEffect(Unit) {
-                    delay((smokeMs / 2L).coerceAtLeast(800L))
+                    val prefijo = when (pantallaActiva) {
+                        PantallaActivaDesktop.BIBLIOTECA -> "w4_biblioteca"
+                        PantallaActivaDesktop.EDITOR -> "w4_editor"
+                        PantallaActivaDesktop.DIAGNOSTICO -> "w4_diag"
+                    }
+                    delay((smokeMs / 2L).coerceAtLeast(1000L))
                     if (capturaDir != null) {
-                        capturarVentana(window, File(capturaDir, "w3_editor_dia.png"))
+                        capturarVentana(window, File(capturaDir, "${prefijo}_dia.png"))
                     }
                     esOscuro = true
-                    delay((smokeMs / 2L).coerceAtLeast(800L))
+                    delay((smokeMs / 2L).coerceAtLeast(1000L))
                     if (capturaDir != null) {
-                        capturarVentana(window, File(capturaDir, "w3_editor_noche.png"))
+                        capturarVentana(window, File(capturaDir, "${prefijo}_noche.png"))
                     }
                     puenteWinInk.desinstalar()
                     editorVm.guardarEstadoAlCerrar()
+                    bibliotecaVm.close()
                     exitApplication()
                 }
             }
 
             TemaPapelCalmo(oscuro = esOscuro) {
-                if (mostrarDiagnostico) {
-                    PantallaDiagnosticoLapizWindows(
-                        acumulador = acumuladorDiagnostico,
-                        tickRender = tickRender,
-                        estadoCarga = puenteWinInk.estadoCarga,
-                        hookInstalado = hookInstalado,
-                        dpiVentana = dpiVentana,
-                        estadoModo = estadoModo,
-                        esOscuro = esOscuro,
-                        onCambiarPreferenciaModo = { detectorModo.cambiarPreferencia(it) },
-                        onAlternarTema = { esOscuro = !esOscuro },
-                        onCambiarAVistaW1 = { mostrarDiagnostico = false },
-                        onLimpiar = {
-                            acumuladorDiagnostico.limpiar()
-                            tickRender++
-                        },
-                    )
-                } else {
-                    PantallaEditorDesktop(
-                        vm = editorVm,
-                        escalaDpi = (dpiVentana / 96f).coerceIn(0.75f, 4f),
-                        estadoModo = estadoModo,
-                        esOscuro = esOscuro,
-                        onCambiarModo = { detectorModo.cambiarPreferencia(it) },
-                        onAlternarTema = { esOscuro = !esOscuro },
-                        onAbrirDialogoXopp = { abrirDialogoXopp(window) },
-                        onGuardarDialogoXopp = { forzar -> guardarDialogoXopp(window, forzar) },
-                        onExportarPdfDialogo = { guardarDialogoXopp(window, forzarDialogo = true, preferirPdf = true) },
-                        onInsertarImagenDialogo = { abrirDialogoImagen(window) },
-                        onAbrirDiagnostico = { mostrarDiagnostico = true },
-                    )
+                when (pantallaActiva) {
+                    PantallaActivaDesktop.DIAGNOSTICO -> {
+                        PantallaDiagnosticoLapizWindows(
+                            acumulador = acumuladorDiagnostico,
+                            tickRender = tickRender,
+                            estadoCarga = puenteWinInk.estadoCarga,
+                            hookInstalado = hookInstalado,
+                            dpiVentana = dpiVentana,
+                            estadoModo = estadoModo,
+                            esOscuro = esOscuro,
+                            onCambiarPreferenciaModo = { detectorModo.cambiarPreferencia(it) },
+                            onAlternarTema = { esOscuro = !esOscuro },
+                            onCambiarAVistaW1 = { pantallaActiva = PantallaActivaDesktop.EDITOR },
+                            onLimpiar = {
+                                acumuladorDiagnostico.limpiar()
+                                tickRender++
+                            },
+                        )
+                    }
+
+                    PantallaActivaDesktop.BIBLIOTECA -> {
+                        PantallaBibliotecaDesktop(
+                            vm = bibliotecaVm,
+                            esOscuro = esOscuro,
+                            tituloCuadernoEnEditor = if (haAbiertoEditor) uiEditor.tituloActivo else null,
+                            searchFocusRequester = searchFocusRequester,
+                            tickAbrirNuevoCuaderno = tickAbrirNuevoCuaderno,
+                            canalScrollBiblioteca = canalScrollBiblioteca,
+                            onAlternarTema = { esOscuro = !esOscuro },
+                            onAbrirCuaderno = { cuaderno ->
+                                if (System.currentTimeMillis() - ultimoScrollTactilBibliotecaMs < 220L) {
+                                    return@PantallaBibliotecaDesktop
+                                }
+                                if (cuaderno.esPdfSolo) {
+                                    editorVm.importarPdfParaAnotar(
+                                        archivoPdf = cuaderno.archivo,
+                                        materiaCorta = cuaderno.materia,
+                                        marcarEditado = false,
+                                    )
+                                } else {
+                                    editorVm.abrirArchivoXopp(
+                                        archivo = cuaderno.archivo,
+                                        materiaDefecto = cuaderno.materia,
+                                    )
+                                }
+                                haAbiertoEditor = true
+                                pantallaActiva = PantallaActivaDesktop.EDITOR
+                            },
+                            onAbrirArchivoCreado = { archivo ->
+                                editorVm.abrirArchivoXopp(archivo)
+                                haAbiertoEditor = true
+                                pantallaActiva = PantallaActivaDesktop.EDITOR
+                            },
+                            onSolicitarImportarPdf = { materiaDest, tituloOpc ->
+                                abrirDialogoImportarPdf(window, materiaBiblioteca = materiaDest, tituloOpcional = tituloOpc)
+                            },
+                            onVolverAlEditor = {
+                                haAbiertoEditor = true
+                                pantallaActiva = PantallaActivaDesktop.EDITOR
+                            },
+                        )
+                    }
+
+                    PantallaActivaDesktop.EDITOR -> {
+                        PantallaEditorDesktop(
+                            vm = editorVm,
+                            escalaDpi = (dpiVentana / 96f).coerceIn(0.75f, 4f),
+                            estadoModo = estadoModo,
+                            esOscuro = esOscuro,
+                            onCambiarModo = { detectorModo.cambiarPreferencia(it) },
+                            onAlternarTema = { esOscuro = !esOscuro },
+                            onVolverBiblioteca = {
+                                if (editorVm.pestanaActiva.archivoDestino != null && editorVm.pestanaActiva.cambiosSinGuardar) {
+                                    editorVm.guardarCuadernoActual()
+                                }
+                                bibliotecaVm.refrescar()
+                                pantallaActiva = PantallaActivaDesktop.BIBLIOTECA
+                            },
+                            onAbrirDialogoXopp = { abrirDialogoXopp(window) },
+                            onImportarPdfDialogo = { abrirDialogoImportarPdf(window) },
+                            onGuardarDialogoXopp = { forzar -> guardarDialogoXopp(window, forzar) },
+                            onExportarPdfDialogo = { guardarDialogoXopp(window, forzarDialogo = true, preferirPdf = true) },
+                            onInsertarImagenDialogo = { abrirDialogoImagen(window) },
+                            onAbrirDiagnostico = { pantallaActiva = PantallaActivaDesktop.DIAGNOSTICO },
+                        )
+                    }
                 }
             }
         }

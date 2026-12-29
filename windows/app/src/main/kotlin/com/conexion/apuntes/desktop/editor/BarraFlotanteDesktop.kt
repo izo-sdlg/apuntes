@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico
 import com.conexion.apuntes.desktop.lienzo.PlantillaFondoPreset
 import com.conexion.apuntes.desktop.lienzo.RenderizadorFondoSkia
 import com.conexion.apuntes.desktop.tema.IconoCalmo
@@ -83,6 +84,9 @@ fun BarraFlotanteDesktop(
     onCambiarColorResaltador: (Int) -> Unit,
     onCambiarModoBorrador: (ModoBorradorDesktop) -> Unit,
     onCambiarGrosorBorrador: (Float) -> Unit,
+    onSeleccionarInstrumento: (InstrumentoGeometrico) -> Unit,
+    onAlternarImanCuadricula: () -> Unit,
+    onAlternarImanAngulos: () -> Unit,
     onAgregarPagina: (alFinal: Boolean, antes: Boolean) -> Unit,
     onDuplicarPagina: () -> Unit,
     onEliminarPagina: () -> Unit,
@@ -96,6 +100,7 @@ fun BarraFlotanteDesktop(
     onInsertarImagenArchivo: () -> Unit,
     onPegarImagenPortapapeles: () -> Unit,
     onAbrirXopp: () -> Unit,
+    onImportarPdf: () -> Unit,
     onGuardarXopp: () -> Unit,
     onExportarPdf: () -> Unit,
     onAbrirDiagnostico: () -> Unit,
@@ -142,12 +147,21 @@ fun BarraFlotanteDesktop(
                         .background(colorActual)
                         .border(0.5.dp, c.border, CircleShape),
                 )
+                if (ui.instrumentoActivo != InstrumentoGeometrico.NINGUNO) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(c.border),
+                    )
+                    IconoCalmo(icono = IconosPapelCalmo.Ruler, tint = c.accent, tamano = 18.dp)
+                }
             }
         }
 
         // Estado C — Cápsula Completa (`54dp` de altura)
         val barraEnPunta = !ui.barraFijada && ui.barraPosicionXPx != null && ui.barraPosicionYPx != null
-        val anchoBarraPx = with(density) { 470.dp.toPx() }
+        val anchoBarraPx = with(density) { 514.dp.toPx() }
         val altoBarraPx = with(density) { 54.dp.toPx() }
         val margenPx = with(density) { 18.dp.toPx() }
         val barraEnPuntaX = if (barraEnPunta) {
@@ -204,6 +218,11 @@ fun BarraFlotanteDesktop(
                     icono = IconosPapelCalmo.Hand,
                     activa = ui.herramienta == HerramientaEditorDesktop.MANO,
                     onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.MANO) },
+                )
+                BotonHerramienta(
+                    icono = IconosPapelCalmo.Ruler,
+                    activa = ui.instrumentoActivo != InstrumentoGeometrico.NINGUNO || ui.popoverAbierto == PopoverEditorDesktop.REGLAS,
+                    onClick = { onAlternarPopover(PopoverEditorDesktop.REGLAS) },
                 )
                 BotonHerramienta(
                     icono = IconosPapelCalmo.Plus,
@@ -466,6 +485,83 @@ fun BarraFlotanteDesktop(
             }
         }
 
+        // Popover Reglas directas 1:1 Xournal++ 1.3.8 (`312dp`, `radius = 20dp`, Apple Glass)
+        AnimatedVisibility(
+            visible = ui.popoverAbierto == PopoverEditorDesktop.REGLAS,
+            enter = menuIn(),
+            exit = menuOut(),
+            modifier = modPopoverAnclado(312f, 210f),
+        ) {
+            DisposableEffect(Unit) { onDispose { onRegistrarZonaUi("pop_herramienta", null) } }
+            Column(
+                modifier = Modifier
+                    .width(312.dp)
+                    .onGloballyPositioned { onRegistrarZonaUi("pop_herramienta", it.boundsInWindow()) }
+                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(20.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoCalmo("Reglas (Xournal++ 1.3.8)", TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.Medium))
+                    if (ui.instrumentoActivo != InstrumentoGeometrico.NINGUNO) {
+                        TextoCalmo(
+                            texto = "Quitar",
+                            estilo = TipografiaPapelCalmo.subtitulo11(c.accent, FontWeight.Medium),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onSeleccionarInstrumento(InstrumentoGeometrico.NINGUNO) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                // Rejilla 3 columnas (`radius = 14dp`): Regla · Escuadra · Compás
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val items = listOf(
+                        Triple(InstrumentoGeometrico.REGLA, IconosPapelCalmo.Ruler, "Regla"),
+                        Triple(InstrumentoGeometrico.ESCUADRA, IconosPapelCalmo.Setsquare, "Escuadra"),
+                        Triple(InstrumentoGeometrico.COMPAS, IconosPapelCalmo.Compass, "Compás"),
+                    )
+                    items.forEach { (inst, icono, label) ->
+                        val activo = ui.instrumentoActivo == inst
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (activo) c.accentSoft else c.rowHover)
+                                .clickable { onSeleccionarInstrumento(inst) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconoCalmo(icono = icono, tint = if (activo) c.accent else c.ink, tamano = 17.dp)
+                            TextoCalmo(
+                                texto = label,
+                                estilo = TipografiaPapelCalmo.subtitulo11(
+                                    color = if (activo) c.accent else c.ink,
+                                    peso = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilaInterruptorAppleDesktop("Imán a cuadrícula", ui.imanCuadricula, onAlternarImanCuadricula)
+                    FilaInterruptorAppleDesktop("Imán ángulos (15°)", ui.imanAngulos, onAlternarImanAngulos)
+                }
+            }
+        }
+
         // Popover Páginas y Plantillas (332dp)
         AnimatedVisibility(
             visible = ui.popoverAbierto == PopoverEditorDesktop.PAGINAS,
@@ -571,7 +667,11 @@ fun BarraFlotanteDesktop(
                     onPegarImagenPortapapeles()
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
-                FilaAccionPopover("Abrir archivo .xopp (Ctrl+O)") {
+                FilaAccionPopover("Importar PDF para anotar…") {
+                    onAlternarPopover(PopoverEditorDesktop.INSERTAR)
+                    onImportarPdf()
+                }
+                FilaAccionPopover("Abrir .xopp / PDF (Ctrl+O)") {
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onAbrirXopp()
                 }
@@ -652,6 +752,41 @@ private fun ChipSeleccion(
         contentAlignment = Alignment.Center,
     ) {
         TextoCalmo(texto, TipografiaPapelCalmo.badge10(fg, if (activo) FontWeight.SemiBold else FontWeight.Medium), maxLines = 1)
+    }
+}
+
+@Composable
+private fun FilaInterruptorAppleDesktop(
+    etiqueta: String,
+    activo: Boolean,
+    onToggle: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextoCalmo(etiqueta, TipografiaPapelCalmo.subtitulo11(c.ink))
+        Box(
+            modifier = Modifier
+                .size(width = 32.dp, height = 18.dp)
+                .clip(CircleShape)
+                .background(if (activo) c.accent else c.border)
+                .padding(2.dp),
+            contentAlignment = if (activo) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+            )
+        }
     }
 }
 

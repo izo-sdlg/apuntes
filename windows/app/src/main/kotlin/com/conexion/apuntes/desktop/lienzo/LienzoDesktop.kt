@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
+import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.desktop.editor.EstadoImagenSeleccionada
 import com.conexion.apuntes.desktop.tema.LocalPapelCalmo
 import com.conexion.apuntes.documento.Documento
@@ -19,6 +20,7 @@ import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.PathEffect
 import org.jetbrains.skia.RRect
 import org.jetbrains.skia.Rect
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
@@ -277,6 +279,9 @@ fun LienzoDesktop(
     obtenerTrazoHumedo: () -> TrazoHumedoActivo?,
     obtenerCursor: () -> EstadoCursorLienzo,
     obtenerImagenSeleccionada: () -> EstadoImagenSeleccionada? = { null },
+    motorInstrumentos: MotorInstrumentosDesktop? = null,
+    archivoBgPdf: File? = null,
+    archivoXoppReferencia: File? = null,
     modoNoche: Boolean,
     versionRenderState: State<Long>,
     modifier: Modifier = Modifier,
@@ -336,12 +341,25 @@ fun LienzoDesktop(
             // Fondo base inmediato mientras cargan teselas
             val colorPapelVisual = when (val f = pagina.fondo) {
                 is FondoPagina.Solido -> RenderizadorFondoSkia.resolverColorPapelVisual(f.colorArgb, modoNoche)
+                is FondoPagina.Pdf -> if (modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB else 0xFFFFFFFF.toInt()
                 else -> if (modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
             }
             Paint().use { pPapel ->
                 pPapel.mode = PaintMode.FILL
                 pPapel.color = colorPapelVisual
                 skia.drawRect(pageRectPx, pPapel)
+            }
+
+            val fondoPdfPagina = pagina.fondo as? FondoPagina.Pdf
+            val pdfFilePagina = if (fondoPdfPagina != null) {
+                RenderizadorPdfDesktop.resolverPdfParaFondo(fondoPdfPagina, archivoBgPdf, archivoXoppReferencia)
+            } else {
+                null
+            }
+            val previewPdfRapido = if (fondoPdfPagina != null && pdfFilePagina != null) {
+                RenderizadorPdfDesktop.obtenerPreviewRapidoCacheado(pdfFilePagina, fondoPdfPagina.pageNo, modoNoche)
+            } else {
+                null
             }
 
             // Teselas visibles de la página
@@ -373,7 +391,28 @@ fun LienzoDesktop(
                             skia.drawImageRect(tileImg, dst)
                         } else {
                             // Solicitar tesela en background y renderizar al vuelo (cero parpadeo en Undo/Redo/Zoom)
-                            cacheTeselas.solicitarAsync(clave, documento, indiceEspacial)
+                            cacheTeselas.solicitarAsync(
+                                clave = clave,
+                                documento = documento,
+                                indiceEspacial = indiceEspacial,
+                                archivoBgPdf = archivoBgPdf,
+                                archivoXoppReferencia = archivoXoppReferencia,
+                            )
+                            val dst = Rect.makeLTRB(
+                                (marco.leftPt + tLeftPt) * pxPorPt + camara.offsetXPx,
+                                (marco.topPt + tTopPt) * pxPorPt + camara.offsetYPx,
+                                (marco.leftPt + tRightPt) * pxPorPt + camara.offsetXPx,
+                                (marco.topPt + tBottomPt) * pxPorPt + camara.offsetYPx,
+                            )
+                            if (previewPdfRapido != null && !previewPdfRapido.isClosed && pagina.width > 1f && pagina.height > 1f) {
+                                val src = Rect.makeLTRB(
+                                    (tLeftPt / pagina.width) * previewPdfRapido.width,
+                                    (tTopPt / pagina.height) * previewPdfRapido.height,
+                                    (tRightPt / pagina.width) * previewPdfRapido.width,
+                                    (tBottomPt / pagina.height) * previewPdfRapido.height,
+                                )
+                                skia.drawImageRect(previewPdfRapido, src, dst)
+                            }
                             skia.save()
                             skia.translate(pLeftPx, pTopPx)
                             skia.scale(pxPorPt, pxPorPt)
@@ -479,6 +518,9 @@ fun LienzoDesktop(
                 }
             }
         }
+
+        // Instrumento geométrico directo (Regla / Escuadra / Compás) por encima de la hoja
+        motorInstrumentos?.dibujarEnSkia(skia, camara, modoNoche)
 
         // Cursor de precisión en hover / borrador
         if (cursor.visible) {

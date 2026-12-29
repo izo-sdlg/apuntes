@@ -15,6 +15,7 @@ data class PreferenciasDesktop(
     val umbralPuntaQuietaMs: Long = 460L,
     val ultimaCarpetaXopp: String? = null,
     val ultimaCarpetaImagen: String? = null,
+    val ultimaCarpetaPdf: String? = null,
 ) {
     companion object {
         private const val NOMBRE_ARCHIVO = "preferencias.properties"
@@ -32,6 +33,7 @@ data class PreferenciasDesktop(
                         .toLongOrNull()?.coerceIn(250L, 1200L) ?: 460L,
                     ultimaCarpetaXopp = props.getProperty("ultima_carpeta_xopp")?.takeIf { it.isNotBlank() },
                     ultimaCarpetaImagen = props.getProperty("ultima_carpeta_imagen")?.takeIf { it.isNotBlank() },
+                    ultimaCarpetaPdf = props.getProperty("ultima_carpeta_pdf")?.takeIf { it.isNotBlank() },
                 )
             } catch (_: Throwable) {
                 PreferenciasDesktop()
@@ -49,6 +51,7 @@ data class PreferenciasDesktop(
                     setProperty("umbral_punta_quieta_ms", prefs.umbralPuntaQuietaMs.toString())
                     prefs.ultimaCarpetaXopp?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_xopp", it) }
                     prefs.ultimaCarpetaImagen?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_imagen", it) }
+                    prefs.ultimaCarpetaPdf?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_pdf", it) }
                 }
                 FileOutputStream(tmp).use { props.store(it, "Apuntes Windows - Preferencias") }
                 if (archivo.exists()) archivo.delete()

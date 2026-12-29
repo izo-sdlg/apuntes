@@ -335,15 +335,16 @@ object ColoresMaterias {
     fun etiquetaCorta(nombreCompleto: String, corto: String): String {
         val k = corto.lowercase().ifEmpty { nombreCompleto.lowercase() }
         val nom = nombreCompleto.trim()
+        val nomLower = nom.lowercase()
         return when {
-            k == "todas" -> "Todas"
-            k == "sin clasificar" -> "Sin clasificar"
-            k == "calc" && (nom.isEmpty() || nom.equals("Cálculo II", ignoreCase = true) || nom.equals("Calculo II", ignoreCase = true)) -> "Cálculo II"
-            k == "discretas" && (nom.isEmpty() || nom.equals("Estructuras Discretas", ignoreCase = true)) -> "Discretas"
-            k == "estad" && (nom.isEmpty() || nom.startsWith("Estadística", ignoreCase = true) || nom.startsWith("Estadistica", ignoreCase = true)) -> "Estadística"
-            k == "arqui" && (nom.isEmpty() || nom.startsWith("Arquitectura", ignoreCase = true)) -> "Arquitectura"
-            k == "modelado" && (nom.isEmpty() || nom.startsWith("Modelamiento", ignoreCase = true)) -> "Modelado"
-            k == "sisorg" && (nom.isEmpty() || nom.startsWith("Sistemas Organizacionales", ignoreCase = true)) -> "Organizacionales"
+            k == "todas" || nomLower == "todas" -> "Todas"
+            k == "sin clasificar" || nomLower == "sin clasificar" -> "Sin clasificar"
+            (k == "calc" || nomLower == "cálculo ii" || nomLower == "calculo ii") -> "Cálculo II"
+            (k == "discretas" || nomLower == "estructuras discretas") -> "Discretas"
+            (k == "estad" || nomLower.startsWith("estadística") || nomLower.startsWith("estadistica")) -> "Estadística"
+            (k == "arqui" || nomLower.startsWith("arquitectura")) -> "Arquitectura"
+            (k == "modelado" || nomLower.startsWith("modelamiento")) -> "Modelado"
+            (k == "sisorg" || nomLower.startsWith("sistemas organizacionales")) -> "Organizacionales"
             else -> nom.ifBlank { corto }
         }
     }

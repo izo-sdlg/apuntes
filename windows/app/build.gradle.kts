@@ -30,6 +30,12 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.coroutines.swing)
 
+    // Renderizado nítido de PDFs de fondo y exportación PDF vectorial (AppendMode.APPEND)
+    implementation(libs.pdfbox)
+
+    // Índice local SQLite + FTS5 (en %LOCALAPPDATA%\Apuntes\indice.sqlite3, nunca en Drive)
+    implementation(libs.sqlite.jdbc)
+
     testImplementation(libs.junit)
 }
 
@@ -43,7 +49,7 @@ compose.desktop {
             packageVersion = "1.0.0"
             description = "Apuntes Papel Calmo para Windows (PC + 2-en-1)"
             vendor = "Apuntes"
-            modules("java.desktop", "java.logging", "java.xml", "jdk.unsupported")
+            modules("java.desktop", "java.logging", "java.sql", "java.xml", "jdk.unsupported")
         }
     }
 }

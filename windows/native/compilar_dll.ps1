@@ -58,7 +58,10 @@ $args = @(
     "-o", $outDll,
     "-luser32",
     "-lcomctl32",
-    "-lgdi32"
+    "-lgdi32",
+    "-lole32",
+    "-luuid",
+    "-lshell32"
 )
 
 Write-Host "Compilando $srcCpp -> $outDll"

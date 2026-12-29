@@ -20,9 +20,9 @@ google-services.json
 # ==============================================================================
 Notas/
 .miniaturas/
-Entrada/
-Clases/
-_Duplicados/
+/Entrada/
+/Clases/
+/_Duplicados/
 indice.sqlite3
 *.sqlite3
 *.sqlite3-*

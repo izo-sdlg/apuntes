@@ -25,6 +25,8 @@
 #endif
 
 #include <windows.h>
+#include <objbase.h>
+#include <shobjidl.h>
 #include <jni.h>
 #include <jawt.h>
 #include <jawt_md.h>
@@ -105,11 +107,166 @@ std::unordered_map<HWND, WNDPROC> g_origProcs;
 
 std::atomic<bool> g_cambioSlateMode{false};
 std::atomic<int32_t> g_ultimoSlateMode{-1};
+std::atomic<bool> g_cambioPantalla{false};
 
 // Carga dinámica de GetDpiForWindow para compatibilidad con todas las builds Win10/Win11
 using GetDpiForWindowFn = UINT (WINAPI*)(HWND);
 GetDpiForWindowFn g_getDpiForWindow = nullptr;
 std::atomic<bool> g_dpiFnResuelto{false};
+
+// Soporte nativo de tema oscuro Windows 10 1903+ / Windows 11 (uxtheme.dll + dwmapi.dll)
+using SetPreferredAppModeFn = int (WINAPI*)(int);
+using FlushMenuThemesFn = void (WINAPI*)();
+using DwmSetWindowAttributeFn = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+
+constexpr DWORD APUNTES_DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+constexpr DWORD APUNTES_DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+void aplicarModoOscuroUxtheme(int preferredAppMode) {
+    HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
+    if (!hUx) hUx = LoadLibraryW(L"uxtheme.dll");
+    if (!hUx) return;
+
+    auto setPreferred = reinterpret_cast<SetPreferredAppModeFn>(
+        reinterpret_cast<void*>(GetProcAddress(hUx, MAKEINTRESOURCEA(135))));
+    if (setPreferred) {
+        setPreferred(preferredAppMode); // 1 = AllowDark, 2 = ForceDark, 3 = ForceLight
+    }
+    auto flushMenus = reinterpret_cast<FlushMenuThemesFn>(
+        reinterpret_cast<void*>(GetProcAddress(hUx, MAKEINTRESOURCEA(136))));
+    if (flushMenus) {
+        flushMenus();
+    }
+}
+
+bool aplicarBarraTituloOscura(HWND hwnd, bool oscuro) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    HMODULE hDwm = GetModuleHandleW(L"dwmapi.dll");
+    if (!hDwm) hDwm = LoadLibraryW(L"dwmapi.dll");
+    if (!hDwm) return false;
+
+    auto setAttr = reinterpret_cast<DwmSetWindowAttributeFn>(
+        reinterpret_cast<void*>(GetProcAddress(hDwm, "DwmSetWindowAttribute")));
+    if (!setAttr) return false;
+
+    BOOL valor = oscuro ? TRUE : FALSE;
+    HRESULT hr = setAttr(hwnd, APUNTES_DWMWA_USE_IMMERSIVE_DARK_MODE, &valor, sizeof(valor));
+    if (FAILED(hr)) {
+        hr = setAttr(hwnd, APUNTES_DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, &valor, sizeof(valor));
+    }
+    return SUCCEEDED(hr);
+}
+
+// Normaliza pi.dwTime (32-bit GetTickCount) al mismo reloj monotónico 64-bit que GetTickCount64()
+int64_t normalizarTiempoMs(DWORD dwTime) {
+    const uint64_t ahora64 = GetTickCount64();
+    if (dwTime == 0) return static_cast<int64_t>(ahora64);
+    const uint32_t lowNow = static_cast<uint32_t>(ahora64 & 0xFFFFFFFFULL);
+    const int32_t diff = static_cast<int32_t>(dwTime - lowNow);
+    return static_cast<int64_t>(ahora64) + static_cast<int64_t>(diff);
+}
+
+std::wstring jstringToWstring(JNIEnv* env, jstring jstr) {
+    if (!jstr) return {};
+    const jchar* chars = env->GetStringChars(jstr, nullptr);
+    jsize len = env->GetStringLength(jstr);
+    std::wstring out;
+    if (chars && len > 0) {
+        out.assign(reinterpret_cast<const wchar_t*>(chars), static_cast<size_t>(len));
+    }
+    if (chars) env->ReleaseStringChars(jstr, chars);
+    return out;
+}
+
+std::vector<std::wstring> dividirPorPipe(const std::wstring& texto) {
+    std::vector<std::wstring> partes;
+    if (texto.empty()) return partes;
+    size_t ini = 0;
+    while (ini <= texto.size()) {
+        size_t pos = texto.find(L'|', ini);
+        if (pos == std::wstring::npos) {
+            partes.push_back(texto.substr(ini));
+            break;
+        }
+        partes.push_back(texto.substr(ini, pos - ini));
+        ini = pos + 1;
+    }
+    return partes;
+}
+
+// Listener COM para actualizar automáticamente la extensión (.xopp <-> .pdf) al cambiar "Tipo:" en Guardar
+class DialogTypeChangeEvents final : public IFileDialogEvents {
+public:
+    explicit DialogTypeChangeEvents(std::vector<std::wstring> extensiones)
+        : m_extensiones(std::move(extensiones)) {}
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_IFileDialogEvents) {
+            *ppv = static_cast<IFileDialogEvents*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    IFACEMETHODIMP_(ULONG) AddRef() override {
+        return static_cast<ULONG>(InterlockedIncrement(&m_ref));
+    }
+
+    IFACEMETHODIMP_(ULONG) Release() override {
+        ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
+        if (r == 0) delete this;
+        return r;
+    }
+
+    IFACEMETHODIMP OnFileOk(IFileDialog*) override { return S_OK; }
+    IFACEMETHODIMP OnFolderChanging(IFileDialog*, IShellItem*) override { return S_OK; }
+    IFACEMETHODIMP OnFolderChange(IFileDialog*) override { return S_OK; }
+    IFACEMETHODIMP OnSelectionChange(IFileDialog*) override { return S_OK; }
+    IFACEMETHODIMP OnShareViolation(IFileDialog*, IShellItem*, FDE_SHAREVIOLATION_RESPONSE*) override { return E_NOTIMPL; }
+
+    IFACEMETHODIMP OnTypeChange(IFileDialog* pfd) override {
+        if (!pfd || m_extensiones.empty()) return S_OK;
+        UINT idx = 0; // 1-based
+        if (SUCCEEDED(pfd->GetFileTypeIndex(&idx)) && idx >= 1 && idx <= m_extensiones.size()) {
+            const std::wstring& ext = m_extensiones[idx - 1];
+            pfd->SetDefaultExtension(ext.c_str());
+            if (!ext.empty()) {
+                PWSTR actual = nullptr;
+                if (SUCCEEDED(pfd->GetFileName(&actual)) && actual) {
+                    std::wstring nombre(actual);
+                    CoTaskMemFree(actual);
+                    const size_t dot = nombre.find_last_of(L'.');
+                    if (dot != std::wstring::npos && dot > 0) {
+                        const std::wstring extActual = nombre.substr(dot + 1);
+                        bool esConocida = false;
+                        for (const auto& cand : m_extensiones) {
+                            if (!cand.empty() && wcsicmp(extActual.c_str(), cand.c_str()) == 0) {
+                                esConocida = true;
+                                break;
+                            }
+                        }
+                        if (esConocida) {
+                            std::wstring nuevo = nombre.substr(0, dot + 1) + ext;
+                            if (nuevo != nombre) {
+                                pfd->SetFileName(nuevo.c_str());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return S_OK;
+    }
+
+    IFACEMETHODIMP OnOverwrite(IFileDialog*, IShellItem*, FDE_OVERWRITE_RESPONSE*) override { return E_NOTIMPL; }
+
+private:
+    LONG m_ref = 1;
+    std::vector<std::wstring> m_extensiones;
+};
 
 UINT obtenerDpiSeguro(HWND hwnd) {
     if (!g_dpiFnResuelto.load(std::memory_order_acquire)) {
@@ -271,9 +428,7 @@ void procesarMensajePen(HWND hwnd, UINT uMsg, UINT32 pointerId) {
                     ev.tiltY = (ppi.penMask & PEN_MASK_TILT_Y) ? static_cast<float>(ppi.tiltY) : 0.0f;
                 }
                 ev.flagsBool = f;
-                ev.tiempoMs = (pi.dwTime != 0)
-                    ? static_cast<int64_t>(pi.dwTime)
-                    : static_cast<int64_t>(GetTickCount64());
+                ev.tiempoMs = normalizarTiempoMs(pi.dwTime);
                 pushEvento(ev);
             }
             return;
@@ -318,9 +473,7 @@ void procesarMensajePen(HWND hwnd, UINT uMsg, UINT32 pointerId) {
         ev.tiltY = (ppi.penMask & PEN_MASK_TILT_Y) ? static_cast<float>(ppi.tiltY) : 0.0f;
     }
     ev.flagsBool = f;
-    ev.tiempoMs = (pi.dwTime != 0)
-        ? static_cast<int64_t>(pi.dwTime)
-        : static_cast<int64_t>(GetTickCount64());
+    ev.tiempoMs = normalizarTiempoMs(pi.dwTime);
     pushEvento(ev);
 }
 
@@ -353,9 +506,7 @@ void procesarMensajeTouch(HWND hwnd, UINT uMsg, UINT32 pointerId) {
             if (ev.contactoAltoPx < 0.0f) ev.contactoAltoPx = -ev.contactoAltoPx;
         }
         ev.flagsBool = f;
-        ev.tiempoMs = (pi.dwTime != 0)
-            ? static_cast<int64_t>(pi.dwTime)
-            : static_cast<int64_t>(GetTickCount64());
+        ev.tiempoMs = normalizarTiempoMs(pi.dwTime);
         pushEvento(ev);
     };
 
@@ -395,9 +546,7 @@ void procesarMensajeGenerico(HWND hwnd, UINT uMsg, UINT32 pointerId, POINTER_INP
     if (pi.pointerFlags & POINTER_FLAG_INCONTACT) f |= FLAG_EN_CONTACTO;
     if (pi.pointerFlags & POINTER_FLAG_SECONDBUTTON) f |= FLAG_BOTON_SECUNDARIO;
     ev.flagsBool = f;
-    ev.tiempoMs = (pi.dwTime != 0)
-        ? static_cast<int64_t>(pi.dwTime)
-        : static_cast<int64_t>(GetTickCount64());
+    ev.tiempoMs = normalizarTiempoMs(pi.dwTime);
     pushEvento(ev);
 }
 
@@ -451,6 +600,12 @@ LRESULT CALLBACK hookWndProc(
                     g_cambioSlateMode.store(true, std::memory_order_release);
                 }
             }
+            break;
+        }
+
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED: {
+            g_cambioPantalla.store(true, std::memory_order_release);
             break;
         }
 
@@ -609,7 +764,9 @@ Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_obtenerVersionNativa(
     JNIEnv* env,
     jobject /*thiz*/
 ) {
-    return env->NewStringUTF("apuntes_winink 1.0 (WM_POINTER + HIMETRIC + SlateMode)");
+    // Activar AllowDark lo antes posible para que los diálogos COM modernos respeten el tema oscuro de Windows 11
+    aplicarModoOscuroUxtheme(1);
+    return env->NewStringUTF("apuntes_winink 1.1 (WM_POINTER + HIMETRIC + SlateMode + IFileDialog)");
 }
 
 JNIEXPORT jlong JNICALL
@@ -746,6 +903,29 @@ Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_consumirCambioSlateMode(
     return g_cambioSlateMode.exchange(false, std::memory_order_acq_rel) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_consumirCambioPantalla(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    return g_cambioPantalla.exchange(false, std::memory_order_acq_rel) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_obtenerTamanoClienteEmpaquetado(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong hwndLong
+) {
+    HWND hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(hwndLong));
+    if (!hwnd || !IsWindow(hwnd)) return 0;
+    RECT rc{};
+    if (!GetClientRect(hwnd, &rc)) return 0;
+    const uint64_t w = static_cast<uint64_t>(rc.right > rc.left ? (rc.right - rc.left) : 0);
+    const uint64_t h = static_cast<uint64_t>(rc.bottom > rc.top ? (rc.bottom - rc.top) : 0);
+    return static_cast<jlong>((w << 32) | (h & 0xFFFFFFFFULL));
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_buscarHwndProcesoActual(
     JNIEnv* env,
@@ -791,6 +971,172 @@ Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_obtenerDpiVentana(
 ) {
     HWND hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(hwndLong));
     return static_cast<jint>(obtenerDpiSeguro(hwnd));
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_obtenerTickMs(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    return static_cast<jlong>(GetTickCount64());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_aplicarTemaVentana(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong hwndLong,
+    jboolean oscuro
+) {
+    // AllowDark (1) en modo Día sigue el modo oscuro del sistema para diálogos; ForceDark (2) en modo Noche
+    aplicarModoOscuroUxtheme(oscuro ? 2 : 1);
+    HWND hwnd = reinterpret_cast<HWND>(static_cast<intptr_t>(hwndLong));
+    return aplicarBarraTituloOscura(hwnd, oscuro == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_conexion_apuntes_desktop_entrada_WinInkNativo_mostrarDialogoArchivo(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong hwndOwnerLong,
+    jboolean esGuardar,
+    jstring tituloJ,
+    jstring nombreSugeridoJ,
+    jstring carpetaInicialJ,
+    jstring etiquetaFiltroJ,
+    jstring patronFiltroJ,
+    jstring extensionDefectoJ,
+    jint indiceFiltroInicial,
+    jint modoTemaDialogo
+) {
+    const std::wstring titulo = jstringToWstring(env, tituloJ);
+    const std::wstring nombreSugerido = jstringToWstring(env, nombreSugeridoJ);
+    const std::wstring carpetaInicial = jstringToWstring(env, carpetaInicialJ);
+    const std::vector<std::wstring> etiquetas = dividirPorPipe(jstringToWstring(env, etiquetaFiltroJ));
+    const std::vector<std::wstring> patrones = dividirPorPipe(jstringToWstring(env, patronFiltroJ));
+    const std::vector<std::wstring> extensionesIn = dividirPorPipe(jstringToWstring(env, extensionDefectoJ));
+
+    // 1 = AllowDark (sigue Windows 11), 2 = ForceDark, 3 = ForceLight
+    const int modoUx = (modoTemaDialogo >= 1 && modoTemaDialogo <= 3) ? static_cast<int>(modoTemaDialogo) : 1;
+    aplicarModoOscuroUxtheme(modoUx);
+
+    HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool debeDesinicializar = SUCCEEDED(hrInit);
+    if (FAILED(hrInit) && hrInit != RPC_E_CHANGED_MODE) {
+        return nullptr;
+    }
+
+    std::wstring rutaSeleccionada;
+    IFileDialog* pDialog = nullptr;
+    HRESULT hrCreate = CoCreateInstance(
+        esGuardar ? CLSID_FileSaveDialog : CLSID_FileOpenDialog,
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        esGuardar ? IID_IFileSaveDialog : IID_IFileOpenDialog,
+        reinterpret_cast<void**>(&pDialog));
+
+    if (SUCCEEDED(hrCreate) && pDialog) {
+        DWORD opts = 0;
+        if (SUCCEEDED(pDialog->GetOptions(&opts))) {
+            opts |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+            if (esGuardar) {
+                opts |= FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN;
+            } else {
+                opts |= FOS_FILEMUSTEXIST;
+            }
+            pDialog->SetOptions(opts);
+        }
+
+        if (!titulo.empty()) {
+            pDialog->SetTitle(titulo.c_str());
+        }
+
+        std::vector<std::wstring> extPorFiltro;
+        const size_t numPares = (etiquetas.size() < patrones.size()) ? etiquetas.size() : patrones.size();
+        if (numPares > 0) {
+            std::vector<COMDLG_FILTERSPEC> filtros;
+            filtros.reserve(numPares + 1);
+            extPorFiltro.reserve(numPares + 1);
+            for (size_t i = 0; i < numPares; ++i) {
+                if (!etiquetas[i].empty() && !patrones[i].empty()) {
+                    filtros.push_back({ etiquetas[i].c_str(), patrones[i].c_str() });
+                    extPorFiltro.push_back(i < extensionesIn.size() ? extensionesIn[i] : L"");
+                }
+            }
+            filtros.push_back({ L"Todos los archivos (*.*)", L"*.*" });
+            extPorFiltro.push_back(L"");
+
+            pDialog->SetFileTypes(static_cast<UINT>(filtros.size()), filtros.data());
+            UINT idxIni = (indiceFiltroInicial >= 1 && static_cast<size_t>(indiceFiltroInicial) <= filtros.size())
+                ? static_cast<UINT>(indiceFiltroInicial)
+                : 1u;
+            pDialog->SetFileTypeIndex(idxIni);
+            if (idxIni >= 1 && idxIni <= extPorFiltro.size() && !extPorFiltro[idxIni - 1].empty()) {
+                pDialog->SetDefaultExtension(extPorFiltro[idxIni - 1].c_str());
+            }
+        } else if (!extensionesIn.empty() && !extensionesIn[0].empty()) {
+            pDialog->SetDefaultExtension(extensionesIn[0].c_str());
+        }
+
+        if (!nombreSugerido.empty()) {
+            pDialog->SetFileName(nombreSugerido.c_str());
+        }
+
+        if (!carpetaInicial.empty()) {
+            IShellItem* pFolder = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(
+                    carpetaInicial.c_str(), nullptr, IID_IShellItem, reinterpret_cast<void**>(&pFolder))) && pFolder) {
+                pDialog->SetFolder(pFolder);
+                pFolder->Release();
+            }
+        }
+
+        DialogTypeChangeEvents* events = nullptr;
+        DWORD cookie = 0;
+        bool advised = false;
+        if (esGuardar && extPorFiltro.size() > 1) {
+            events = new DialogTypeChangeEvents(extPorFiltro);
+            advised = SUCCEEDED(pDialog->Advise(events, &cookie));
+        }
+
+        HWND owner = reinterpret_cast<HWND>(static_cast<intptr_t>(hwndOwnerLong));
+        if (owner && !IsWindow(owner)) owner = nullptr;
+
+        HRESULT hrShow = pDialog->Show(owner);
+        if (SUCCEEDED(hrShow)) {
+            IShellItem* pItem = nullptr;
+            if (SUCCEEDED(pDialog->GetResult(&pItem)) && pItem) {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                    rutaSeleccionada.assign(pszPath);
+                    CoTaskMemFree(pszPath);
+                }
+                pItem->Release();
+            }
+        }
+
+        if (advised) {
+            pDialog->Unadvise(cookie);
+        }
+        if (events) {
+            events->Release();
+        }
+        pDialog->Release();
+        if (owner && IsWindow(owner)) {
+            SetForegroundWindow(owner);
+        }
+    }
+
+    if (debeDesinicializar) {
+        CoUninitialize();
+    }
+
+    if (rutaSeleccionada.empty()) {
+        return nullptr;
+    }
+    return env->NewString(
+        reinterpret_cast<const jchar*>(rutaSeleccionada.c_str()),
+        static_cast<jsize>(rutaSeleccionada.size()));
 }
 
 } // extern "C"

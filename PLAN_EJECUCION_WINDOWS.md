@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W3 — Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W3.1` — Motor Gráfico GPU Skia (`MotorTrazoSkia`, `RenderizadorFondoSkia`, `CacheTeselasSkia`, `LienzoDesktop`).
-- **Último hito completado:** `Fase W2 ✅ COMPLETADA (100%)` — `apuntes_winink.dll` (`0` DLLs externas), `PuenteWinInk`, `DetectorModoDispositivo`, `DiagnosticoLapizWindows` y calibración real en PC + tableta (`334 Hz`) e IdeaPad 5 2-en-1 (`459 Hz` + bisagra `SlateMode 1 → 0 → 1`, `CurvaPresionLapiz.kt` en `nucleo/`), fusionado a `main` y subido a `origin`.
+- **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W4.1` — Anotación de PDFs de Fondo + Exportador PDF Vectorial (`Apache PDFBox JVM`).
+- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W3` — Fase W3 cerrada al 100% (`W3.1`–`W3.6`, `W3.A1`–`W3.A5`, `GW3.1`–`GW3.4`), fusionada limpiamente de `windows` → `main` y Release portable `v0.3-w3.5-editor-mvp` actualizado con `W3.A5` en `izo-sdlg/descargas-personales`; `18/18` tests JVM en verde y pruebas reales aprobadas en PC + tableta gráfica, Lenovo IdeaPad 5 2-en-1 y Xournal++ 1.3.8.
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (creación del plan independiente `PLAN_EJECUCION_WINDOWS.md`, `W1` → `🟡 EN PROGRESO`).
+- **Última actualización:** `2026-12-29` (`🔒 CIERRE OFICIAL FASE W3` aprobado al 100%, fusionado `windows` → `main`, Fase W4 desbloqueada y lista para iniciar `W4.1`).
 
 ---
 
@@ -109,8 +109,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 |---|---|---:|---:|---|---|
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
-| **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 0 / 6 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
@@ -274,12 +274,12 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W3 — Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5
 
-- **Estado:** `🟡 EN PROGRESO`
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Entregar un **Editor MVP 100% usable a diario en la Lenovo IdeaPad 5 2-en-1** (y en PC escritorio) con escritura fluida por lápiz, **rechazo de palma nativo impecable**, **desplazamiento/zoom cómodo con los dedos**, 2 botones laterales configurables, estética 1:1 «Papel Calmo» y guardado compatible `.xopp` v4.
 
 ### Tareas Base (Fase W3)
 
-- [ ] **W3.1 — Motor Gráfico GPU Skia (`MotorTrazoSkia`, `RenderizadorFondoSkia`, `CacheTeselasSkia`)**
+- [x] **W3.1 — Motor Gráfico GPU Skia (`MotorTrazoSkia`, `RenderizadorFondoSkia`, `CacheTeselasSkia`)**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/MotorTrazoSkia.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/RenderizadorFondoSkia.kt`
@@ -291,7 +291,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Plantillas vectoriales nítidas a cualquier zoom (`0.15x–10x`): `plain`, `ruled`, `lined`, `graph`, `dotted` + tamaños `A1–A5`, `Carta`, `Legal`, personalizado (Vertical/Horizontal).
   - **Verificación:** Abrir un `.xopp` real con 6,700+ trazos y 17 imágenes comprobando fluidez a zoom `6x`.
 
-- [ ] **W3.2 — Gestor de Entrada Dual: Rechazo de Palma + Dedos + Lápiz + Atajos (`GestorEntradaWindows.kt`)**
+- [x] **W3.2 — Gestor de Entrada Dual: Rechazo de Palma + Dedos + Lápiz + Atajos (`GestorEntradaWindows.kt`)**
   - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/GestorEntradaWindows.kt`
   - **Qué implementar:**
     - **Modo Tablet 2-en-1 (`SlateMode == 0` o forzado):**
@@ -306,7 +306,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
       - Atajos: `Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, `Ctrl+S`, `Ctrl+O`, `Ctrl+N`, `1–5` herramientas, `E` borrador, `H` mano, `Ctrl+V` pegar imagen, `F11` pantalla completa.
   - **Verificación:** Tests JVM de máquina de estados de entrada + prueba real con palma apoyada + dedos + lápiz en la IdeaPad 5 2-en-1.
 
-- [ ] **W3.3 — Interfaz del Editor MVP «Papel Calmo» 1:1 en Windows**
+- [x] **W3.3 — Interfaz del Editor MVP «Papel Calmo» 1:1 en Windows**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/PantallaEditorDesktop.kt`
@@ -319,7 +319,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Popovers Apple Glass (`26dp` blur): Bolígrafo (5 grosores exactos `0.42–5.67 pt`, 4 estilos, paleta `xournal`/`xournalpp`, presión), Resaltador, Borrador (3 modos: `deleteStroke`, `standard` splitting, `whiteout`), Páginas (añadir antes/después/final, duplicar, borrar, plantilla/tamaño, auto-añadir página al final) e Insertar imagen (archivo o `Ctrl+V`).
   - **Verificación:** Comparación visual lado a lado contra `diseno/maqueta_papel_calmo.html` en Día y Noche.
 
-- [ ] **W3.4 — Autoguardado Incremental (`JournalAutoguardado`) + Abrir/Guardar `.xopp` v4 + Miniaturas**
+- [x] **W3.4 — Autoguardado Incremental (`JournalAutoguardado`) + Abrir/Guardar `.xopp` v4 + Miniaturas**
   - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/RenderizadorPreviewDesktop.kt`
   - **Qué implementar:**
     - Integrar `JournalAutoguardado` y `CodecXopp` de `nucleo/` con guardado automático seguro (staging temporal + `fsync` + reemplazo atómico).
@@ -327,28 +327,60 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Permitir abrir cualquier `.xopp` existente desde diálogo nativo o arrastrando el archivo a la ventana.
   - **Verificación:** Escribir, cerrar abruptamente y recuperar sin pérdida; abrir el `.xopp` generado en Xournal++ 1.3.8 y verificar trazos, presión, imágenes y `<preview>`.
 
-- [ ] **W3.5 — Paquete Portable MVP para Lenovo IdeaPad 5 2-en-1**
+- [x] **W3.5 — Paquete Portable MVP para Lenovo IdeaPad 5 2-en-1**
   - **Qué hacer:** Generar paquete portable auto-contenido con `apuntes_winink.dll` para probar el Editor MVP en uso real de clase/estudio en la IdeaPad 5.
   - **Verificación:** Arranque en la IdeaPad 5 sin requerir IDE ni Gradle.
 
-- [ ] **W3.6 — Prueba Real de Estudio (15 min) en Lenovo IdeaPad 5 2-en-1**
+- [x] **W3.6 — Prueba Real de Estudio (15 min) en Lenovo IdeaPad 5 2-en-1**
   - **Qué probar:** Escribir 15 minutos reales con palma apoyada, desplazarse con 1 dedo, hacer zoom con 2 dedos, usar botón lateral como borrador rápido, insertar una imagen, guardar `.xopp` y abrirlo en Xournal++ 1.3.8 en PC.
 
 ### Modificaciones Adicionales del Usuario (Fase W3)
-> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W3.A1`, etc.)*
+- [x] **W3.A1 — Corregir redibujado inmediato Skia (Undo/Redo/Scroll/Zoom/Abrir `.xopp`), navegación completa con mouse/touchpad y auditoría pre-laptop**
+  - **Archivos a modificar:** `LienzoDesktop.kt`, `EditorDesktopViewModel.kt`, `PantallaEditorDesktop.kt`, `GestorEntradaWindows.kt`, `MainDesktop.kt`, `EditorDesktopViewModelTest.kt`
+  - **Qué corregir:**
+    - Leer `State<Long>` (`versionRender` respaldado por `MutableStateFlow` thread-safe) **dentro** de `Canvas { ... }` en `LienzoDesktop` para que Compose Strong Skipping nunca omita redibujar tras `Ctrl+Z`, `Ctrl+Y`, scroll, zoom, teselas listas o abrir `.xopp`.
+    - Renderizar elementos visibles al vuelo cuando una tesela aún está recalculándose (cero parpadeo al deshacer/rehacer o hacer zoom).
+    - Habilitar navegación completa con mouse/touchpad (`PointerType.Mouse` sin duplicar `PT_PEN`/`PT_TOUCH` de `apuntes_winink.dll`): rueda subir/bajar, `Shift+rueda` horizontal, `Ctrl+rueda` zoom al cursor, botón central/derecho o `Espacio+arrastrar` o Mano para paneo, botón izquierdo para dibujar en Modo Escritorio, y botones rápidos `− / % / +` en la cápsula inferior.
+    - Propagar escala DPI real (`125%` en IdeaPad 5) al crear o abrir pestañas `.xopp`, y evitar que atajos de 1 tecla (`1/2/3/E/H/Space`) interfieran al renombrar un apunte.
+- [x] **W3.A2 — Renderizado en vivo del trazo húmedo/cursor mientras escribes y centrado automático al maximizar/redimensionar ventana**
+  - **Archivos a modificar:** `LienzoDesktop.kt`, `PantallaEditorDesktop.kt`, `EditorDesktopViewModel.kt`, `EditorDesktopViewModelTest.kt`
+  - **Qué corregir:**
+    - Pasar getters en vivo (`obtenerTrazoHumedo`, `obtenerCursor`) a `LienzoDesktop` para que `Canvas { ... }` lea el `TrazoHumedoActivo` y `EstadoCursorLienzo` actuales en cada frame GPU sin requerir recomposición de `PantallaEditorDesktop` (tinta visible instantáneamente mientras escribes).
+    - Auto-centrar horizontalmente la hoja siempre que quepa en el viewport (`docW <= viewportAnchoPx`) y reajustar encuadre/centrado limpiamente al maximizar, restaurar, redimensionar o rotar la ventana conservando la altura vertical de lectura.
+- [x] **W3.A3 — Navegación horizontal completa + scrollbars interactivos, gesto «Punta quieta» en PC y 2-en-1, explorador nativo moderno Windows 11 (modo oscuro) y pulido ergonómico**
+  - **Archivos a modificar:** `windows/native/apuntes_winink.cpp`, `windows/native/compilar_dll.ps1`, `PuenteWinInk.kt`, `GestorEntradaWindows.kt`, `LienzoDesktop.kt`, `EditorDesktopViewModel.kt`, `PantallaEditorDesktop.kt`, `BarraFlotanteDesktop.kt`, `IslaDocumentosDesktop.kt`, `IconosPapelCalmo.kt`, `MainDesktop.kt`, `EditorDesktopViewModelTest.kt`, `GestorEntradaWindowsTest.kt`
+  - **Qué corregir:**
+    - **Navegación horizontal/vertical completa:** corregir `Shift+rueda` y desplazamiento horizontal de touchpad/rueda inclinable en Windows (donde AWT entrega el delta en `scrollDelta.x` con `shiftPulsado=true`), añadir flechas `←`/`→` y `Home`/`End`, añadir **barras de desplazamiento interactivas** (vertical + horizontal al hacer zoom > ancho de ventana, arrastrables y clicables sin dibujar debajo), arreglar bloqueo de paneo con ratón mientras el lápiz hace hover, añadir icono real de Mano (`IconosPapelCalmo.Hand`) + cursor `PointerIcon.Hand`, y evitar que `Espacio` quede pegado al perder foco.
+    - **Gesto «Punta quieta» (`130ms` halo → `460ms` barra flotante en la punta):** corregir desfase crítico de reloj entre `dwTime`/`GetTickCount64()` (DLL nativa) y `System.currentTimeMillis()` (JVM) usando un único reloj monotónico `obtenerTickMs()`, habilitar «Punta quieta» y auto-colapso en **ambos modos** (tableta gráfica en PC y pantalla táctil en IdeaPad 5) siempre que la barra esté desfijada (`📌` inactivo, estado por defecto «Papel Calmo»), y anclar los popovers de herramientas junto a la barra invocada.
+    - **Explorador de archivos nativo moderno Windows 11 (modo oscuro):** sustituir el `java.awt.FileDialog` legado por COM `IFileOpenDialog`/`IFileSaveDialog` en `apuntes_winink.dll` con soporte de tema oscuro nativo (`uxtheme` `SetPreferredAppMode`), barra de título nativa adaptada Día/Noche (`DWMWA_USE_IMMERSIVE_DARK_MODE`), filtros reales (`.xopp` / imágenes), extensión `.xopp` automática y memoria de última carpeta.
+    - **Pulido ergonómico adicional:** renombrado con `Enter`/`Escape` y auto-foco en Isla de Documentos, título dinámico de ventana con indicador de cambios, resaltado de plantilla/color de papel activos en popover Páginas, contraste nocturno correcto en paleta de bolígrafo y selección de bolita rápida en resaltador/mano.
+- [x] **W3.A4 — Opción de guardar/exportar como PDF vectorial directamente desde el diálogo Guardar de Windows 11**
+  - **Archivos a crear/modificar:** `windows/native/apuntes_winink.cpp`, `PuenteWinInk.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/ExportadorPdfVectorialDesktop.kt`, `EditorDesktopViewModel.kt`, `MainDesktop.kt`, `IslaDocumentosDesktop.kt`, `BarraFlotanteDesktop.kt`, `EditorDesktopViewModelTest.kt`
+  - **Qué implementar:**
+    - Extender `mostrarDialogoArchivo` (`IFileSaveDialog`) en `apuntes_winink.dll` para admitir múltiples tipos de archivo (`Cuadernos Xournal++ (*.xopp)` y `Documento PDF (*.pdf)`) con `IFileDialogEvents::OnTypeChange` para actualizar automáticamente la extensión `.xopp ↔ .pdf` al cambiar el desplegable `Tipo:`.
+    - Implementar exportador PDF 1.4 100% vectorial puro en `ExportadorPdfVectorialDesktop.kt` (sin añadir PDFBox ni adelantar `W4.1`): plantillas vectoriales, trazos Catmull-Rom con presión variable y estilos, resaltadores con `BlendMode /Multiply`, imágenes PNG con transparencia (`/SMask`) y texto WinAnsi.
+    - Conectar `Guardar` / `Guardar como…` (`Ctrl+S` / `Ctrl+Shift+S`) para exportar PDF cuando el usuario selecciona `Documento PDF (*.pdf)` (o extensión `.pdf`) y añadir acceso directo `Exportar PDF…` en los menús Documentos e Insertar.
+- [x] **W3.A5 — Correcciones de prueba real en Lenovo IdeaPad 5 2-en-1: rotación H↔V sin recorte Skiko, tap 3 dedos Redo, mover/redimensionar imágenes, persistencia Noche Mate y PDF vectorial sin puntos blancos**
+  - **Archivos a crear/modificar:** `windows/native/apuntes_winink.cpp`, `PuenteWinInk.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/PreferenciasDesktop.kt`, `ExportadorPdfVectorialDesktop.kt`, `GestorEntradaWindows.kt`, `EditorDesktopViewModel.kt`, `LienzoDesktop.kt`, `PantallaEditorDesktop.kt`, `MainDesktop.kt`, `EditorDesktopViewModelTest.kt`, `GestorEntradaWindowsTest.kt`
+  - **Qué corregir:**
+    - **Rotación de pantalla `Horizontal ↔ Vertical`:** interceptar `WM_DISPLAYCHANGE`/`WM_DPICHANGED` y tamaño cliente real en `apuntes_winink.dll` para resincronizar el `SkiaLayer`/ventana maximizada (eliminando el recorte al 80%/62.5% tras girar la IdeaPad 5) y reencuadrar/centrar automáticamente la hoja en ambos sentidos conservando la lectura vertical.
+    - **Tap rápido 3 dedos (`Redo`):** mejorar detector táctil en `GestorEntradaWindows.kt` contando dedos únicos (tolerando leves desfases al apoyar/levantar), ampliando tolerancia 3 dedos (`450 ms`, `26 dp`) y manejando cancelación estacionaria de DWM en Windows 11 sin dispararse con swipes.
+    - **Manipulación directa de imágenes:** seleccionar automáticamente imágenes insertadas/pegadas (y al tocar con Mano) mostrando marco «Papel Calmo», 4 manijas circulares para redimensionar manteniendo proporción, arrastre para mover y barra flotante `Eliminar` / `Listo` (con `Undo`/`Redo` completo).
+    - **Persistencia de tema *Noche Mate* y preferencias:** guardar y restaurar `PreferenciasDesktop.kt` (`%LOCALAPPDATA%\Apuntes\preferencias.properties`) para conservar *Noche Mate*, estado de pin `📌`, umbral «Punta quieta» y últimas carpetas al reabrir la app.
+    - **PDF vectorial sin puntos blancos:** corregir el sentido de enrollamiento (*winding order*) de los cuadriláteros tangenciales en `ExportadorPdfVectorialDesktop.kt` (de horario `-1` a antihorario `+1`, igual que los círculos Bézier) para eliminar las cancelaciones de la regla *non-zero winding* que dejaban puntos blancos en las uniones de trazos con presión variable.
 
 ### Puerta de Salida — Gate Fase W3 (100% Obligatorio)
-- [ ] `GW3.1` En la **IdeaPad 5 2-en-1**: escritura con lápiz fluida, rechazo de palma sin marcas fantasma y paneo/zoom con dedos completamente cómodos.
-- [ ] `GW3.2` En **PC + tableta gráfica**: trazado fluido, cursor anillo en hover y atajos de teclado verificados.
-- [ ] `GW3.3` Interoperabilidad `.xopp` v4 100% bidireccional confirmada con Xournal++ 1.3.8 (y compatible con Android).
-- [ ] `GW3.4` Fidelidad visual 1:1 del Editor «Papel Calmo» en Día y Noche.
-- [ ] 🔒 **CIERRE OFICIAL FASE W3 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W3 → `✅ COMPLETADA (100%)` y Fase W4 → `🟡 EN PROGRESO`).*
+- [x] `GW3.1` En la **IdeaPad 5 2-en-1**: escritura con lápiz fluida, rechazo de palma sin marcas fantasma y paneo/zoom con dedos completamente cómodos.
+- [x] `GW3.2` En **PC + tableta gráfica**: trazado fluido, cursor anillo en hover y atajos de teclado verificados.
+- [x] `GW3.3` Interoperabilidad `.xopp` v4 100% bidireccional confirmada con Xournal++ 1.3.8 (y compatible con Android).
+- [x] `GW3.4` Fidelidad visual 1:1 del Editor «Papel Calmo» en Día y Noche.
+- [x] 🔒 **CIERRE OFICIAL FASE W3 APROBADO POR EL USUARIO** *(Cerrada 100%, fusionada a `main`, Fase W4 desbloqueada).*
 
 ---
 
 ## Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W3)*
+- **Estado:** `🟡 EN PROGRESO`
 - **Objetivo:** Sumar anotación y exportación PDF vectorial (`AppendMode.APPEND`), construir la Biblioteca «Papel Calmo» en Windows sobre SQLite + FTS5 local y activar la sincronización segura con Google Drive para escritorio entre PC, IdeaPad 5 y Android.
 
 ### Tareas Base (Fase W4)

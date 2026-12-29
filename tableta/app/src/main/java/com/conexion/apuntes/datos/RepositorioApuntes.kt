@@ -21,6 +21,7 @@ import com.conexion.apuntes.documento.ExportadorPdf
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.GeneradorIds
 import com.conexion.apuntes.documento.JournalAutoguardado
+import com.conexion.apuntes.documento.desdeContexto
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.TamanoHojaPreset

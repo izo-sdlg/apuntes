@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W1 — Base Modular (nucleo/ + Esqueleto windows/ «Papel Calmo»)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W1.1` — Actualizar `.gitignore` para `nucleo/` y `windows/` y crear librería Kotlin JVM pura `nucleo/` con las clases independientes de plataforma + sus tests JVM.
-- **Último hito completado:** Planificación y separación limpia de planes (`PLAN_EJECUCION.md` solo Android ↔ `PLAN_EJECUCION_WINDOWS.md` solo Windows) y creación de rama `windows`.
+- **Fase activa:** `Fase W2 — Puente Nativo Windows Ink (apuntes_winink.dll) + Diagnóstico en IdeaPad 5 2-en-1` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W2.1` — Librería nativa `apuntes_winink.dll` (C/C++ Win32 puro vía MSYS2 UCRT64: `WM_POINTER`, `GetPointerPenInfoHistory`, `HIMETRIC`, `rcContact`, `SM_CONVERTIBLESLATEMODE` + JNI).
+- **Último hito completado:** `Fase W1 ✅ COMPLETADA (100%)` — `nucleo/` compartido (`32/32` tests, `0` imports `android.*`), `tableta/` Android verificado sin regresiones y `windows/` «Papel Calmo» con blur real `26dp` verificado en Día/Noche (fusionado a `main`).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -107,8 +107,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 | Fase | Nombre | Tareas Base | Modif. Usuario | Estado | Enlace |
 |---|---|---:|---:|---|---|
-| **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 0 / 5 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
-| **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
+| **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
+| **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
@@ -159,19 +159,19 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W1 — Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo»)
 
-- **Estado:** `🟡 EN PROGRESO`
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Crear la librería pura `nucleo/` con las piezas ya probadas de Android, enlazarla en `tableta/` verificando **0 regresiones en Android**, y levantar el proyecto independiente `windows/` con Compose Desktop + Skia + Haze (blur real `26dp`) y la paleta «Papel Calmo» 1:1 en Día y Noche.
 
 ### Tareas Base (Fase W1)
 
-- [ ] **W1.1 — Actualizar `.gitignore` y crear proyecto Gradle `nucleo/` (Kotlin JVM puro)**
+- [x] **W1.1 — Actualizar `.gitignore` y crear proyecto Gradle `nucleo/` (Kotlin JVM puro)**
   - **Archivos a modificar/crear:** `.gitignore`, `nucleo/settings.gradle.kts`, `nucleo/build.gradle.kts`, `nucleo/gradle/libs.versions.toml`
   - **Qué hacer:**
     - Añadir a `.gitignore` los directorios de build y binarios generados de `nucleo/` y `windows/` (`nucleo/.gradle/`, `nucleo/build/`, `windows/.gradle/`, `windows/.kotlin/`, `windows/build/`, `windows/app/build/`, `*.dll`, `*.msi`, `*.o`, `*.obj`).
     - Configurar `nucleo/` con `group = "com.conexion.apuntes"`, `kotlin("jvm")`, Java 17 target (compatible tanto con Android `tableta/` como con Desktop `windows/`), `kxml2` (para `CodecXopp`) y `junit`.
   - **Verificación:** `gradle test` en `nucleo/` termina con código `0`.
 
-- [ ] **W1.2 — Extraer núcleo puro a `nucleo/` y migrar sus tests JVM**
+- [x] **W1.2 — Extraer núcleo puro a `nucleo/` y migrar sus tests JVM**
   - **Archivos a mover/adaptar hacia `nucleo/src/main/kotlin/com/conexion/apuntes/`:**
     - `documento/ModeloDocumento.kt` *(0 imports Android — directo)*
     - `documento/HistorialComandos.kt` *(0 imports Android — directo)*
@@ -184,21 +184,21 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Mover los tests unitarios JVM correspondientes a `nucleo/src/test/kotlin/`.
   - **Verificación:** Todos los tests JVM de `nucleo/` (codec `.xopp` round-trip, journal, borrador 3 modos, índice espacial, punta quieta, tap multidedo, rechazo palma, gestor de materias) pasan al 100%.
 
-- [ ] **W1.3 — Conectar `tableta/` (Android) a `../nucleo` vía `includeBuild` sin regresiones**
+- [x] **W1.3 — Conectar `tableta/` (Android) a `../nucleo` vía `includeBuild` sin regresiones**
   - **Archivos a modificar:** `tableta/settings.gradle.kts`, `tableta/app/build.gradle.kts`, wrappers mínimos en `tableta/app/src/main/java/com/conexion/apuntes/`
   - **Qué hacer:**
     - Añadir `includeBuild("../nucleo")` en `tableta/settings.gradle.kts` y `implementation("com.conexion.apuntes:nucleo")` en `tableta/app/build.gradle.kts`.
     - Eliminar duplicados en `tableta/app/` que ya viven en `nucleo/`.
   - **Verificación obligatoria (Regla R5):** En `tableta/`, ejecutar `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` — todos en verde con **0 regresiones**.
 
-- [ ] **W1.4 — Crear proyecto independiente `windows/` (Compose Desktop + Skia + Haze)**
+- [x] **W1.4 — Crear proyecto independiente `windows/` (Compose Desktop + Skia + Haze)**
   - **Archivos a crear:** `windows/settings.gradle.kts`, `windows/build.gradle.kts`, `windows/gradle/libs.versions.toml`, `windows/app/build.gradle.kts`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/MainDesktop.kt`
   - **Qué hacer:**
     - Configurar Compose Multiplatform Desktop (`compose.desktop.currentOs`), `includeBuild("../nucleo")`, `dev.chrisbanes.haze:haze` (soporte nativo Skiko Desktop), `kotlinx-coroutines-swing` y `junit`.
     - Configurar ventana nativa Windows con icono «Papel Calmo» y título limpio, arranque rápido y soporte DPI de Windows (`100%–200%`).
   - **Verificación:** `gradle :app:run` en `windows/` abre la ventana nativa sin errores en Skia/Direct3D12.
 
-- [ ] **W1.5 — Sistema visual «Papel Calmo» 1:1 en `windows/` (Paleta, Iconos y `AppleGlass` con Haze Skiko)**
+- [x] **W1.5 — Sistema visual «Papel Calmo» 1:1 en `windows/` (Paleta, Iconos y `AppleGlass` con Haze Skiko)**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/tema/PaletaPapelCalmo.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/tema/IconosPapelCalmo.kt`
@@ -212,16 +212,16 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 > *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W1.A1`, etc.)*
 
 ### Puerta de Salida — Gate Fase W1 (100% Obligatorio)
-- [ ] `GW1.1` `nucleo/` compila y pasa 100% de sus tests JVM con 0 imports `android.*`.
-- [ ] `GW1.2` `tableta/` (Android) pasa `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` sin regresiones.
-- [ ] `GW1.3` `windows/` compila y abre ventana nativa «Papel Calmo» con blur real (`26dp`) en Día y Noche.
-- [ ] 🔒 **CIERRE OFICIAL FASE W1 APROBADO POR EL USUARIO** *(Al aprobar: merge opcional `windows` → `main`, cambiar Fase W1 → `✅ COMPLETADA (100%)` y Fase W2 → `🟡 EN PROGRESO`).*
+- [x] `GW1.1` `nucleo/` compila y pasa 100% de sus tests JVM con 0 imports `android.*`.
+- [x] `GW1.2` `tableta/` (Android) pasa `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` sin regresiones.
+- [x] `GW1.3` `windows/` compila y abre ventana nativa «Papel Calmo» con blur real (`26dp`) en Día y Noche.
+- [x] 🔒 **CIERRE OFICIAL FASE W1 APROBADO POR EL USUARIO** *(Cerrada 100%, fusionada a `main`, Fase W2 desbloqueada).*
 
 ---
 
 ## Fase W2 — Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W1)*
+- **Estado:** `🟡 EN PROGRESO`
 - **Objetivo:** Construir el subsistema nativo Win32 `WM_POINTER` que AWT/Swing no ofrece (presión real, inclinación, historial de alta frecuencia `GetPointerPenInfoHistory`, separación estricta `PT_PEN` vs `PT_TOUCH` vs `PT_MOUSE`, 2 botones laterales y detección de bisagra 360°), y calibrarlo empíricamente en la **Lenovo IdeaPad 5 2-en-1** real.
 
 ### Tareas Base (Fase W2)

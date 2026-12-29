@@ -1279,17 +1279,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         nuevaCapaActiva: Int? = null,
         navegarAPagina: Int? = null,
     ) {
+        val paginaAfectada = efecto.paginaAfectada
+        val regionSucia = efecto.regionSuciaPt
         if (efecto.requiereReconstruirLayout) {
-            val pagModificada = if (efecto.requiereInvalidarTodasLasPaginas) null else efecto.paginaAfectada
+            val pagModificada = if (efecto.requiereInvalidarTodasLasPaginas) null else paginaAfectada
             onReconstruirLayoutLienzo?.invoke(pagModificada, navegarAPagina)
-        } else if (efecto.paginaAfectada != null) {
+        } else if (paginaAfectada != null) {
             if (efecto.requiereReindexarPagina) {
-                onReindexarPaginaLienzo?.invoke(efecto.paginaAfectada)
+                onReindexarPaginaLienzo?.invoke(paginaAfectada)
             }
-            if (efecto.regionSuciaPt != null) {
-                onRefrescarRegionLienzo?.invoke(efecto.paginaAfectada, efecto.regionSuciaPt)
+            if (regionSucia != null) {
+                onRefrescarRegionLienzo?.invoke(paginaAfectada, regionSucia)
             } else {
-                onRefrescarPaginaLienzo?.invoke(efecto.paginaAfectada)
+                onRefrescarPaginaLienzo?.invoke(paginaAfectada)
             }
         }
         if (efecto.operacionesJournal.isNotEmpty()) {

@@ -1,0 +1,16 @@
+[versions]
+kotlin = "2.2.10"
+compose-multiplatform = "1.9.0"
+haze = "1.7.2"
+coroutines = "1.10.2"
+junit = "4.13.2"
+
+[libraries]
+haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-swing", version.ref = "coroutines" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }

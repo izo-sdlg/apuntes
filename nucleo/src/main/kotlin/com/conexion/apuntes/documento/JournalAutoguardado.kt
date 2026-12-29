@@ -1,6 +1,5 @@
 package com.conexion.apuntes.documento
 
-import android.content.Context
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -488,9 +487,6 @@ class JournalAutoguardado(
 
         fun desdeFilesDir(filesDir: File): JournalAutoguardado =
             JournalAutoguardado(File(filesDir, SUBDIR_CUADERNOS))
-
-        fun desdeContexto(context: Context): JournalAutoguardado =
-            desdeFilesDir(context.filesDir)
 
         private fun escribirCabecera(out: FileOutputStream) {
             val buf = ByteArrayOutputStream(8)

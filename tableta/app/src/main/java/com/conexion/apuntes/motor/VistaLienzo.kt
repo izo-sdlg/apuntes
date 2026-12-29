@@ -1065,10 +1065,11 @@ class VistaLienzo @JvmOverloads constructor(
         cursorBorradorRadioPx = max(6f, radioPt * camara.pxPorPt)
 
         val cambio = sesion.borrarHasta(pos.xPt, pos.yPt)
-        if (cambio.huboCambios && cambio.regionSuciaPt != null) {
+        val regionSucia = cambio.regionSuciaPt
+        if (cambio.huboCambios && regionSucia != null) {
             trazosPendientesDeTesela.removeAll { it.paginaIndice == sesion.paginaIndice }
             doc.modificadoUtc = System.currentTimeMillis()
-            cacheTeselas.invalidarRegion(sesion.paginaIndice, cambio.regionSuciaPt)
+            cacheTeselas.invalidarRegion(sesion.paginaIndice, regionSucia)
         }
         vistaTeselada.invalidate()
         return true
@@ -1087,10 +1088,11 @@ class VistaLienzo @JvmOverloads constructor(
         val yPt = (dy - marco.topPt).coerceIn(0f, marco.heightPt)
 
         val cambio = sesion.borrarHasta(xPt, yPt)
-        if (cambio.huboCambios && cambio.regionSuciaPt != null) {
+        val regionSucia = cambio.regionSuciaPt
+        if (cambio.huboCambios && regionSucia != null) {
             trazosPendientesDeTesela.removeAll { it.paginaIndice == sesion.paginaIndice }
             documento?.modificadoUtc = System.currentTimeMillis()
-            cacheTeselas.invalidarRegion(sesion.paginaIndice, cambio.regionSuciaPt)
+            cacheTeselas.invalidarRegion(sesion.paginaIndice, regionSucia)
         }
         vistaTeselada.postInvalidateOnAnimation()
     }

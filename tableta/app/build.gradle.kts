@@ -39,6 +39,12 @@ android {
 }
 
 dependencies {
+    implementation("com.conexion.apuntes:nucleo") {
+        // Android SDK ya incluye org.xmlpull.v1.* en android.jar; evitar clases duplicadas en DEX
+        exclude(group = "net.sf.kxml")
+        exclude(group = "xmlpull")
+    }
+
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.graphics)

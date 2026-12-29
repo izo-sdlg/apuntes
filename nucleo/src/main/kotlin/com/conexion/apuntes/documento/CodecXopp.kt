@@ -1,7 +1,7 @@
 package com.conexion.apuntes.documento
 
-import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -808,31 +808,30 @@ object CodecXopp {
     }
 
     /**
-     * Crea `XmlPullParser` usando `android.util.Xml` en dispositivos Android y
-     * `org.kxml2.io.KXmlParser` automáticamente en pruebas unitarias JVM.
+     * Fábrica compartida `XmlPullParserFactory` (Android SDK nativo o JVM con `kxml2`).
+     * Si la JVM no registra `META-INF/services` para `XmlPullParserFactory`, cae directamente
+     * a `org.kxml2.io.KXmlParser` / `KXmlSerializer` sin generar excepciones por cada lectura.
      */
-    private fun crearPullParser(): XmlPullParser {
-        return try {
-            Xml.newPullParser()
+    private val xmlFactory: XmlPullParserFactory? by lazy {
+        try {
+            XmlPullParserFactory.newInstance()
         } catch (_: Throwable) {
-            Class.forName("org.kxml2.io.KXmlParser")
-                .getDeclaredConstructor()
-                .newInstance() as XmlPullParser
+            null
         }
     }
 
-    /**
-     * Crea `XmlSerializer` usando `android.util.Xml` en dispositivos Android y
-     * `org.kxml2.io.KXmlSerializer` automáticamente en pruebas unitarias JVM.
-     */
+    private fun crearPullParser(): XmlPullParser {
+        xmlFactory?.let { return it.newPullParser() }
+        return Class.forName("org.kxml2.io.KXmlParser")
+            .getDeclaredConstructor()
+            .newInstance() as XmlPullParser
+    }
+
     private fun crearXmlSerializer(): XmlSerializer {
-        return try {
-            Xml.newSerializer()
-        } catch (_: Throwable) {
-            Class.forName("org.kxml2.io.KXmlSerializer")
-                .getDeclaredConstructor()
-                .newInstance() as XmlSerializer
-        }
+        xmlFactory?.let { return it.newSerializer() }
+        return Class.forName("org.kxml2.io.KXmlSerializer")
+            .getDeclaredConstructor()
+            .newInstance() as XmlSerializer
     }
 }
 

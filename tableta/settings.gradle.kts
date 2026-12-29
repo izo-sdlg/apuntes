@@ -12,4 +12,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "Apuntes"
+includeBuild("../nucleo")
 include(":app")

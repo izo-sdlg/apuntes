@@ -45,7 +45,7 @@ dist/
 venv/
 
 # ==============================================================================
-# Android / Gradle
+# Android / Gradle / Nucleo / Windows Desktop
 # ==============================================================================
 tableta/local.properties
 tableta/.gradle/
@@ -53,12 +53,25 @@ tableta/.kotlin/
 tableta/build/
 tableta/app/build/
 tableta/.idea/
+nucleo/.gradle/
+nucleo/.kotlin/
+nucleo/build/
+nucleo/.idea/
+windows/.gradle/
+windows/.kotlin/
+windows/build/
+windows/app/build/
+windows/.idea/
 *.iml
 *.apk
 *.aab
 *.ap_
 *.dex
 *.hprof
+*.dll
+*.msi
+*.o
+*.obj
 captures/
 
 # ==============================================================================

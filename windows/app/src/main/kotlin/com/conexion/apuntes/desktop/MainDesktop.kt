@@ -21,11 +21,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +45,10 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.conexion.apuntes.desktop.entrada.AcumuladorDiagnosticoLapiz
+import com.conexion.apuntes.desktop.entrada.DetectorModoDispositivo
+import com.conexion.apuntes.desktop.entrada.PantallaDiagnosticoLapizWindows
+import com.conexion.apuntes.desktop.entrada.PuenteWinInk
 import com.conexion.apuntes.desktop.tema.ColoresMaterias
 import com.conexion.apuntes.desktop.tema.IconoCalmo
 import com.conexion.apuntes.desktop.tema.IconoVentanaPapelCalmo
@@ -185,42 +192,126 @@ fun main(args: Array<String>) {
         ?.substringAfter("=")
         ?.takeIf { it.isNotBlank() }
         ?.let { File(it) }
+    val vistaInicial = args.firstOrNull { it.startsWith("--vista=") }
+        ?.substringAfter("=")
+        ?.lowercase()
+        ?: "diagnostico"
 
     application {
         val windowState = rememberWindowState(
-            size = DpSize(1240.dp, 820.dp),
+            size = DpSize(1280.dp, 820.dp),
             position = WindowPosition(Alignment.Center),
         )
         var esOscuro by remember { mutableStateOf(false) }
+        var mostrarDiagnostico by remember { mutableStateOf(vistaInicial != "w1") }
+
+        val puenteWinInk = remember { PuenteWinInk() }
+        val detectorModo = remember {
+            DetectorModoDispositivo(
+                proveedorSlateMode = { puenteWinInk.obtenerSlateModeRaw() },
+                proveedorTactilIntegrada = { puenteWinInk.tienePantallaTactilIntegrada() },
+                proveedorDigitizerCaps = { puenteWinInk.obtenerDigitizerCaps() },
+                proveedorMaxTouches = { puenteWinInk.obtenerMaxTouches() },
+            )
+        }
+        val estadoModo by detectorModo.estado.collectAsState()
+        var hookInstalado by remember { mutableStateOf(false) }
+        var dpiVentana by remember { mutableStateOf(96) }
+        var tickRender by remember { mutableStateOf(0L) }
+        val acumuladorDiagnostico = remember {
+            AcumuladorDiagnosticoLapiz(escalaDpiProveedor = { dpiVentana / 96f })
+        }
 
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                puenteWinInk.desinstalar()
+                exitApplication()
+            },
             title = "Apuntes — Papel Calmo",
             icon = IconoVentanaPapelCalmo,
             state = windowState,
         ) {
-            window.minimumSize = Dimension(900, 600)
+            window.minimumSize = Dimension(960, 620)
+
+            // Instalar hook nativo WM_POINTER + SlateMode sobre ComposeWindow y su SkiaLayer
+            DisposableEffect(window) {
+                onDispose {
+                    puenteWinInk.desinstalar()
+                }
+            }
+
+            LaunchedEffect(window) {
+                // Esperar a que la ventana sea displayable para obtener HWND real vía JAWT
+                repeat(20) {
+                    if (!hookInstalado && window.isDisplayable) {
+                        val ok = puenteWinInk.instalarEnVentana(window)
+                        if (ok) {
+                            hookInstalado = true
+                            dpiVentana = puenteWinInk.obtenerDpiVentana()
+                            detectorModo.refrescarDesdeSistema()
+                            return@repeat
+                        }
+                    }
+                    delay(50L)
+                }
+
+                // Bucle de drenado sincronizado al frame para telemetría/tinta sin latencia
+                while (true) {
+                    withFrameNanos { }
+                    if (puenteWinInk.consumirCambioSlateMode()) {
+                        val nuevo = detectorModo.refrescarDesdeSistema()
+                        acumuladorDiagnostico.registrarCambioSlateMode(nuevo.slateModeSistema)
+                        tickRender++
+                    }
+                    val lote = puenteWinInk.drenarEventos()
+                    if (lote.isNotEmpty()) {
+                        acumuladorDiagnostico.procesarLote(lote)
+                        tickRender++
+                    }
+                }
+            }
 
             if (smokeMs != null) {
                 LaunchedEffect(Unit) {
-                    delay((smokeMs / 2L).coerceAtLeast(600L))
+                    delay((smokeMs / 2L).coerceAtLeast(700L))
                     if (capturaDir != null) {
-                        capturarVentana(window, File(capturaDir, "w1_papel_calido_dia.png"))
+                        capturarVentana(window, File(capturaDir, "w2_diagnostico_dia.png"))
                     }
                     esOscuro = true
-                    delay((smokeMs / 2L).coerceAtLeast(600L))
+                    delay((smokeMs / 2L).coerceAtLeast(700L))
                     if (capturaDir != null) {
-                        capturarVentana(window, File(capturaDir, "w1_noche_mate.png"))
+                        capturarVentana(window, File(capturaDir, "w2_diagnostico_noche.png"))
                     }
+                    puenteWinInk.desinstalar()
                     exitApplication()
                 }
             }
 
             TemaPapelCalmo(oscuro = esOscuro) {
-                VistaVerificacionPapelCalmo(
-                    esOscuro = esOscuro,
-                    onAlternarTema = { esOscuro = !esOscuro },
-                )
+                if (mostrarDiagnostico) {
+                    PantallaDiagnosticoLapizWindows(
+                        acumulador = acumuladorDiagnostico,
+                        tickRender = tickRender,
+                        estadoCarga = puenteWinInk.estadoCarga,
+                        hookInstalado = hookInstalado,
+                        dpiVentana = dpiVentana,
+                        estadoModo = estadoModo,
+                        esOscuro = esOscuro,
+                        onCambiarPreferenciaModo = { detectorModo.cambiarPreferencia(it) },
+                        onAlternarTema = { esOscuro = !esOscuro },
+                        onCambiarAVistaW1 = { mostrarDiagnostico = false },
+                        onLimpiar = {
+                            acumuladorDiagnostico.limpiar()
+                            tickRender++
+                        },
+                    )
+                } else {
+                    VistaVerificacionPapelCalmo(
+                        esOscuro = esOscuro,
+                        onAlternarTema = { esOscuro = !esOscuro },
+                        onAbrirDiagnostico = { mostrarDiagnostico = true },
+                    )
+                }
             }
         }
     }
@@ -241,6 +332,7 @@ private fun capturarVentana(window: java.awt.Window, destino: File) {
 fun VistaVerificacionPapelCalmo(
     esOscuro: Boolean,
     onAlternarTema: () -> Unit,
+    onAbrirDiagnostico: () -> Unit = {},
 ) {
     val c = LocalPapelCalmo.current
     val hazeState = remember { HazeState() }
@@ -297,7 +389,7 @@ fun VistaVerificacionPapelCalmo(
             BotonCircularGlass(
                 icono = IconosPapelCalmo.Back,
                 tint = c.ink,
-                onClick = {},
+                onClick = onAbrirDiagnostico,
             )
             DivisorVerticalGlass()
             Row(

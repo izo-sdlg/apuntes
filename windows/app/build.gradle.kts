@@ -43,6 +43,7 @@ compose.desktop {
             packageVersion = "1.0.0"
             description = "Apuntes Papel Calmo para Windows (PC + 2-en-1)"
             vendor = "Apuntes"
+            modules("java.desktop", "java.logging", "java.xml", "jdk.unsupported")
         }
     }
 }

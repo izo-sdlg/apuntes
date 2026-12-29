@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W2 — Puente Nativo Windows Ink (apuntes_winink.dll) + Diagnóstico en IdeaPad 5 2-en-1` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W2.1` — Librería nativa `apuntes_winink.dll` (C/C++ Win32 puro vía MSYS2 UCRT64: `WM_POINTER`, `GetPointerPenInfoHistory`, `HIMETRIC`, `rcContact`, `SM_CONVERTIBLESLATEMODE` + JNI).
-- **Último hito completado:** `Fase W1 ✅ COMPLETADA (100%)` — `nucleo/` compartido (`32/32` tests, `0` imports `android.*`), `tableta/` Android verificado sin regresiones y `windows/` «Papel Calmo» con blur real `26dp` verificado en Día/Noche (fusionado a `main`).
+- **Fase activa:** `Fase W3 — Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W3.1` — Motor Gráfico GPU Skia (`MotorTrazoSkia`, `RenderizadorFondoSkia`, `CacheTeselasSkia`, `LienzoDesktop`).
+- **Último hito completado:** `Fase W2 ✅ COMPLETADA (100%)` — `apuntes_winink.dll` (`0` DLLs externas), `PuenteWinInk`, `DetectorModoDispositivo`, `DiagnosticoLapizWindows` y calibración real en PC + tableta (`334 Hz`) e IdeaPad 5 2-en-1 (`459 Hz` + bisagra `SlateMode 1 → 0 → 1`, `CurvaPresionLapiz.kt` en `nucleo/`), fusionado a `main` y subido a `origin`.
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -108,8 +108,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | Fase | Nombre | Tareas Base | Modif. Usuario | Estado | Enlace |
 |---|---|---:|---:|---|---|
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
-| **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
-| **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
+| **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
+| **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 0 / 6 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
@@ -221,12 +221,12 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W2 — Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1
 
-- **Estado:** `🟡 EN PROGRESO`
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Construir el subsistema nativo Win32 `WM_POINTER` que AWT/Swing no ofrece (presión real, inclinación, historial de alta frecuencia `GetPointerPenInfoHistory`, separación estricta `PT_PEN` vs `PT_TOUCH` vs `PT_MOUSE`, 2 botones laterales y detección de bisagra 360°), y calibrarlo empíricamente en la **Lenovo IdeaPad 5 2-en-1** real.
 
 ### Tareas Base (Fase W2)
 
-- [ ] **W2.1 — Librería Nativa `apuntes_winink.dll` (C/C++ Win32 puro vía MSYS2 UCRT64)**
+- [x] **W2.1 — Librería Nativa `apuntes_winink.dll` (C/C++ Win32 puro vía MSYS2 UCRT64)**
   - **Archivos a crear:** `windows/native/apuntes_winink.cpp`, `windows/native/compilar_dll.ps1`
   - **Qué implementar:**
     - Subclasificación del `HWND` de Skiko/AWT (`SetWindowSubclass` en `comctl32.dll`, enlace estático `-static-libgcc -static-libstdc++` para 0 dependencias externas en cualquier PC Windows).
@@ -236,7 +236,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Exponer interfaz JNI limpia hacia Kotlin (`instalarHook(hwnd)`, `desinstalarHook(hwnd)`, `drenarEventos(...)`, `obtenerSlateMode()`).
   - **Verificación:** `compilar_dll.ps1` genera `apuntes_winink.dll` x64 sin warnings y carga limpiamente en JVM 21/25.
 
-- [ ] **W2.2 — Puente Kotlin (`PuenteWinInk.kt`) + Detector de Modo (`DetectorModoDispositivo.kt`)**
+- [x] **W2.2 — Puente Kotlin (`PuenteWinInk.kt`) + Detector de Modo (`DetectorModoDispositivo.kt`)**
   - **Archivos a crear:**
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/EventoPunteroWin.kt`
     - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/PuenteWinInk.kt`
@@ -247,14 +247,14 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - `DetectorModoDispositivo`: `Auto` (`SM_CONVERTIBLESLATEMODE`: `0` → Tablet 2-en-1, `1` → Escritorio) + override manual (`Tablet 2-en-1` / `Escritorio`).
   - **Verificación:** Tests JVM de lógica de modo/eventos + ejecución en Windows verificando recepción en vivo de eventos y cambio manual de modo.
 
-- [ ] **W2.3 — Pantalla `DiagnosticoLapizWindows` + Paquete Portable de Calibración**
+- [x] **W2.3 — Pantalla `DiagnosticoLapizWindows` + Paquete Portable de Calibración**
   - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/DiagnosticoLapizWindows.kt`
   - **Qué implementar:**
     - Lienzo de diagnóstico en vivo estilo «Papel Calmo» que muestra y permite copiar al portapapeles un reporte JSON/texto con: `tipo` (`PEN`/`TOUCH`/`MOUSE`), `accion`, `x/y` sub-píxel, `pressure` (actual/min/max), `tiltX/Y`, `Hz` reales del historial, flags exactos de los 2 botones laterales (`botonBarril`, `botonSecundario`, `borradorInvertido`), `rcContact` táctil y `SlateMode` en tiempo real al doblar la bisagra 360°.
     - Generar paquete portable (`createDistributable` o script rápido) para copiar y ejecutar sin instalar nada en la **Lenovo IdeaPad 5 2-en-1**.
   - **Verificación:** Arranque del paquete portable en Windows.
 
-- [ ] **W2.4 — Calibración Empírica Real en Lenovo IdeaPad 5 2-en-1 (y Tableta Gráfica USB)**
+- [x] **W2.4 — Calibración Empírica Real en Lenovo IdeaPad 5 2-en-1 (y Tableta Gráfica USB)**
   - **Archivos a crear/actualizar:** `nucleo/src/main/kotlin/com/conexion/apuntes/motor/CurvaPresionLapiz.kt`, `PLAN_WINDOWS.md` (anotar hallazgos reales de hardware)
   - **Qué hacer:**
     - Correr `DiagnosticoLapizWindows` en la **Lenovo IdeaPad 5 2-en-1** probando: trazo suave/fuerte, inclinación, apoyar palma completa mientras escribes, deslizar 1 dedo y pellizcar 2 dedos, pulsar botón lateral inferior y botón lateral superior, y plegar/desplegar bisagra 360°.
@@ -265,16 +265,16 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 > *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W2.A1`, etc.)*
 
 ### Puerta de Salida — Gate Fase W2 (100% Obligatorio)
-- [ ] `GW2.1` `apuntes_winink.dll` entrega `PT_PEN` con presión, inclinación e historial `GetPointerPenInfoHistory` sin pérdida de puntos.
-- [ ] `GW2.2` Separación real verificada en IdeaPad 5: `PT_PEN` y `PT_TOUCH` llegan distinguidos con `rcContact` para rechazo de palma.
-- [ ] `GW2.3` Flags exactos de los 2 botones laterales del lápiz Lenovo y cambio automático de bisagra `SlateMode 0 ↔ 1` validados en hardware real.
-- [ ] 🔒 **CIERRE OFICIAL FASE W2 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W2 → `✅ COMPLETADA (100%)` y Fase W3 → `🟡 EN PROGRESO`).*
+- [x] `GW2.1` `apuntes_winink.dll` entrega `PT_PEN` con presión, inclinación e historial `GetPointerPenInfoHistory` sin pérdida de puntos.
+- [x] `GW2.2` Separación real verificada en IdeaPad 5: `PT_PEN` y `PT_TOUCH` llegan distinguidos con `rcContact` para rechazo de palma.
+- [x] `GW2.3` Flags exactos de los 2 botones laterales del lápiz Lenovo y cambio automático de bisagra `SlateMode 0 ↔ 1` validados en hardware real.
+- [x] 🔒 **CIERRE OFICIAL FASE W2 APROBADO POR EL USUARIO** *(Cerrada 100%, fusionada a `main`, Fase W3 desbloqueada).*
 
 ---
 
 ## Fase W3 — Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W2)*
+- **Estado:** `🟡 EN PROGRESO`
 - **Objetivo:** Entregar un **Editor MVP 100% usable a diario en la Lenovo IdeaPad 5 2-en-1** (y en PC escritorio) con escritura fluida por lápiz, **rechazo de palma nativo impecable**, **desplazamiento/zoom cómodo con los dedos**, 2 botones laterales configurables, estética 1:1 «Papel Calmo» y guardado compatible `.xopp` v4.
 
 ### Tareas Base (Fase W3)

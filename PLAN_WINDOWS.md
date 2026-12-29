@@ -170,6 +170,13 @@ Dado que el lápiz de la IdeaPad 5 no tiene borrador trasero y cuenta con **2 bo
 
 > **Verificación empírica obligatoria (`W2.4`):** antes de fijar los flags exactos de los 2 botones del lápiz Lenovo y de la tableta Temu, se validarán en vivo con **`DiagnosticoLapizWindows`** (igual que `PantallaDiagnosticoLapiz` en Android), ya que algunos drivers de Lenovo envían el botón 1 como `PEN_FLAG_BARREL` y el botón 2 como `PEN_FLAG_ERASER` o `POINTER_FLAG_SECONDBUTTON` (o requieren ajustar la acción en *Lenovo Pen Settings*).
 
+### 4.5 Hallazgos Empíricos de Hardware Registrados (`W2.4`)
+
+| Equipo probado | Fecha | `digitizerCaps` / Modo | Frecuencia y precisión | Presión / Tilt reales | Botones laterales y notas clave |
+|---|---|---|---|---|---|
+| **PC Escritorio (`Windows 11`) + Tableta Gráfica USB** | `2026-12-29` | `0x88` (`NID_EXTERNAL_PEN \| NID_READY`), `tactilIntegrada=false`, `SlateMode=0` → **`Modo Escritorio`** | **334 Hz pico**, **100% sub-píxel `HIMETRIC`** (`19,172/19,172` eventos `PT_PEN`, `0` pérdidas) | Presión **`0.003 .. 1.000`**; `tiltX -24°..+60°`, `tiltY -29°..+34°` (`penMask=0xd`) | `penFlags=0x0` en `DOWN` (`pointerFlags=0x16016`); `vioBotonBarril/Secundario/Borrador=false` (driver de la tableta mapea botones a atajos de teclado/mouse → soportar ambos en `W3.2`). Perfil `CurvaPresionLapiz.PERFIL_TABLETA_GRAFICA` calibrado en `nucleo/`. |
+| **Lenovo IdeaPad 5 2-en-1 (`Windows 11`, 125% DPI) + Lápiz activo USB-C** | `2026-12-29` | `0xcd` (`NID_INTEGRATED_TOUCH \| NID_INTEGRATED_PEN \| NID_MULTI_INPUT \| NID_READY`), `tactilIntegrada=true`, `maxTouches=10`; bisagra **verificada `SlateMode 1 → 0 → 1`** en vivo vía `WM_SETTINGCHANGE` | **459 Hz pico**, **100% sub-píxel `HIMETRIC`** (`17,997/17,997`, `14,523` `PT_PEN`, `3,474` `PT_TOUCH`, `38` históricos) | Presión **`0.001 .. 1.000`**; `tiltX -33°..+62°`, `tiltY -56°..+57°` (`penMask=0xd`) | **Rechazo de palma hardware activo** (`penConTouchSimultaneo=0`); panel táctil reporta `rcContact=0` → en `W3.2` priorizar barrera `PT_PEN` + ventana hover/post-lápiz + escritura exclusiva con lápiz. Botones laterales desactivados en el driver del usuario → mapeo estándar Windows Ink por defecto (`PEN_FLAG_ERASER`/`INVERTED` = borrador rápido `hold-to-erase`; `PEN_FLAG_BARREL`/`POINTER_FLAG_SECONDBUTTON` = configurable en Ajustes: borrador rápido, barra flotante o lazo). Perfil `CurvaPresionLapiz.PERFIL_2EN1` calibrado en `nucleo/`. |
+
 ---
 
 ## 5. Dos Modos de Ergonomía en la Misma App (Cero Conflictos)

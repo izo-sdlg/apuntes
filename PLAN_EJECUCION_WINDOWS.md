@@ -1,0 +1,477 @@
+# Plan de Ejecución Técnico e Interactivo — Apuntes Windows «Papel Calmo» (IdeaPad 5 2-en-1 + PC)
+
+> **Archivo de control vivo e ingeniería exclusivo de Windows (carril independiente de Android).**
+> Lectura complementaria obligatoria:
+> - Especificación técnica y decisiones de arquitectura Windows: [`PLAN_WINDOWS.md`](PLAN_WINDOWS.md)
+> - Especificación visual 1:1 (tokens, medidas, gestos): [`diseno/ESPECIFICACION_DISENO.md`](diseno/ESPECIFICACION_DISENO.md)
+> - Referencia visual offline 1:1: [`diseno/maqueta_papel_calmo.html`](diseno/maqueta_papel_calmo.html)
+> - Plan de ejecución independiente de Android (Fases 1–5): [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md)
+
+---
+
+## 🤖 PROMPT INDEXADO OBLIGATORIO PARA EL AGENTE
+
+```text
+[INSTRUCCIONES DE EJECUCIÓN ESTRICTA — LEER ANTES DE ACTUAR]
+
+Eres el ingeniero implementador de Apuntes para Windows (PC escritorio + Lenovo IdeaPad 5 2-en-1).
+Este archivo (PLAN_EJECUCION_WINDOWS.md) es tu contrato de ejecución y panel de control.
+Debes cumplir ESTAS 7 REGLAS SIN EXCEPCIÓN:
+
+R1. AUTO-EDICIÓN OBLIGATORIA DE ESTE ARCHIVO:
+    Cada vez que completes y verifiques una tarea (ej. W1.1), DEBES editar
+    PLAN_EJECUCION_WINDOWS.md en ese mismo turno:
+      - Cambia `[ ]` por `[x]` en la tarea completada.
+      - Actualiza el conteo y porcentaje en "Índice y Tablero de Progreso".
+      - Actualiza "PUNTO DE CONTINUACIÓN ACTUAL" (siguiente ID y archivos modificados).
+
+R2. REGLA DE PUERTA ESTRICTA DEL 100% (PROHIBIDO SALTAR DE FASE):
+    NO puedes empezar, diseñar código ni tocar archivos de la Fase W(N+1) mientras la
+    Fase W(N) no esté terminada al 100%. Una fase solo está al 100% cuando:
+      (a) TODAS las tareas base `[ ]` de la Fase W(N) estén en `[x]`,
+      (b) TODAS las "Modificaciones Adicionales del Usuario" (`WN.A*`) estén en `[x]`,
+      (c) TODOS los "Criterios de Verificación (Gate)" (`GWN.*`) estén en `[x]`, y
+      (d) El usuario haya dado su APROBACIÓN EXPLÍCITA (`🔒 CIERRE OFICIAL`).
+
+R3. MODIFICACIONES ADICIONALES DURANTE O AL TERMINAR UNA FASE:
+    Si el usuario pide cualquier cambio, mejora, ajuste visual o función extra durante la
+    programación de la Fase W(N) o al revisarla al final:
+      - Agrégalo inmediatamente como un nuevo ítem `[ ] WN.A1`, `[ ] WN.A2`, etc. dentro
+        de "Modificaciones Adicionales del Usuario" de la Fase W(N) (con sus archivos y plan).
+      - Implementa, verifica y marca `[x]` cada modificación.
+      - La Fase W(N) NO se cierra mientras exista un solo `WN.A*` en `[ ]`.
+
+R4. CEREMONIA DE CIERRE DE FASE Y FLUJO GIT (MONOREPO + RAMA `windows`):
+    Cuando todos los checkboxes de la Fase W(N) (excepto `🔒 CIERRE OFICIAL`) estén en `[x]`:
+      - Cambia el estado de la fase en el Tablero a `⏳ ESPERANDO APROBACIÓN`.
+      - DETENTE y entrega un resumen técnico claro (archivos tocados, pruebas corridas y
+        verificación visual contra `diseno/maqueta_papel_calmo.html`).
+      - Pregunta explícitamente: "¿Apruebas cerrar la Fase W(N) al 100% para fusionarla a
+        `main` y pasar a la Fase W(N+1), o quieres añadir alguna modificación adicional?"
+      - SOLO tras aprobación explícita marca `[x] 🔒 CIERRE OFICIAL`, cambia la fase
+        a `✅ COMPLETADA (100%)`, cambia W(N+1) de `🔒 BLOQUEADA` a `🟡 EN PROGRESO`
+        y (si el usuario lo confirma) haz merge limpio de `windows` → `main`.
+
+R5. AISLAMIENTO ESTRICTO DE ANDROID (CERO REGRESIONES EN `tableta/`):
+    - NUNCA modifiques `PLAN_EJECUCION.md` desde tareas de Windows.
+    - `tableta/` y `windows/` mantienen proyectos Gradle SEPARADOS (nunca mezclar
+      AGP 9.0.1 con Compose Multiplatform Desktop en el mismo `settings.gradle.kts`).
+    - Ambos comparten únicamente `nucleo/` (Kotlin JVM puro, 0 imports `android.*`)
+      vía Gradle `includeBuild("../nucleo")`.
+    - Cualquier cambio en `nucleo/` o `tableta/` obliga a verificar inmediatamente
+      `testDebugUnitTest`, `assembleDebug` y `assembleRelease` en `tableta/`.
+
+R6. FIDELIDAD VISUAL 1:1 OBLIGATORIA:
+    Cada pantalla, cápsula, blur (`26dp` en Haze Skiko), color (`Color(0xFF...)`), radio,
+    gesto y regla debe coincidir EXACTAMENTE 1:1 con `diseno/ESPECIFICACION_DISENO.md` y
+    `diseno/maqueta_papel_calmo.html`, adaptando únicamente ergonomía de Windows (DPI,
+    atajos de teclado, hover cursor en Modo Escritorio y Modo Tablet 2-en-1).
+
+R7. REPORTE DE PROGRESO EN CADA TURNO:
+    Al finalizar cada turno donde avances tareas, indica explícitamente qué IDs marcaste
+    como `[x]` en `PLAN_EJECUCION_WINDOWS.md`, qué comandos de verificación pasaron y cuál
+    es el siguiente ID pendiente.
+```
+
+---
+
+## 💬 Prompts Rápidos para el Usuario (Copiar y Pegar en cualquier chat)
+
+- **Empezar o retomar Windows en un chat nuevo:**
+  > `Lee PLAN_EJECUCION_WINDOWS.md y PLAN_WINDOWS.md y sigue sus reglas obligatorias. Verifica que estamos en la rama windows, dime en qué ID estamos y comencemos con la fase activa.`
+- **Añadir una modificación durante o al final de la fase activa:**
+  > `Agrega esta modificación adicional a la fase activa en PLAN_EJECUCION_WINDOWS.md y ejecútala antes de cerrar la fase: [tu cambio aquí]`
+- **Aprobar el cierre y desbloquear la siguiente fase:**
+  > `Apruebo cerrar la Fase actual de Windows al 100%. Marca el cierre oficial en PLAN_EJECUCION_WINDOWS.md y desbloquea la siguiente fase.`
+
+---
+
+## 📍 PUNTO DE CONTINUACIÓN ACTUAL
+
+- **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
+- **Fase activa:** `Fase W1 — Base Modular (nucleo/ + Esqueleto windows/ «Papel Calmo»)` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W1.1` — Actualizar `.gitignore` para `nucleo/` y `windows/` y crear librería Kotlin JVM pura `nucleo/` con las clases independientes de plataforma + sus tests JVM.
+- **Último hito completado:** Planificación y separación limpia de planes (`PLAN_EJECUCION.md` solo Android ↔ `PLAN_EJECUCION_WINDOWS.md` solo Windows) y creación de rama `windows`.
+- **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
+  - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
+  - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
+  - Compilador nativo C/C++ x64 listo: MSYS2 UCRT64 (`C:\msys64\ucrt64\bin\gcc.exe` 16.2.0 y `g++.exe`)
+- **Hardware objetivo de pruebas:**
+  - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
+  - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
+- **Última actualización:** `2026-12-29` (creación del plan independiente `PLAN_EJECUCION_WINDOWS.md`, `W1` → `🟡 EN PROGRESO`).
+
+---
+
+## 📊 Índice y Tablero de Progreso
+
+| Fase | Nombre | Tareas Base | Modif. Usuario | Estado | Enlace |
+|---|---|---:|---:|---|---|
+| **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 0 / 5 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
+| **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
+| **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 0 / 5 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+
+> **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
+
+---
+
+## 🗂️ Mapa de Arquitectura y Aislamiento (Monorepo Seguro)
+
+```text
+conexion/ (repo GitHub: izo-sdlg/apuntes)
+├── nucleo/                          # Proyecto Gradle independiente (Kotlin JVM puro, 0 android.*)
+│   ├── settings.gradle.kts          # rootProject.name = "apuntes-nucleo"
+│   ├── build.gradle.kts             # kotlin("jvm"), kxml2, junit
+│   └── src/
+│       ├── main/kotlin/com/conexion/apuntes/
+│       │   ├── documento/           # ModeloDocumento, CodecXopp (kxml2), JournalAutoguardado (File), HistorialComandos
+│       │   ├── motor/               # IndiceEspacial, MotorBorrador, MaquinaPuntaQuieta,
+│       │   │                        # DetectorTapMultidedo, FiltroRechazoPalma, CurvaPresionLapiz
+│       │   └── datos/               # GestorMateriasPuro (sin SharedPreferences/Context)
+│       └── test/kotlin/...          # Tests JVM compartidos (validan Android + Windows a la vez)
+│
+├── tableta/                         # Proyecto Gradle Android (AGP 9.0.1 — SIN Compose Multiplatform)
+│   └── settings.gradle.kts          # includeBuild("../nucleo") + include(":app")
+│
+└── windows/                         # Proyecto Gradle Desktop independiente (Compose Desktop + Skia + Haze)
+    ├── settings.gradle.kts          # includeBuild("../nucleo") + include(":app")
+    ├── gradle/libs.versions.toml
+    ├── native/                      # Código C/C++ Win32 (compilado con MSYS2 UCRT64 gcc/g++)
+    │   ├── apuntes_winink.cpp       # WM_POINTER*, GetPointerPenInfoHistory, HIMETRIC, SlateMode, Clipboard DIB
+    │   └── compilar_dll.ps1         # Script reproducible -> genera apuntes_winink.dll x64
+    └── app/
+        └── src/main/kotlin/com/conexion/apuntes/desktop/
+            ├── MainDesktop.kt
+            ├── tema/                # PaletaPapelCalmo, IconosPapelCalmo, AppleGlass (Haze Skiko)
+            ├── entrada/             # PuenteWinInk, GestorEntradaWindows, DetectorModoDispositivo, DiagnosticoLapizWindows
+            ├── lienzo/              # MotorTrazoSkia, RenderizadorFondoSkia, CacheTeselasSkia, LienzoDesktop
+            ├── editor/              # PantallaEditorDesktop, BarraFlotanteDesktop, IslaDocumentosDesktop, HaloPuntaQuieta
+            ├── biblioteca/          # PantallaBibliotecaDesktop, BibliotecaDesktopViewModel
+            ├── documento/           # ExportadorPdfDesktop (PDFBox JVM), RenderizadorPdfDesktop, RenderizadorPreviewDesktop
+            ├── datos/               # BaseDatosDesktop (sqlite-jdbc + FTS5), ConfigToml, VigilanteDrive
+            └── red/                 # ServidorLocalDesktop (:8787), PortapapelesWindows (WM_CLIPBOARDUPDATE)
+```
+
+---
+
+## Fase W1 — Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo»)
+
+- **Estado:** `🟡 EN PROGRESO`
+- **Objetivo:** Crear la librería pura `nucleo/` con las piezas ya probadas de Android, enlazarla en `tableta/` verificando **0 regresiones en Android**, y levantar el proyecto independiente `windows/` con Compose Desktop + Skia + Haze (blur real `26dp`) y la paleta «Papel Calmo» 1:1 en Día y Noche.
+
+### Tareas Base (Fase W1)
+
+- [ ] **W1.1 — Actualizar `.gitignore` y crear proyecto Gradle `nucleo/` (Kotlin JVM puro)**
+  - **Archivos a modificar/crear:** `.gitignore`, `nucleo/settings.gradle.kts`, `nucleo/build.gradle.kts`, `nucleo/gradle/libs.versions.toml`
+  - **Qué hacer:**
+    - Añadir a `.gitignore` los directorios de build y binarios generados de `nucleo/` y `windows/` (`nucleo/.gradle/`, `nucleo/build/`, `windows/.gradle/`, `windows/.kotlin/`, `windows/build/`, `windows/app/build/`, `*.dll`, `*.msi`, `*.o`, `*.obj`).
+    - Configurar `nucleo/` con `group = "com.conexion.apuntes"`, `kotlin("jvm")`, Java 17 target (compatible tanto con Android `tableta/` como con Desktop `windows/`), `kxml2` (para `CodecXopp`) y `junit`.
+  - **Verificación:** `gradle test` en `nucleo/` termina con código `0`.
+
+- [ ] **W1.2 — Extraer núcleo puro a `nucleo/` y migrar sus tests JVM**
+  - **Archivos a mover/adaptar hacia `nucleo/src/main/kotlin/com/conexion/apuntes/`:**
+    - `documento/ModeloDocumento.kt` *(0 imports Android — directo)*
+    - `documento/HistorialComandos.kt` *(0 imports Android — directo)*
+    - `documento/CodecXopp.kt` *(sustituir `android.util.Xml` por `XmlPullParserFactory.newInstance()` de `kxml2`)*
+    - `documento/JournalAutoguardado.kt` *(recibir `directorioBase: File` en constructor; dejar wrapper ligero Android en `tableta/` pasando `context.filesDir`)*
+    - `motor/IndiceEspacial.kt` *(0 imports Android — directo)*
+    - `motor/MotorBorrador.kt` *(0 imports Android — directo)*
+    - `motor/MaquinaPuntaQuieta.kt`, `DetectorTapMultidedo.kt`, `FiltroRechazoPalma.kt` *(extraídos desde `GestorEntradaStylus.kt` manteniendo exactamente los mismos nombres y paquete)*
+    - `datos/GestorMateriasPuro.kt` *(lógica pura `normalizarClave`, `combinar`, `aplicarEdicion`, modelos `MateriaGuardada` y `ResultadoEdicionMateria`, conservando `GestorMaterias.kt` en Android como adaptador de `SharedPreferences`)*
+    - Mover los tests unitarios JVM correspondientes a `nucleo/src/test/kotlin/`.
+  - **Verificación:** Todos los tests JVM de `nucleo/` (codec `.xopp` round-trip, journal, borrador 3 modos, índice espacial, punta quieta, tap multidedo, rechazo palma, gestor de materias) pasan al 100%.
+
+- [ ] **W1.3 — Conectar `tableta/` (Android) a `../nucleo` vía `includeBuild` sin regresiones**
+  - **Archivos a modificar:** `tableta/settings.gradle.kts`, `tableta/app/build.gradle.kts`, wrappers mínimos en `tableta/app/src/main/java/com/conexion/apuntes/`
+  - **Qué hacer:**
+    - Añadir `includeBuild("../nucleo")` en `tableta/settings.gradle.kts` y `implementation("com.conexion.apuntes:nucleo")` en `tableta/app/build.gradle.kts`.
+    - Eliminar duplicados en `tableta/app/` que ya viven en `nucleo/`.
+  - **Verificación obligatoria (Regla R5):** En `tableta/`, ejecutar `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` — todos en verde con **0 regresiones**.
+
+- [ ] **W1.4 — Crear proyecto independiente `windows/` (Compose Desktop + Skia + Haze)**
+  - **Archivos a crear:** `windows/settings.gradle.kts`, `windows/build.gradle.kts`, `windows/gradle/libs.versions.toml`, `windows/app/build.gradle.kts`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/MainDesktop.kt`
+  - **Qué hacer:**
+    - Configurar Compose Multiplatform Desktop (`compose.desktop.currentOs`), `includeBuild("../nucleo")`, `dev.chrisbanes.haze:haze` (soporte nativo Skiko Desktop), `kotlinx-coroutines-swing` y `junit`.
+    - Configurar ventana nativa Windows con icono «Papel Calmo» y título limpio, arranque rápido y soporte DPI de Windows (`100%–200%`).
+  - **Verificación:** `gradle :app:run` en `windows/` abre la ventana nativa sin errores en Skia/Direct3D12.
+
+- [ ] **W1.5 — Sistema visual «Papel Calmo» 1:1 en `windows/` (Paleta, Iconos y `AppleGlass` con Haze Skiko)**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/tema/PaletaPapelCalmo.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/tema/IconosPapelCalmo.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/tema/AppleGlass.kt`
+  - **Qué hacer:**
+    - Portar fielmente 1:1 todos los tokens Light (*Papel Cálido*) / Dark (*Noche Mate*), vectores `1.75dp` (`StrokeCap.Round`) y el modificador `appleGlass` (`26dp` blur real vía Haze sobre Skiko + borde hairline + brillo especular superior).
+    - Mostrar vista de verificación inicial (hoja cuadriculada + cápsula Apple Glass flotante + toggle Día/Noche) confirmando que `nucleo/` carga un `Documento` de prueba.
+  - **Verificación:** Comprobar visualmente blur real sobre cuadrícula en Día y Noche en Windows + `gradle test` en `windows/`.
+
+### Modificaciones Adicionales del Usuario (Fase W1)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W1.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W1 (100% Obligatorio)
+- [ ] `GW1.1` `nucleo/` compila y pasa 100% de sus tests JVM con 0 imports `android.*`.
+- [ ] `GW1.2` `tableta/` (Android) pasa `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` sin regresiones.
+- [ ] `GW1.3` `windows/` compila y abre ventana nativa «Papel Calmo» con blur real (`26dp`) en Día y Noche.
+- [ ] 🔒 **CIERRE OFICIAL FASE W1 APROBADO POR EL USUARIO** *(Al aprobar: merge opcional `windows` → `main`, cambiar Fase W1 → `✅ COMPLETADA (100%)` y Fase W2 → `🟡 EN PROGRESO`).*
+
+---
+
+## Fase W2 — Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1
+
+- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W1)*
+- **Objetivo:** Construir el subsistema nativo Win32 `WM_POINTER` que AWT/Swing no ofrece (presión real, inclinación, historial de alta frecuencia `GetPointerPenInfoHistory`, separación estricta `PT_PEN` vs `PT_TOUCH` vs `PT_MOUSE`, 2 botones laterales y detección de bisagra 360°), y calibrarlo empíricamente en la **Lenovo IdeaPad 5 2-en-1** real.
+
+### Tareas Base (Fase W2)
+
+- [ ] **W2.1 — Librería Nativa `apuntes_winink.dll` (C/C++ Win32 puro vía MSYS2 UCRT64)**
+  - **Archivos a crear:** `windows/native/apuntes_winink.cpp`, `windows/native/compilar_dll.ps1`
+  - **Qué implementar:**
+    - Subclasificación del `HWND` de Skiko/AWT (`SetWindowSubclass` en `comctl32.dll`, enlace estático `-static-libgcc -static-libstdc++` para 0 dependencias externas en cualquier PC Windows).
+    - Interceptar `WM_POINTERENTER`, `WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERLEAVE`, `WM_POINTERCAPTURECHANGED`.
+    - Extraer historial completo `GetPointerPenInfoHistory` en orden cronológico + precisión sub-píxel `HIMETRIC` (`ptHimetricLocationRaw` / `GetPointerDeviceRects`) + `pressure` (0..1024 → `0f..1f`), `tiltX`/`tiltY`, `PEN_FLAG_BARREL`, `PEN_FLAG_ERASER`, `PEN_FLAG_INVERTED`, `POINTER_FLAG_SECONDBUTTON` y `rcContact` en `PT_TOUCH` (área de contacto para rechazo de palma).
+    - Detectar bisagra 360°: `GetSystemMetrics(SM_CONVERTIBLESLATEMODE)` al iniciar y al recibir `WM_SETTINGCHANGE` (`ConvertibleSlateMode`).
+    - Exponer interfaz JNI limpia hacia Kotlin (`instalarHook(hwnd)`, `desinstalarHook(hwnd)`, `drenarEventos(...)`, `obtenerSlateMode()`).
+  - **Verificación:** `compilar_dll.ps1` genera `apuntes_winink.dll` x64 sin warnings y carga limpiamente en JVM 21/25.
+
+- [ ] **W2.2 — Puente Kotlin (`PuenteWinInk.kt`) + Detector de Modo (`DetectorModoDispositivo.kt`)**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/EventoPunteroWin.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/PuenteWinInk.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/DetectorModoDispositivo.kt`
+  - **Qué implementar:**
+    - Carga automática de `apuntes_winink.dll` desde recursos empaquetados (extraída a `%LOCALAPPDATA%\Apuntes\native\`) con degradación segura a respaldo mouse si falla.
+    - Obtención del `HWND` nativo de `ComposeWindow` (`JAWT` o `FindWindow` por título único temporal / reflexión segura) y despacho de `EventoPunteroWin` a `StateFlow` / cola lock-free.
+    - `DetectorModoDispositivo`: `Auto` (`SM_CONVERTIBLESLATEMODE`: `0` → Tablet 2-en-1, `1` → Escritorio) + override manual (`Tablet 2-en-1` / `Escritorio`).
+  - **Verificación:** Tests JVM de lógica de modo/eventos + ejecución en Windows verificando recepción en vivo de eventos y cambio manual de modo.
+
+- [ ] **W2.3 — Pantalla `DiagnosticoLapizWindows` + Paquete Portable de Calibración**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/DiagnosticoLapizWindows.kt`
+  - **Qué implementar:**
+    - Lienzo de diagnóstico en vivo estilo «Papel Calmo» que muestra y permite copiar al portapapeles un reporte JSON/texto con: `tipo` (`PEN`/`TOUCH`/`MOUSE`), `accion`, `x/y` sub-píxel, `pressure` (actual/min/max), `tiltX/Y`, `Hz` reales del historial, flags exactos de los 2 botones laterales (`botonBarril`, `botonSecundario`, `borradorInvertido`), `rcContact` táctil y `SlateMode` en tiempo real al doblar la bisagra 360°.
+    - Generar paquete portable (`createDistributable` o script rápido) para copiar y ejecutar sin instalar nada en la **Lenovo IdeaPad 5 2-en-1**.
+  - **Verificación:** Arranque del paquete portable en Windows.
+
+- [ ] **W2.4 — Calibración Empírica Real en Lenovo IdeaPad 5 2-en-1 (y Tableta Gráfica USB)**
+  - **Archivos a crear/actualizar:** `nucleo/src/main/kotlin/com/conexion/apuntes/motor/CurvaPresionLapiz.kt`, `PLAN_WINDOWS.md` (anotar hallazgos reales de hardware)
+  - **Qué hacer:**
+    - Correr `DiagnosticoLapizWindows` en la **Lenovo IdeaPad 5 2-en-1** probando: trazo suave/fuerte, inclinación, apoyar palma completa mientras escribes, deslizar 1 dedo y pellizcar 2 dedos, pulsar botón lateral inferior y botón lateral superior, y plegar/desplegar bisagra 360°.
+    - Registrar constantes exactas en `CurvaPresionLapiz.kt` (`perfil_2en1` y `perfil_tableta_grafica`).
+  - **Verificación:** Reporte real verificado y mapeo de ambos botones laterales confirmado.
+
+### Modificaciones Adicionales del Usuario (Fase W2)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W2.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W2 (100% Obligatorio)
+- [ ] `GW2.1` `apuntes_winink.dll` entrega `PT_PEN` con presión, inclinación e historial `GetPointerPenInfoHistory` sin pérdida de puntos.
+- [ ] `GW2.2` Separación real verificada en IdeaPad 5: `PT_PEN` y `PT_TOUCH` llegan distinguidos con `rcContact` para rechazo de palma.
+- [ ] `GW2.3` Flags exactos de los 2 botones laterales del lápiz Lenovo y cambio automático de bisagra `SlateMode 0 ↔ 1` validados en hardware real.
+- [ ] 🔒 **CIERRE OFICIAL FASE W2 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W2 → `✅ COMPLETADA (100%)` y Fase W3 → `🟡 EN PROGRESO`).*
+
+---
+
+## Fase W3 — Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5
+
+- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W2)*
+- **Objetivo:** Entregar un **Editor MVP 100% usable a diario en la Lenovo IdeaPad 5 2-en-1** (y en PC escritorio) con escritura fluida por lápiz, **rechazo de palma nativo impecable**, **desplazamiento/zoom cómodo con los dedos**, 2 botones laterales configurables, estética 1:1 «Papel Calmo» y guardado compatible `.xopp` v4.
+
+### Tareas Base (Fase W3)
+
+- [ ] **W3.1 — Motor Gráfico GPU Skia (`MotorTrazoSkia`, `RenderizadorFondoSkia`, `CacheTeselasSkia`)**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/MotorTrazoSkia.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/RenderizadorFondoSkia.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/CacheTeselasSkia.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt`
+  - **Qué implementar:**
+    - Capa seca en teselas `512 × 512 px` (`org.jetbrains.skia.Image`, LRU por `(paginaId, zoomDiscreto, tileX, tileY)`) consultando `IndiceEspacial` de `nucleo/`.
+    - Capa húmeda GPU en vivo con suavizado Catmull-Rom + presión variable (`CurvaPresionLapiz`), 4 estilos de línea (`plain`, `dash`, `dashdot`, `dot`), resaltador `Multiply` / noche, y cursor de precisión en hover (punto `3dp` en 2-en-1; anillo al grosor real en Escritorio).
+    - Plantillas vectoriales nítidas a cualquier zoom (`0.15x–10x`): `plain`, `ruled`, `lined`, `graph`, `dotted` + tamaños `A1–A5`, `Carta`, `Legal`, personalizado (Vertical/Horizontal).
+  - **Verificación:** Abrir un `.xopp` real con 6,700+ trazos y 17 imágenes comprobando fluidez a zoom `6x`.
+
+- [ ] **W3.2 — Gestor de Entrada Dual: Rechazo de Palma + Dedos + Lápiz + Atajos (`GestorEntradaWindows.kt`)**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/GestorEntradaWindows.kt`
+  - **Qué implementar:**
+    - **Modo Tablet 2-en-1 (`SlateMode == 0` o forzado):**
+      - Escritura **exclusiva** con `PT_PEN` (`touchDrawing` desactivado por defecto).
+      - **Rechazo de palma nativo en 2 capas:** (1) cualquier proximidad/hover/contacto de `PT_PEN` cancela/bloquea toques de palma (`PT_TOUCH` con ventana de guarda post-levantamiento); (2) `FiltroRechazoPalma` de `nucleo/` rechaza contactos amplios por área `rcContact`.
+      - **Navegación con dedos:** **1 dedo** desplaza/panea suavemente la hoja (con inercia), **2 dedos** pellizco continuo de zoom (`0.15x–10x`) centrado en el punto medio, **tap 2 dedos = `Undo`**, **tap 3 dedos = `Redo`** (`DetectorTapMultidedo`).
+      - **Gesto «Punta quieta»** (`MaquinaPuntaQuieta`: `130ms` halo → `460ms` invocar barra flotante sin manchar la hoja).
+      - **2 botones laterales configurables** (defecto: inferior mantenido = *borrador rápido `hold-to-erase`*, superior = *invocar barra flotante / lazo*).
+    - **Modo Escritorio (`SlateMode == 1` o forzado):**
+      - `PT_PEN` + respaldo `PT_MOUSE` (para tableta gráfica sin Windows Ink o ratón).
+      - Navegación: `Espacio + arrastrar` / botón central, `Ctrl + rueda` zoom al cursor, `Rueda` vertical, `Shift + rueda` horizontal.
+      - Atajos: `Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, `Ctrl+S`, `Ctrl+O`, `Ctrl+N`, `1–5` herramientas, `E` borrador, `H` mano, `Ctrl+V` pegar imagen, `F11` pantalla completa.
+  - **Verificación:** Tests JVM de máquina de estados de entrada + prueba real con palma apoyada + dedos + lápiz en la IdeaPad 5 2-en-1.
+
+- [ ] **W3.3 — Interfaz del Editor MVP «Papel Calmo» 1:1 en Windows**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/PantallaEditorDesktop.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/BarraFlotanteDesktop.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/IslaDocumentosDesktop.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/HaloPuntaQuietaDesktop.kt`
+  - **Qué implementar (1:1 con `diseno/ESPECIFICACION_DISENO.md`):**
+    - `IslaDocumentosDesktop` (`<`, `● Título ⌄` con renombrado rápido, `⇄` pestañas abiertas con miniaturas reales), cápsula derecha (`Undo`, `Redo`, `Capas`, indicador guardado/sync + selector rápido de modo `Auto / 2-en-1 / Escritorio` y tema Día/Noche).
+    - `BarraFlotanteDesktop`: en Modo 2-en-1 flotante en punta / micro-píldora inferior o fijada con `📌`; en Modo Escritorio fijada arriba compacta por defecto.
+    - Popovers Apple Glass (`26dp` blur): Bolígrafo (5 grosores exactos `0.42–5.67 pt`, 4 estilos, paleta `xournal`/`xournalpp`, presión), Resaltador, Borrador (3 modos: `deleteStroke`, `standard` splitting, `whiteout`), Páginas (añadir antes/después/final, duplicar, borrar, plantilla/tamaño, auto-añadir página al final) e Insertar imagen (archivo o `Ctrl+V`).
+  - **Verificación:** Comparación visual lado a lado contra `diseno/maqueta_papel_calmo.html` en Día y Noche.
+
+- [ ] **W3.4 — Autoguardado Incremental (`JournalAutoguardado`) + Abrir/Guardar `.xopp` v4 + Miniaturas**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/RenderizadorPreviewDesktop.kt`
+  - **Qué implementar:**
+    - Integrar `JournalAutoguardado` y `CodecXopp` de `nucleo/` con guardado automático seguro (staging temporal + `fsync` + reemplazo atómico).
+    - Generar `<preview>` PNG de página 1 en Skia al guardar `.xopp` para que tanto Windows como Android y Xournal++ muestren miniatura instantánea.
+    - Permitir abrir cualquier `.xopp` existente desde diálogo nativo o arrastrando el archivo a la ventana.
+  - **Verificación:** Escribir, cerrar abruptamente y recuperar sin pérdida; abrir el `.xopp` generado en Xournal++ 1.3.8 y verificar trazos, presión, imágenes y `<preview>`.
+
+- [ ] **W3.5 — Paquete Portable MVP para Lenovo IdeaPad 5 2-en-1**
+  - **Qué hacer:** Generar paquete portable auto-contenido con `apuntes_winink.dll` para probar el Editor MVP en uso real de clase/estudio en la IdeaPad 5.
+  - **Verificación:** Arranque en la IdeaPad 5 sin requerir IDE ni Gradle.
+
+- [ ] **W3.6 — Prueba Real de Estudio (15 min) en Lenovo IdeaPad 5 2-en-1**
+  - **Qué probar:** Escribir 15 minutos reales con palma apoyada, desplazarse con 1 dedo, hacer zoom con 2 dedos, usar botón lateral como borrador rápido, insertar una imagen, guardar `.xopp` y abrirlo en Xournal++ 1.3.8 en PC.
+
+### Modificaciones Adicionales del Usuario (Fase W3)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W3.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W3 (100% Obligatorio)
+- [ ] `GW3.1` En la **IdeaPad 5 2-en-1**: escritura con lápiz fluida, rechazo de palma sin marcas fantasma y paneo/zoom con dedos completamente cómodos.
+- [ ] `GW3.2` En **PC + tableta gráfica**: trazado fluido, cursor anillo en hover y atajos de teclado verificados.
+- [ ] `GW3.3` Interoperabilidad `.xopp` v4 100% bidireccional confirmada con Xournal++ 1.3.8 (y compatible con Android).
+- [ ] `GW3.4` Fidelidad visual 1:1 del Editor «Papel Calmo» en Día y Noche.
+- [ ] 🔒 **CIERRE OFICIAL FASE W3 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W3 → `✅ COMPLETADA (100%)` y Fase W4 → `🟡 EN PROGRESO`).*
+
+---
+
+## Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive
+
+- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W3)*
+- **Objetivo:** Sumar anotación y exportación PDF vectorial (`AppendMode.APPEND`), construir la Biblioteca «Papel Calmo» en Windows sobre SQLite + FTS5 local y activar la sincronización segura con Google Drive para escritorio entre PC, IdeaPad 5 y Android.
+
+### Tareas Base (Fase W4)
+
+- [ ] **W4.1 — Anotación de PDFs de Fondo + Exportador PDF Vectorial (`Apache PDFBox JVM`)**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/RenderizadorPdfDesktop.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/documento/ExportadorPdfDesktop.kt`
+  - **Qué implementar:**
+    - Renderizado nítido por teselas/zoom de `doc.xopp.bg.pdf` usando `PDFRenderer` cacheado en `CacheTeselasSkia`.
+    - Importar PDF para anotar (desde botón `+` o arrastrando un PDF sobre la ventana).
+    - Exportación vectorial con `PDDocument` + `PDPageContentStream(AppendMode.APPEND)` (conservando texto seleccionable/buscable, eje Y convertido y opacidad de resaltador).
+  - **Verificación:** Anotar un PDF real en Windows, exportarlo, abrir en navegador al 400% (texto seleccionable y trazos vectoriales) y abrir su `.xopp` en Xournal++ 1.3.8.
+
+- [ ] **W4.2 — Índice SQLite Local (`sqlite-jdbc` + FTS5) y Lector `ConfigToml.kt`**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/ConfigToml.kt`
+  - **Qué implementar:**
+    - `BaseDatosDesktop`: índice SQLite + FTS5 (`unicode61 remove_diacritics 2`) almacenado en `%LOCALAPPDATA%\Apuntes\indice.sqlite3` (NUNCA dentro de Drive) + caché `.miniaturas\` local.
+    - `ConfigToml`: lee y guarda `conexion.toml` 100% compatible con la configuración existente (`[pc] archivar`, `[materias]`, `[materias_cortas]`, clave de red, puerto `8787`, auto-detección de carpeta de Google Drive).
+  - **Verificación:** Tests JVM de lectura `conexion.toml` y búsqueda FTS5 sin acentos ni tildes.
+
+- [ ] **W4.3 — Vigilante de Google Drive Anti-Conflicto (`VigilanteDrive.kt`)**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/VigilanteDrive.kt`
+  - **Qué implementar:**
+    - `WatchService` sobre `<Drive>\Mi unidad\Apuntes\Clases\` con debounce de `1.5 s`.
+    - Guardado atómico en `%LOCALAPPDATA%\Apuntes\staging\<doc_id>.tmp` + `fsync` + `Files.move` con reintento corto ante `AccessDeniedException` de Drive.
+    - Control optimista de conflictos por SHA-256: si cambió en Drive mientras había cambios locales sin guardar, **NUNCA sobreescribir** — guardar `<Título> (conflicto <Equipo> YYYY-MM-DD HH-mm).xopp` y avisar limpiamente.
+  - **Verificación:** Tests JVM simulando los 3 casos (sin conflicto, cambio remoto limpio, conflicto offline simultáneo).
+
+- [ ] **W4.4 — Pantalla Biblioteca «Papel Calmo» 1:1 en Windows**
+  - **Archivos a crear:**
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/BibliotecaDesktopViewModel.kt`
+    - `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/PantallaBibliotecaDesktop.kt`
+  - **Qué implementar:**
+    - Sidebar colapsable de materias con colores, edición (añadir/renombrar/cambiar color/eliminar seguro usando `GestorMateriasPuro`), buscador instantáneo (`Ctrl+F`), selector `Ordenar`, grid de tarjetas `3:2` con miniaturas reales (atenuadas en *Noche Mate*), botón `+` (`Nuevo cuaderno` / `Importar PDF`), drag & drop de PDFs/imágenes/`.xopp`, y navegación fluida `Biblioteca ↔ Editor`.
+  - **Verificación:** Comparación visual 1:1 contra `diseno/maqueta_papel_calmo.html` en Día y Noche.
+
+- [ ] **W4.5 — Prueba E2E de Sincronización 2 PCs vía Google Drive (IdeaPad 5 ↔ PC Escritorio)**
+  - **Qué probar:** Crear/editar cuaderno en IdeaPad 5 (`archivar = false`) → ver aparición y actualización automática en PC Escritorio (`archivar = true`) → provocar conflicto offline y validar creación segura de copia `(conflicto ...)`.
+
+### Modificaciones Adicionales del Usuario (Fase W4)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W4.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W4 (100% Obligatorio)
+- [ ] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.
+- [ ] `GW4.2` Biblioteca «Papel Calmo» indexa, busca (sin tildes), crea, importa y gestiona materias 1:1.
+- [ ] `GW4.3` Sincronización IdeaPad 5 ↔ Google Drive ↔ PC Escritorio verificada sin corrupción, sin duplicados y con protección anti-conflicto probada.
+- [ ] 🔒 **CIERRE OFICIAL FASE W4 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W4 → `✅ COMPLETADA (100%)` y Fase W5 → `🟡 EN PROGRESO`).*
+
+---
+
+## Fase W5 — Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python)
+
+- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W4)*
+- **Objetivo:** Absorber el 100% de la funcionalidad de `conexion/` (`servidor.py`, `ingesta.py`, `portapapeles.py`, `escritorio.py`) dentro de la app Windows con retrocompatibilidad total hacia la app Android existente.
+
+### Tareas Base (Fase W5)
+
+- [ ] **W5.1 — Servidor HTTP Local (`ServidorLocalDesktop.kt`, puerto `8787`)**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktop.kt`
+  - **Qué implementar:**
+    - Autenticación con la clave de `conexion.toml` (401 si no coincide).
+    - Endpoints 100% retrocompatibles con Android: `GET /api/materias`, `GET /api/buscar`, `POST /api/subir` (con `X-Doc-Id`, `X-Rol`, `X-Modificado` + micro-manifiesto `.conexion.json`), `GET /api/notas/sync`, `GET /archivo/<id>`, `GET /archivo/xopp/<doc_id>`, `GET/POST /api/portapapeles`, `GET /api/portapapeles/imagen`.
+  - **Verificación:** Suite de tests HTTP JVM validando todos los endpoints y autenticación.
+
+- [ ] **W5.2 — Portapapeles Compartido Windows (`PortapapelesWindows.kt` — Texto + `Win+Shift+S`)**
+  - **Archivos a crear/modificar:** `windows/native/apuntes_winink.cpp` (extensión `WM_CLIPBOARDUPDATE` + lectura `CF_DIB`), `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/PortapapelesWindows.kt`
+  - **Qué implementar:**
+    - Monitor de portapapeles de Windows en tiempo real para texto y capturas de pantalla (`Win+Shift+S`, `CF_DIB` convertida a PNG en memoria, límite `8 MB`, sin escribir en disco) + toggle pausar/reanudar desde la barra inferior/Transferencia.
+  - **Verificación:** Copiar texto y captura `Win+Shift+S` en Windows y consultar `/api/portapapeles` y `/api/portapapeles/imagen`.
+
+- [ ] **W5.3 — Archivador de Bandejas (`Entrada/` y `Apuntes-tableta/`) con Regla `archivar = true/false`**
+  - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/ArchivadorBandejas.kt`
+  - **Qué implementar:**
+    - Solo si `archivar = true` en `conexion.toml`, mover y renombrar lotes de `Entrada/` y `Apuntes-tableta/` hacia `Clases/<Materia>/<mes>/`, reemplazando en sitio por `doc_id` (0 copias `-2`), emparejando `.xopp` + `.pdf` + `.xopp.bg.pdf` y limpiando `.conexion.json`.
+  - **Verificación:** Tests JVM de archivado, reemplazo sin duplicados y cambio de materia.
+
+- [ ] **W5.4 — Prueba de Regresión Real con la App Android Actual**
+  - **Qué probar:** Apuntar la Honor Pad 9 actual al nuevo servidor embebido de la app Windows (sin cambiar nada en Android): subir cuaderno `.xopp + .pdf`, actualizarlo 2 veces sin duplicados, buscar notas desde Android y probar portapapeles bidireccional.
+
+### Modificaciones Adicionales del Usuario (Fase W5)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W5.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W5 (100% Obligatorio)
+- [ ] `GW5.1` App Android actual se conecta, sube, busca y sincroniza contra `ServidorLocalDesktop` sin errores ni duplicados.
+- [ ] `GW5.2` Portapapeles compartido bidireccional (texto + capturas `Win+Shift+S`) verificado.
+- [ ] `GW5.3` Regla de archivador único (`archivar = true` en PC, `false` en IdeaPad 5) validada.
+- [ ] 🔒 **CIERRE OFICIAL FASE W5 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W5 → `✅ COMPLETADA (100%)` y Fase W6 → `🟡 EN PROGRESO`).*
+
+---
+
+## Fase W6 — Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre
+
+- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W5)*
+- **Objetivo:** Empaquetar el instalador y distribución portable final con JRE embebido mínimo, integrar las herramientas avanzadas que se hayan añadido a `nucleo/` y cerrar oficialmente la versión Windows.
+
+### Tareas Base (Fase W6)
+
+- [ ] **W6.1 — Integrar Motores Avanzados Compartidos desde `nucleo/` (Paridad Xournal++)**
+  - **Qué hacer:** Conectar en `windows/` las herramientas avanzadas disponibles en `nucleo/` (Reglas directas: Regla/Escuadra/Compás con manijas + 2 dedos, Formas + snapping, Lazo/Selección, Espacio vertical, Capas, Cuadros de texto, Recoloración Modo Noche en PDFs, LaTeX/Láser según avance de `nucleo/`).
+  - **Verificación:** Abrir en Xournal++ 1.3.8 cuaderno usando todas las herramientas avanzadas.
+
+- [ ] **W6.2 — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo)**
+  - **Archivos a modificar:** `windows/app/build.gradle.kts`, icono `.ico` «Papel Calmo» generado desde el vector oficial (`ic_launcher_foreground.xml`).
+  - **Qué hacer:** Configurar `packageMsi` y `createDistributable` embebiendo solo los módulos JVM necesarios (`jlink`), `apuntes_winink.dll` e icono oficial (arranque en frío `< 2 s`, 0 requisitos de Java en la máquina destino).
+  - **Verificación:** Instalar y ejecutar limpiamente en PC escritorio e IdeaPad 5 2-en-1.
+
+- [ ] **W6.3 — Validación Final en los 3 Dispositivos y Retiro Limpio de Tkinter**
+  - **Qué verificar:** Ciclo completo de estudio y sincronización entre **Lenovo IdeaPad 5 2-en-1** (`archivar = false`) ↔ **PC Escritorio** (`archivar = true`) ↔ **Tablet Android**, confirmando que `conexion/escritorio.py` queda sustituido sin pérdida de funciones.
+
+- [ ] **W6.4 — Documentación Unificada (`README.md`)**
+  - **Archivos a modificar:** `README.md`
+  - **Qué hacer:** Documentar instalación, configuración y flujo de trabajo de los 3 dispositivos (Android + Windows 2-en-1 + PC Escritorio) y compilación reproducible de `apuntes_winink.dll` y el instalador Windows.
+
+### Modificaciones Adicionales del Usuario (Fase W6)
+> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W6.A1`, etc.)*
+
+### Puerta de Salida — Gate Fase W6 (100% Obligatorio)
+- [ ] `GW6.1` **IdeaPad 5 2-en-1:** cambio automático `Modo Tablet 2-en-1 ↔ Escritorio`, rechazo de palma perfecto, presión/inclinación, navegación táctil con dedos y 2 botones laterales verificados.
+- [ ] `GW6.2` **PC + Tableta gráfica:** cursor en hover, atajos de teclado y trazado fluido (Windows Ink + respaldo mouse) verificados.
+- [ ] `GW6.3` **Sincronización 3 dispositivos:** Android ↔ IdeaPad 5 ↔ PC Escritorio sin duplicados, sin corrupción de Drive y con conflicto offline manejado con seguridad.
+- [ ] `GW6.4` **Empaquetado Release:** `Apuntes.msi` / portable arranca en `< 2 s` sin dependencias externas.
+- [ ] `GW6.5` **Fidelidad visual 1:1 «Papel Calmo»** verificada en Día y Noche en ambos factores de forma Windows.
+- [ ] 🔒 **CIERRE OFICIAL FASE W6 Y PROYECTO WINDOWS APROBADO POR EL USUARIO.**

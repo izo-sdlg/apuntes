@@ -5,6 +5,7 @@
 > - Visión general y catálogo de referencia: [`PLAN_CLON_XOURNAL.md`](PLAN_CLON_XOURNAL.md)
 > - Especificación visual 1:1 (tokens, medidas, gestos): [`diseno/ESPECIFICACION_DISENO.md`](diseno/ESPECIFICACION_DISENO.md)
 > - Referencia visual offline 1:1: [`diseno/maqueta_papel_calmo.html`](diseno/maqueta_papel_calmo.html)
+> - Plan independiente de Windows (PC + Lenovo IdeaPad 5 2-en-1): [`PLAN_EJECUCION_WINDOWS.md`](PLAN_EJECUCION_WINDOWS.md) *(arquitectura en [`PLAN_WINDOWS.md`](PLAN_WINDOWS.md))*
 
 ---
 
@@ -94,6 +95,8 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 7 / 9 (78%) | 6 / 6 | 🟡 EN PROGRESO | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
 | **Fase 4** | Reglas Directas, Formas, Selección, Espacio Vertical, Capas y Portapapeles Imagen | 0 / 8 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 4](#fase-4--reglas-directas-formas-selección-capas-y-portapapeles-imagen) |
 | **Fase 5** | LaTeX Offline, Láser, Audio, Sincronización Bidireccional y Release Final | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 5](#fase-5--extras-xournal-sincronización-bidireccional-y-release-final) |
+
+> **Nota:** La aplicación nativa de Windows (PC + Lenovo IdeaPad 5 2-en-1) se gestiona en su propio plan independiente [`PLAN_EJECUCION_WINDOWS.md`](PLAN_EJECUCION_WINDOWS.md) para no mezclar fases, reglas ni gates con Android.
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 

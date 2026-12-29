@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W4.5` — Re-validar únicamente el punto 1 (scroll táctil de 1 dedo en Biblioteca sin abrir tarjetas al deslizar) en la **IdeaPad 5** con el portable actualizado (`v0.4-w4.4-biblioteca-sync` con `W4.A3`; los puntos 2, 3 y 4 de sincronización Drive `G:\`, cero duplicados y conflicto SHA-256 ya pasaron en hardware real) + Gate `GW4.1`–`GW4.3`.
-- **Último hito completado:** `W4.A3` — Corrección definitiva del scroll táctil de 1 dedo en Biblioteca sin abrir tarjetas al deslizar: nuevo [ControladorScrollTactilBiblioteca.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/ControladorScrollTactilBiblioteca.kt) con reseteo al cambiar de pantalla, hit-testing `boundsInWindow()`, `dispatchRawDelta` síncrono e inercia suave, interceptor `PointerEventPass.Initial` en [PantallaBibliotecaDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/PantallaBibliotecaDesktop.kt) (grid, sidebar con `VerticalScrollbar` y chips horizontales) que cancela `combinedClickable` al arrastrar `> 8 dp` sin doble scroll, y restricción del resync de viewport Skiko al Editor en [MainDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/MainDesktop.kt). **`36/36` tests JVM en verde.**
+- **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`⏳ ESPERANDO APROBACIÓN`)
+- **Siguiente tarea pendiente:** `🔒 CIERRE OFICIAL FASE W4` — Esperando aprobación explícita del usuario (Regla R4) para cerrar Fase W4 al 100%, fusionar `windows → main` y desbloquear `Fase W5` (`W5.1`).
+- **Último hito completado:** `W4.5` + Gate `GW4.1`–`GW4.3` — Validación E2E real completada al 100% en **IdeaPad 5 (`archivar = false`) ↔ Google Drive (`G:\`) ↔ PC Escritorio (`archivar = true`)** tras `W4.A3`: scroll táctil de 1 dedo fluido en Biblioteca sin aperturas accidentales, cero duplicados `.pdf`+`.xopp`, aparición/recarga automática en segundos, guardado seguro SHA-256 al cerrar ventana y creación limpia de copias `(conflicto ...)` sin sobreescribir. **`36/36` tests JVM en verde.**
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`W4.A3` completada y verificada con `36/36` tests JVM + smoke test + app PC y portable IdeaPad 5 actualizados; siguiente tarea pendiente: confirmar punto 1 en IdeaPad 5 para cerrar `W4.5`).
+- **Última actualización:** `2026-12-29` (`W4.5` y Gate `GW4.1`–`GW4.3` completados y verificados en hardware real con `36/36` tests JVM; Fase W4 en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
 
 ---
 
@@ -110,7 +110,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 4 / 5 (80%) | 3 / 3 | 🟡 EN PROGRESO | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 3 / 3 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
@@ -380,7 +380,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive
 
-- **Estado:** `🟡 EN PROGRESO`
+- **Estado:** `⏳ ESPERANDO APROBACIÓN`
 - **Objetivo:** Sumar anotación y exportación PDF vectorial (`AppendMode.APPEND`), construir la Biblioteca «Papel Calmo» en Windows sobre SQLite + FTS5 local y activar la sincronización segura con Google Drive para escritorio entre PC, IdeaPad 5 y Android.
 
 ### Tareas Base (Fase W4)
@@ -420,7 +420,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Sidebar colapsable de materias con colores, edición (añadir/renombrar/cambiar color/eliminar seguro usando `GestorMateriasPuro`), buscador instantáneo (`Ctrl+F`), selector `Ordenar`, grid de tarjetas `3:2` con miniaturas reales (atenuadas en *Noche Mate*), botón `+` (`Nuevo cuaderno` / `Importar PDF`), drag & drop de PDFs/imágenes/`.xopp`, y navegación fluida `Biblioteca ↔ Editor`.
   - **Verificación:** Comparación visual 1:1 contra `diseno/maqueta_papel_calmo.html` en Día y Noche.
 
-- [ ] **W4.5 — Prueba E2E de Sincronización 2 PCs vía Google Drive (IdeaPad 5 ↔ PC Escritorio)**
+- [x] **W4.5 — Prueba E2E de Sincronización 2 PCs vía Google Drive (IdeaPad 5 ↔ PC Escritorio)**
   - **Qué probar:** Crear/editar cuaderno en IdeaPad 5 (`archivar = false`) → ver aparición y actualización automática en PC Escritorio (`archivar = true`) → provocar conflicto offline y validar creación segura de copia `(conflicto ...)`.
 
 ### Modificaciones Adicionales del Usuario (Fase W4)
@@ -445,9 +445,9 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - **Añadir `VerticalScrollbar` en sidebar** y limitar el chequeo de desfase de viewport Skiko (`resincronizarSuperficieVentana`) estrictamente a la pantalla `EDITOR` para no disparar revalidaciones de ventana cada `1.4 s` en Biblioteca a `125%` DPI.
 
 ### Puerta de Salida — Gate Fase W4 (100% Obligatorio)
-- [ ] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.
-- [ ] `GW4.2` Biblioteca «Papel Calmo» indexa, busca (sin tildes), crea, importa y gestiona materias 1:1.
-- [ ] `GW4.3` Sincronización IdeaPad 5 ↔ Google Drive ↔ PC Escritorio verificada sin corrupción, sin duplicados y con protección anti-conflicto probada.
+- [x] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.
+- [x] `GW4.2` Biblioteca «Papel Calmo» indexa, busca (sin tildes), crea, importa y gestiona materias 1:1.
+- [x] `GW4.3` Sincronización IdeaPad 5 ↔ Google Drive ↔ PC Escritorio verificada sin corrupción, sin duplicados y con protección anti-conflicto probada.
 - [ ] 🔒 **CIERRE OFICIAL FASE W4 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W4 → `✅ COMPLETADA (100%)` y Fase W5 → `🟡 EN PROGRESO`).*
 
 ---

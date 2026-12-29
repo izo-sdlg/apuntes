@@ -24,18 +24,17 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.conexion.apuntes.desktop.biblioteca.BibliotecaDesktopViewModel
+import com.conexion.apuntes.desktop.biblioteca.ControladorScrollTactilBiblioteca
 import com.conexion.apuntes.desktop.biblioteca.PantallaBibliotecaDesktop
 import com.conexion.apuntes.desktop.datos.PreferenciasDesktop
 import com.conexion.apuntes.desktop.editor.EditorDesktopViewModel
 import com.conexion.apuntes.desktop.editor.HerramientaEditorDesktop
 import com.conexion.apuntes.desktop.editor.PantallaEditorDesktop
 import com.conexion.apuntes.desktop.editor.PopoverEditorDesktop
-import com.conexion.apuntes.desktop.entrada.AccionPunteroWin
 import com.conexion.apuntes.desktop.entrada.AcumuladorDiagnosticoLapiz
 import com.conexion.apuntes.desktop.entrada.DetectorModoDispositivo
 import com.conexion.apuntes.desktop.entrada.PantallaDiagnosticoLapizWindows
 import com.conexion.apuntes.desktop.entrada.PuenteWinInk
-import com.conexion.apuntes.desktop.entrada.TipoPunteroWin
 import com.conexion.apuntes.desktop.tema.IconoVentanaPapelCalmo
 import com.conexion.apuntes.desktop.tema.TemaPapelCalmo
 import com.conexion.apuntes.documento.CodecXopp
@@ -48,7 +47,6 @@ import com.conexion.apuntes.documento.HerramientaTrazo
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import java.awt.Dimension
 import java.awt.FileDialog
@@ -196,8 +194,7 @@ fun main(args: Array<String>) {
         var haAbiertoEditor by remember { mutableStateOf(pantallaInicial == PantallaActivaDesktop.EDITOR) }
         var tickAbrirNuevoCuaderno by remember { mutableStateOf(0) }
         val searchFocusRequester = remember { FocusRequester() }
-        val canalScrollBiblioteca = remember { Channel<Pair<Float, Float>>(capacity = Channel.UNLIMITED) }
-        var ultimoScrollTactilBibliotecaMs by remember { mutableStateOf(0L) }
+        val controladorScrollBiblioteca = remember { ControladorScrollTactilBiblioteca() }
 
         val puenteWinInk = remember { PuenteWinInk() }
         val detectorModo = remember {
@@ -517,19 +514,19 @@ fun main(args: Array<String>) {
                             true
                         }
                         ev.key == Key.PageDown -> {
-                            canalScrollBiblioteca.trySend(-1f to 420f)
+                            controladorScrollBiblioteca.desplazarGridTeclado(420f)
                             true
                         }
                         ev.key == Key.PageUp -> {
-                            canalScrollBiblioteca.trySend(-1f to -420f)
+                            controladorScrollBiblioteca.desplazarGridTeclado(-420f)
                             true
                         }
                         ev.key == Key.DirectionDown -> {
-                            canalScrollBiblioteca.trySend(-1f to 110f)
+                            controladorScrollBiblioteca.desplazarGridTeclado(110f)
                             true
                         }
                         ev.key == Key.DirectionUp -> {
-                            canalScrollBiblioteca.trySend(-1f to -110f)
+                            controladorScrollBiblioteca.desplazarGridTeclado(-110f)
                             true
                         }
                         ev.key == Key.F11 -> {
@@ -729,16 +726,17 @@ fun main(args: Array<String>) {
 
             // Hook nativo WM_POINTER + bucle 120Hz de drenado de eventos
             LaunchedEffect(window) {
-                repeat(20) {
+                for (intento in 0 until 20) {
                     if (!hookInstalado && window.isDisplayable) {
                         val ok = puenteWinInk.instalarEnVentana(window)
                         if (ok) {
                             hookInstalado = true
                             dpiVentana = puenteWinInk.obtenerDpiVentana()
+                            controladorScrollBiblioteca.actualizarDensidad(dpiVentana / 96f)
                             puenteWinInk.aplicarTemaVentana(esOscuro)
                             detectorModo.refrescarDesdeSistema()
                             editorVm.aplicarModoDispositivo(detectorModo.estado.value.esTablet2en1)
-                            return@repeat
+                            break
                         }
                     }
                     delay(50L)
@@ -748,14 +746,17 @@ fun main(args: Array<String>) {
                 var ultimoCheckDesyncMs = 0L
                 var ultimoResyncMs = 0L
                 var cuentaDesync = 0
-                var dedoScrollId = -1
-                var dedoScrollPrevY = 0f
-                var dedoScrollAcumPx = 0f
+                var pantallaPrevia = pantallaActiva
                 while (true) {
                     val ahoraNs = withFrameNanos { it }
                     val dtSeg = ((ahoraNs - framePrevNs).coerceAtLeast(1_000_000L) / 1_000_000_000.0).toFloat()
                     framePrevNs = ahoraNs
                     val ahoraTickMs = puenteWinInk.obtenerTickMs()
+
+                    if (pantallaActiva != pantallaPrevia) {
+                        controladorScrollBiblioteca.resetear()
+                        pantallaPrevia = pantallaActiva
+                    }
 
                     if (puenteWinInk.consumirCambioSlateMode()) {
                         val nuevo = detectorModo.refrescarDesdeSistema()
@@ -764,9 +765,13 @@ fun main(args: Array<String>) {
                         tickRender++
                     }
 
-                    // Detectar giro de pantalla (WM_DISPLAYCHANGE / WM_DPICHANGED) o desfase Skiko/AWT tras rotar
+                    // Detectar giro de pantalla (WM_DISPLAYCHANGE / WM_DPICHANGED) o desfase Skiko/AWT tras rotar en Editor
                     var necesitaResyncPantalla = puenteWinInk.consumirCambioPantalla()
-                    if (!necesitaResyncPantalla && hookInstalado && (ahoraTickMs - ultimoCheckDesyncMs) >= 350L) {
+                    if (!necesitaResyncPantalla &&
+                        pantallaActiva == PantallaActivaDesktop.EDITOR &&
+                        hookInstalado &&
+                        (ahoraTickMs - ultimoCheckDesyncMs) >= 350L
+                    ) {
                         ultimoCheckDesyncMs = ahoraTickMs
                         val cliente = puenteWinInk.obtenerTamanoClientePx()
                         if (cliente != null) {
@@ -785,6 +790,7 @@ fun main(args: Array<String>) {
                         ultimoResyncMs = ahoraTickMs
                         cuentaDesync = 0
                         dpiVentana = puenteWinInk.obtenerDpiVentana()
+                        controladorScrollBiblioteca.actualizarDensidad(dpiVentana / 96f)
                         editorVm.marcarRotacionPendiente()
                         resincronizarSuperficieVentana(window)
                         tickRender++
@@ -803,37 +809,7 @@ fun main(args: Array<String>) {
                             editorVm.procesarEventosWinInk(lote, ahoraTickMs, dtSeg)
                         }
                         PantallaActivaDesktop.BIBLIOTECA -> {
-                            // Desplazamiento táctil nativo de 1 dedo (PT_TOUCH) sobre la Biblioteca en 2-en-1
-                            for (ev in lote) {
-                                if (ev.tipo != TipoPunteroWin.TOUCH) continue
-                                when (ev.accion) {
-                                    AccionPunteroWin.DOWN -> {
-                                        if (dedoScrollId == -1) {
-                                            dedoScrollId = ev.pointerId
-                                            dedoScrollPrevY = ev.yPx
-                                            dedoScrollAcumPx = 0f
-                                        }
-                                    }
-                                    AccionPunteroWin.MOVE -> {
-                                        if (ev.pointerId == dedoScrollId) {
-                                            val dy = ev.yPx - dedoScrollPrevY
-                                            dedoScrollPrevY = ev.yPx
-                                            dedoScrollAcumPx += kotlin.math.abs(dy)
-                                            if (dedoScrollAcumPx > 8f && kotlin.math.abs(dy) > 0.25f) {
-                                                canalScrollBiblioteca.trySend(ev.xPx to -dy)
-                                                ultimoScrollTactilBibliotecaMs = System.currentTimeMillis()
-                                            }
-                                        }
-                                    }
-                                    AccionPunteroWin.UP, AccionPunteroWin.CANCEL -> {
-                                        if (ev.pointerId == dedoScrollId) {
-                                            dedoScrollId = -1
-                                            dedoScrollAcumPx = 0f
-                                        }
-                                    }
-                                    else -> Unit
-                                }
-                            }
+                            controladorScrollBiblioteca.procesarLoteYAvanzarFrame(lote, dtSeg)
                         }
                     }
                 }
@@ -890,10 +866,10 @@ fun main(args: Array<String>) {
                             tituloCuadernoEnEditor = if (haAbiertoEditor) uiEditor.tituloActivo else null,
                             searchFocusRequester = searchFocusRequester,
                             tickAbrirNuevoCuaderno = tickAbrirNuevoCuaderno,
-                            canalScrollBiblioteca = canalScrollBiblioteca,
+                            controladorScrollTactil = controladorScrollBiblioteca,
                             onAlternarTema = { esOscuro = !esOscuro },
                             onAbrirCuaderno = { cuaderno ->
-                                if (System.currentTimeMillis() - ultimoScrollTactilBibliotecaMs < 220L) {
+                                if (controladorScrollBiblioteca.debeSuprimirClic()) {
                                     return@PantallaBibliotecaDesktop
                                 }
                                 if (cuaderno.esPdfSolo) {

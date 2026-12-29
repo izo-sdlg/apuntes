@@ -1,6 +1,10 @@
 package com.conexion.apuntes.desktop.biblioteca
 
+import androidx.compose.ui.geometry.Rect
 import com.conexion.apuntes.desktop.datos.CriterioOrdenBiblioteca
+import com.conexion.apuntes.desktop.entrada.AccionPunteroWin
+import com.conexion.apuntes.desktop.entrada.EventoPunteroWin
+import com.conexion.apuntes.desktop.entrada.TipoPunteroWin
 import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.ElementoPagina
@@ -298,5 +302,167 @@ class BibliotecaDesktopTest {
             assertTrue(tarjetas.any { it.archivo.name == "2026-09-14_calculo 2.xopp" })
             assertFalse("No debe quedar tarjeta duplicada .pdf cuando ya existe su .xopp hermano", tarjetas.any { it.esPdfSolo })
         }
+    }
+
+    private fun evTouch(id: Int, accion: AccionPunteroWin, x: Float, y: Float, tMs: Long): EventoPunteroWin =
+        EventoPunteroWin(
+            pointerId = id,
+            tipo = TipoPunteroWin.TOUCH,
+            accion = accion,
+            xPx = x,
+            yPx = y,
+            presion = 0f,
+            tiltX = 0f,
+            tiltY = 0f,
+            botonBarril = false,
+            botonSecundario = false,
+            borradorInvertido = false,
+            enContacto = accion == AccionPunteroWin.DOWN || accion == AccionPunteroWin.MOVE,
+            tienePresion = false,
+            tieneTilt = false,
+            esSubpixelHimetric = false,
+            contactoAnchoPx = 0f,
+            contactoAltoPx = 0f,
+            penFlagsCrudo = 0,
+            penMaskCrudo = 0,
+            pointerFlagsCrudo = 0,
+            tiempoMs = tMs,
+            esHistorico = false,
+        )
+
+    @Test
+    fun controladorScrollTactilBibliotecaDesplazaGridSuprimeClicsYNoSeTrabaAlCambiarPantalla() {
+        var relojMs = 1_000L
+        val ctrl = ControladorScrollTactilBiblioteca(densidadInicial = 1.25f, relojWallMs = { relojMs })
+        ctrl.actualizarZonaSidebar(Rect(0f, 120f, 320f, 900f))
+        ctrl.actualizarZonaGrid(Rect(330f, 180f, 1550f, 980f))
+        ctrl.actualizarZonaChipsHorizontal(Rect(0f, 60f, 800f, 115f))
+        ctrl.actualizarZonaExcluida("scrollbar_grid", Rect(1555f, 180f, 1590f, 900f))
+        ctrl.actualizarZonaExcluida("fab_mas", Rect(1480f, 890f, 1560f, 970f))
+
+        var acumGrid = 0f
+        var acumSidebar = 0f
+        var acumChips = 0f
+        ctrl.onDesplazarGridVertical = { d -> acumGrid += d; d }
+        ctrl.onDesplazarSidebarVertical = { d -> acumSidebar += d; d }
+        ctrl.onDesplazarChipsHorizontal = { d -> acumChips += d; d }
+
+        // 1. Toque corto (< 8dp = 10px) NO desplaza y NO suprime clics (abrir tarjeta con 1 toque)
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(1, AccionPunteroWin.DOWN, 600f, 500f, 100L),
+                evTouch(1, AccionPunteroWin.MOVE, 602f, 495f, 120L),
+                evTouch(1, AccionPunteroWin.UP, 602f, 495f, 140L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(0f, acumGrid, 0.01f)
+        assertFalse(ctrl.debeSuprimirClic())
+
+        // 2. Arrastre vertical de 1 dedo sobre tarjetas desplaza el grid, mantiene supresión tras pausa larga y no lanza inercia involuntaria al pausar
+        relojMs = 2_000L
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(2, AccionPunteroWin.DOWN, 600f, 600f, 200L),
+                evTouch(2, AccionPunteroWin.MOVE, 600f, 560f, 220L),
+                evTouch(2, AccionPunteroWin.MOVE, 600f, 500f, 240L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(100f, acumGrid, 0.5f)
+        assertTrue(ctrl.estaArrastrandoNativo())
+        assertTrue(ctrl.debeSuprimirClic())
+
+        // Incluso si el usuario pausa 800 ms antes de levantar el dedo, el clic sigue suprimido al soltar
+        relojMs = 2_800L
+        assertTrue(ctrl.debeSuprimirClic())
+        ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(2, AccionPunteroWin.UP, 600f, 500f, 1_000L)), dtSeg = 0.016f)
+        assertFalse(ctrl.estaArrastrandoNativo())
+        assertTrue("Debe suprimir el clic AWT inmediatamente tras soltar el arrastre", ctrl.debeSuprimirClic())
+
+        // Pasada la ventana de supresión (420 ms), los clics normales vuelven a funcionar
+        relojMs = 3_300L
+        assertFalse(ctrl.debeSuprimirClic())
+
+        // 2b. Deslizamiento rápido (flick) lanza inercia suave en el siguiente frame
+        relojMs = 3_400L
+        val antesFlick = acumGrid
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(20, AccionPunteroWin.DOWN, 600f, 600f, 1_100L),
+                evTouch(20, AccionPunteroWin.MOVE, 600f, 540f, 1_116L),
+                evTouch(20, AccionPunteroWin.MOVE, 600f, 480f, 1_132L),
+                evTouch(20, AccionPunteroWin.UP, 600f, 480f, 1_140L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(120f, acumGrid - antesFlick, 0.5f)
+        val antesInercia = acumGrid
+        relojMs = 3_416L
+        ctrl.procesarLoteYAvanzarFrame(emptyList(), dtSeg = 0.016f)
+        assertTrue("Debe aplicar inercia suave tras un deslizamiento rápido", acumGrid > antesInercia)
+
+        // 3. Zona excluida (scrollbar / FAB +) NO debe disparar scroll de tarjetas
+        val gridAntesExcluida = acumGrid
+        relojMs = 4_000L
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(3, AccionPunteroWin.DOWN, 1570f, 400f, 400L),
+                evTouch(3, AccionPunteroWin.MOVE, 1570f, 300f, 420L),
+                evTouch(3, AccionPunteroWin.UP, 1570f, 300f, 440L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(gridAntesExcluida, acumGrid, 0.01f)
+
+        // 4. Cambiar de pantalla (resetear) tras un DOWN sin UP nunca deja el pointerId trabado
+        relojMs = 5_000L
+        ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(4, AccionPunteroWin.DOWN, 600f, 500f, 500L)), dtSeg = 0.016f)
+        ctrl.resetear() // Simula salida a Editor y regreso a Biblioteca sin haber recibido UP de pointerId=4
+        val gridTrasReset = acumGrid
+        relojMs = 5_100L
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(5, AccionPunteroWin.DOWN, 600f, 500f, 600L),
+                evTouch(5, AccionPunteroWin.MOVE, 600f, 420f, 620L),
+                evTouch(5, AccionPunteroWin.UP, 600f, 420f, 640L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertTrue("El nuevo dedo debe desplazar normalmente tras resetear", acumGrid - gridTrasReset >= 75f)
+
+        // 5. Sidebar vertical y chips horizontales en sus zonas exactas
+        relojMs = 6_000L
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(6, AccionPunteroWin.DOWN, 120f, 400f, 700L),
+                evTouch(6, AccionPunteroWin.MOVE, 120f, 340f, 720L),
+                evTouch(6, AccionPunteroWin.UP, 120f, 340f, 740L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(60f, acumSidebar, 0.5f)
+
+        relojMs = 7_000L
+        ctrl.procesarLoteYAvanzarFrame(
+            listOf(
+                evTouch(7, AccionPunteroWin.DOWN, 300f, 90f, 800L),
+                evTouch(7, AccionPunteroWin.MOVE, 230f, 90f, 820L),
+                evTouch(7, AccionPunteroWin.UP, 230f, 90f, 840L),
+            ),
+            dtSeg = 0.016f,
+        )
+        assertEquals(70f, acumChips, 0.5f)
+
+        // 6. Exclusión mutua: si Compose ya inició el arrastre, PT_TOUCH no duplica el delta
+        relojMs = 8_000L
+        val gridAntesMutua = acumGrid
+        ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(8, AccionPunteroWin.DOWN, 600f, 500f, 900L)), dtSeg = 0.016f)
+        ctrl.marcarInicioArrastreCompose()
+        ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(8, AccionPunteroWin.MOVE, 600f, 420f, 920L)), dtSeg = 0.016f)
+        assertEquals("No debe haber doble scroll cuando Compose ya posee el arrastre", gridAntesMutua, acumGrid, 0.01f)
+        assertTrue(ctrl.debeSuprimirClic())
+        ctrl.marcarFinArrastreCompose()
+        ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(8, AccionPunteroWin.UP, 600f, 420f, 940L)), dtSeg = 0.016f)
     }
 }

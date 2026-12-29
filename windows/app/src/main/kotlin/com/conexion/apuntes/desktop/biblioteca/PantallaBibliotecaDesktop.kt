@@ -16,7 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,12 +51,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -65,6 +68,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -78,9 +82,18 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -105,11 +118,16 @@ import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
 
 private sealed class ModalBibliotecaDesktop {
     data object NuevoCuaderno : ModalBibliotecaDesktop()
@@ -148,7 +166,7 @@ fun PantallaBibliotecaDesktop(
     tituloCuadernoEnEditor: String?,
     searchFocusRequester: FocusRequester,
     tickAbrirNuevoCuaderno: Int,
-    canalScrollBiblioteca: Channel<Pair<Float, Float>>,
+    controladorScrollTactil: ControladorScrollTactilBiblioteca,
     onAlternarTema: () -> Unit,
     onAbrirCuaderno: (CuadernoDesktopUi) -> Unit,
     onAbrirArchivoCreado: (File) -> Unit,
@@ -159,8 +177,10 @@ fun PantallaBibliotecaDesktop(
     val c = LocalPapelCalmo.current
     val hazeState = remember { HazeState() }
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
     val sidebarListState = rememberLazyListState()
+    val chipsListState = rememberLazyListState()
 
     var sidebarVisible by remember { mutableStateOf(true) }
     var editandoMaterias by remember { mutableStateOf(false) }
@@ -176,16 +196,21 @@ fun PantallaBibliotecaDesktop(
         }
     }
 
-    // Desplazamiento vertical fluido desde pantalla táctil (PT_TOUCH) y teclado (AvPág/RePág/↑/↓)
-    LaunchedEffect(canalScrollBiblioteca) {
-        val anchoSidebarPx = with(density) { 264.dp.toPx() }
-        for ((xPx, deltaYPx) in canalScrollBiblioteca) {
-            if (modalActivo != null) continue
-            if (sidebarVisible && xPx >= 0f && xPx < anchoSidebarPx) {
-                sidebarListState.scrollBy(deltaYPx)
-            } else {
-                gridState.scrollBy(deltaYPx)
-            }
+    LaunchedEffect(density.density) {
+        controladorScrollTactil.actualizarDensidad(density.density)
+    }
+
+    LaunchedEffect(modalActivo, menuOrdenAbierto, menuMasAbierto) {
+        controladorScrollTactil.bloqueadoPorOverlay =
+            modalActivo != null || menuOrdenAbierto || menuMasAbierto
+    }
+
+    DisposableEffect(controladorScrollTactil, gridState, sidebarListState, chipsListState) {
+        controladorScrollTactil.onDesplazarGridVertical = { delta -> gridState.dispatchRawDelta(delta) }
+        controladorScrollTactil.onDesplazarSidebarVertical = { delta -> sidebarListState.dispatchRawDelta(delta) }
+        controladorScrollTactil.onDesplazarChipsHorizontal = { delta -> chipsListState.dispatchRawDelta(delta) }
+        onDispose {
+            controladorScrollTactil.limpiarZonasYCallbacks()
         }
     }
 
@@ -232,19 +257,27 @@ fun PantallaBibliotecaDesktop(
                         SidebarBibliotecaDesktop(
                             estado = estado,
                             listState = sidebarListState,
+                            controladorScrollTactil = controladorScrollTactil,
+                            scope = scope,
                             editandoMaterias = editandoMaterias,
                             onAlternarEditarMaterias = { editandoMaterias = !editandoMaterias },
-                            onSeleccionarMateria = { vm.seleccionarMateria(it) },
+                            onSeleccionarMateria = {
+                                if (!controladorScrollTactil.debeSuprimirClic()) vm.seleccionarMateria(it)
+                            },
                             onNuevaMateria = {
                                 menuOrdenAbierto = false
                                 menuMasAbierto = false
                                 modalActivo = ModalBibliotecaDesktop.NuevaMateria
                             },
                             onSolicitarEditarMateria = { mat ->
-                                if (mat.editable) modalActivo = ModalBibliotecaDesktop.EditarMateria(mat)
+                                if (mat.editable && !controladorScrollTactil.debeSuprimirClic()) {
+                                    modalActivo = ModalBibliotecaDesktop.EditarMateria(mat)
+                                }
                             },
                             onSolicitarEliminarMateria = { mat ->
-                                if (mat.editable) modalActivo = ModalBibliotecaDesktop.EliminarMateria(mat)
+                                if (mat.editable && !controladorScrollTactil.debeSuprimirClic()) {
+                                    modalActivo = ModalBibliotecaDesktop.EliminarMateria(mat)
+                                }
                             },
                             onColapsarSidebar = { sidebarVisible = false },
                             onAbrirInfoDrive = { modalActivo = ModalBibliotecaDesktop.InfoDrive },
@@ -254,6 +287,8 @@ fun PantallaBibliotecaDesktop(
                     AreaPrincipalBibliotecaDesktop(
                         estado = estado,
                         gridState = gridState,
+                        controladorScrollTactil = controladorScrollTactil,
+                        scope = scope,
                         esOscuro = esOscuro,
                         mostrarBotonAbrirSidebar = !sidebarVisible,
                         tituloCuadernoEnEditor = tituloCuadernoEnEditor,
@@ -268,8 +303,14 @@ fun PantallaBibliotecaDesktop(
                         onAbrirInfoDrive = { modalActivo = ModalBibliotecaDesktop.InfoDrive },
                         onVolverAlEditor = onVolverAlEditor,
                         onBusqueda = vm::actualizarBusqueda,
-                        onAbrirCuaderno = onAbrirCuaderno,
-                        onOpcionesCuaderno = { modalActivo = ModalBibliotecaDesktop.OpcionesCuaderno(it) },
+                        onAbrirCuaderno = { cuaderno ->
+                            if (!controladorScrollTactil.debeSuprimirClic()) onAbrirCuaderno(cuaderno)
+                        },
+                        onOpcionesCuaderno = { cuaderno ->
+                            if (!controladorScrollTactil.debeSuprimirClic()) {
+                                modalActivo = ModalBibliotecaDesktop.OpcionesCuaderno(cuaderno)
+                            }
+                        },
                         onNuevoCuaderno = { modalActivo = ModalBibliotecaDesktop.NuevoCuaderno },
                         onImportarPdf = { onSolicitarImportarPdf(estado.materiaSeleccionada, null) },
                         onCerrarMensaje = vm::limpiarMensaje,
@@ -280,16 +321,25 @@ fun PantallaBibliotecaDesktop(
                 Column(modifier = Modifier.fillMaxSize()) {
                     CabeceraCompactaDesktop(
                         estado = estado,
-                        onSeleccionarMateria = { vm.seleccionarMateria(it) },
+                        chipsListState = chipsListState,
+                        controladorScrollTactil = controladorScrollTactil,
+                        scope = scope,
+                        onSeleccionarMateria = {
+                            if (!controladorScrollTactil.debeSuprimirClic()) vm.seleccionarMateria(it)
+                        },
                         onNuevaMateria = { modalActivo = ModalBibliotecaDesktop.NuevaMateria },
                         onSolicitarEditarMateria = { mat ->
-                            if (mat.editable) modalActivo = ModalBibliotecaDesktop.EditarMateria(mat)
+                            if (mat.editable && !controladorScrollTactil.debeSuprimirClic()) {
+                                modalActivo = ModalBibliotecaDesktop.EditarMateria(mat)
+                            }
                         },
                         onAbrirInfoDrive = { modalActivo = ModalBibliotecaDesktop.InfoDrive },
                     )
                     AreaPrincipalBibliotecaDesktop(
                         estado = estado,
                         gridState = gridState,
+                        controladorScrollTactil = controladorScrollTactil,
+                        scope = scope,
                         esOscuro = esOscuro,
                         mostrarBotonAbrirSidebar = false,
                         tituloCuadernoEnEditor = tituloCuadernoEnEditor,
@@ -304,8 +354,14 @@ fun PantallaBibliotecaDesktop(
                         onAbrirInfoDrive = { modalActivo = ModalBibliotecaDesktop.InfoDrive },
                         onVolverAlEditor = onVolverAlEditor,
                         onBusqueda = vm::actualizarBusqueda,
-                        onAbrirCuaderno = onAbrirCuaderno,
-                        onOpcionesCuaderno = { modalActivo = ModalBibliotecaDesktop.OpcionesCuaderno(it) },
+                        onAbrirCuaderno = { cuaderno ->
+                            if (!controladorScrollTactil.debeSuprimirClic()) onAbrirCuaderno(cuaderno)
+                        },
+                        onOpcionesCuaderno = { cuaderno ->
+                            if (!controladorScrollTactil.debeSuprimirClic()) {
+                                modalActivo = ModalBibliotecaDesktop.OpcionesCuaderno(cuaderno)
+                            }
+                        },
                         onNuevoCuaderno = { modalActivo = ModalBibliotecaDesktop.NuevoCuaderno },
                         onImportarPdf = { onSolicitarImportarPdf(estado.materiaSeleccionada, null) },
                         onCerrarMensaje = vm::limpiarMensaje,
@@ -435,6 +491,7 @@ fun PantallaBibliotecaDesktop(
                 .align(Alignment.BottomEnd)
                 .padding(end = 24.dp, bottom = 24.dp)
                 .size(56.dp)
+                .onGloballyPositioned { controladorScrollTactil.actualizarZonaExcluida("fab_mas", it.boundsInWindow()) }
                 .applePressScale(interMas)
                 .shadow(
                     elevation = 14.dp,
@@ -602,6 +659,8 @@ fun PantallaBibliotecaDesktop(
 private fun SidebarBibliotecaDesktop(
     estado: EstadoBibliotecaDesktopUi,
     listState: LazyListState,
+    controladorScrollTactil: ControladorScrollTactilBiblioteca,
+    scope: CoroutineScope,
     editandoMaterias: Boolean,
     onAlternarEditarMaterias: () -> Unit,
     onSeleccionarMateria: (String) -> Unit,
@@ -612,9 +671,17 @@ private fun SidebarBibliotecaDesktop(
     onAbrirInfoDrive: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
+    val density = LocalDensity.current
     val interSync = remember { MutableInteractionSource() }
     val interColapsar = remember { MutableInteractionSource() }
     val interNuevaMat = remember { MutableInteractionSource() }
+
+    DisposableEffect(controladorScrollTactil) {
+        onDispose {
+            controladorScrollTactil.actualizarZonaSidebar(null)
+            controladorScrollTactil.actualizarZonaExcluida("scrollbar_sidebar", null)
+        }
+    }
 
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
@@ -688,21 +755,58 @@ private fun SidebarBibliotecaDesktop(
                         }
                     }
 
-                    LazyColumn(
-                        state = listState,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) {
-                        items(estado.materias, key = { it.id }) { materia ->
-                            val activa = estado.materiaSeleccionada.equals(materia.id, ignoreCase = true)
-                            FilaMateriaSidebarDesktop(
-                                materia = materia,
-                                activa = activa,
-                                editando = editandoMaterias && materia.editable,
-                                onClick = { onSeleccionarMateria(materia.id) },
-                                onLongClick = { onSolicitarEditarMateria(materia) },
-                                onEditarClick = { onSolicitarEditarMateria(materia) },
-                                onEliminarClick = { onSolicitarEliminarMateria(materia) },
+                    val mostrarScrollbarSidebar = listState.canScrollForward || listState.canScrollBackward
+                    Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                        LazyColumn(
+                            state = listState,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = if (mostrarScrollbarSidebar) 10.dp else 0.dp)
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInWindow()
+                                    val margenPx = if (mostrarScrollbarSidebar) with(density) { 12.dp.toPx() } else 0f
+                                    controladorScrollTactil.actualizarZonaSidebar(
+                                        Rect(b.left, b.top, (b.right - margenPx).coerceAtLeast(b.left), b.bottom),
+                                    )
+                                }
+                                .arrastreDesplazamientoBiblioteca(
+                                    scrollState = listState,
+                                    horizontal = false,
+                                    controladorTactil = controladorScrollTactil,
+                                    scope = scope,
+                                ),
+                        ) {
+                            items(estado.materias, key = { it.id }) { materia ->
+                                val activa = estado.materiaSeleccionada.equals(materia.id, ignoreCase = true)
+                                FilaMateriaSidebarDesktop(
+                                    materia = materia,
+                                    activa = activa,
+                                    editando = editandoMaterias && materia.editable,
+                                    onClick = { onSeleccionarMateria(materia.id) },
+                                    onLongClick = { onSolicitarEditarMateria(materia) },
+                                    onEditarClick = { onSolicitarEditarMateria(materia) },
+                                    onEliminarClick = { onSolicitarEliminarMateria(materia) },
+                                )
+                            }
+                        }
+                        if (mostrarScrollbarSidebar) {
+                            VerticalScrollbar(
+                                adapter = rememberScrollbarAdapter(listState),
+                                style = ScrollbarStyle(
+                                    minimalHeight = 32.dp,
+                                    thickness = 6.dp,
+                                    shape = RoundedCornerShape(3.dp),
+                                    hoverDurationMillis = 180,
+                                    unhoverColor = c.ink.copy(alpha = if (c.esOscuro) 0.22f else 0.16f),
+                                    hoverColor = c.ink.copy(alpha = if (c.esOscuro) 0.44f else 0.36f),
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxHeight()
+                                    .onGloballyPositioned {
+                                        controladorScrollTactil.actualizarZonaExcluida("scrollbar_sidebar", it.boundsInWindow())
+                                    },
                             )
                         }
                     }
@@ -885,12 +989,18 @@ private fun FilaMateriaSidebarDesktop(
 @Composable
 private fun CabeceraCompactaDesktop(
     estado: EstadoBibliotecaDesktopUi,
+    chipsListState: LazyListState,
+    controladorScrollTactil: ControladorScrollTactilBiblioteca,
+    scope: CoroutineScope,
     onSeleccionarMateria: (String) -> Unit,
     onNuevaMateria: () -> Unit,
     onSolicitarEditarMateria: (MateriaDesktopUi) -> Unit,
     onAbrirInfoDrive: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
+    DisposableEffect(controladorScrollTactil) {
+        onDispose { controladorScrollTactil.actualizarZonaChipsHorizontal(null) }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -936,8 +1046,18 @@ private fun CabeceraCompactaDesktop(
         }
 
         LazyRow(
+            state = chipsListState,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { controladorScrollTactil.actualizarZonaChipsHorizontal(it.boundsInWindow()) }
+                .arrastreDesplazamientoBiblioteca(
+                    scrollState = chipsListState,
+                    horizontal = true,
+                    controladorTactil = controladorScrollTactil,
+                    scope = scope,
+                ),
         ) {
             items(estado.materias, key = { it.id }) { materia ->
                 val activa = estado.materiaSeleccionada.equals(materia.id, ignoreCase = true)
@@ -995,6 +1115,8 @@ private fun CabeceraCompactaDesktop(
 private fun AreaPrincipalBibliotecaDesktop(
     estado: EstadoBibliotecaDesktopUi,
     gridState: LazyGridState,
+    controladorScrollTactil: ControladorScrollTactilBiblioteca,
+    scope: CoroutineScope,
     esOscuro: Boolean,
     mostrarBotonAbrirSidebar: Boolean,
     tituloCuadernoEnEditor: String?,
@@ -1316,6 +1438,13 @@ private fun AreaPrincipalBibliotecaDesktop(
                 }
             }
         } else {
+            val density = LocalDensity.current
+            DisposableEffect(controladorScrollTactil) {
+                onDispose {
+                    controladorScrollTactil.actualizarZonaGrid(null)
+                    controladorScrollTactil.actualizarZonaExcluida("scrollbar_grid", null)
+                }
+            }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyVerticalGrid(
                     state = gridState,
@@ -1323,7 +1452,21 @@ private fun AreaPrincipalBibliotecaDesktop(
                     contentPadding = PaddingValues(start = 24.dp, end = 28.dp, top = 4.dp, bottom = 96.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            val margenScrollbarPx = with(density) { 24.dp.toPx() }
+                            controladorScrollTactil.actualizarZonaGrid(
+                                Rect(b.left, b.top, (b.right - margenScrollbarPx).coerceAtLeast(b.left), b.bottom),
+                            )
+                        }
+                        .arrastreDesplazamientoBiblioteca(
+                            scrollState = gridState,
+                            horizontal = false,
+                            controladorTactil = controladorScrollTactil,
+                            scope = scope,
+                        ),
                 ) {
                     items(estado.cuadernos, key = { it.id }) { cuaderno ->
                         TarjetaCuadernoDesktop(
@@ -1346,8 +1489,169 @@ private fun AreaPrincipalBibliotecaDesktop(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .fillMaxHeight()
-                        .padding(top = 4.dp, bottom = 88.dp, end = 5.dp),
+                        .padding(top = 4.dp, bottom = 88.dp, end = 5.dp)
+                        .onGloballyPositioned {
+                            controladorScrollTactil.actualizarZonaExcluida("scrollbar_grid", it.boundsInWindow())
+                        },
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Interceptor `PointerEventPass.Initial` para desplazamiento táctil/arrastre directo sobre
+ * `LazyVerticalGrid`, sidebar `LazyColumn` y chips `LazyRow` en Windows Desktop (`W4.A3`):
+ * - Al superar `8 dp` de arrastre (o cuando `ControladorScrollTactilBiblioteca` ya está
+ *   desplazando vía `PT_TOUCH` nativo), consume `Move` y `Release` en `Initial` para cancelar
+ *   inmediatamente `combinedClickable` (`onClick`/`onLongClick`) y el botón `✎` de las tarjetas.
+ * - Si Windows promovió el toque a `PointerType.Mouse` (sin delta nativo `PT_TOUCH` reciente),
+ *   aplica `dispatchRawDelta` e inercia suave exponencial al soltar, evitando doble scroll.
+ */
+private fun Modifier.arrastreDesplazamientoBiblioteca(
+    scrollState: ScrollableState,
+    horizontal: Boolean,
+    controladorTactil: ControladorScrollTactilBiblioteca,
+    scope: CoroutineScope,
+): Modifier = pointerInput(scrollState, horizontal, controladorTactil) {
+    val slopPx = ControladorScrollTactilBiblioteca.UMBRAL_ARRASTRE_DP.dp.toPx()
+    var jobInercia: Job? = null
+
+    awaitPointerEventScope {
+        var punteroId: PointerId? = null
+        var origenPos = Offset.Zero
+        var prevPos = Offset.Zero
+        var prevTiempoMs = 0L
+        var arrastrando = false
+        var velocidadPxPorSeg = 0f
+
+        while (true) {
+            val ev = awaitPointerEvent(PointerEventPass.Initial)
+
+            // Si PT_TOUCH nativo ya está arrastrando, consumir eventos AWT sintetizados para cancelar clics sin doble scroll
+            if (controladorTactil.estaArrastrandoNativo()) {
+                ev.changes.forEach { ch ->
+                    if (ch.pressed || ch.changedToUpIgnoreConsumed()) {
+                        ch.consume()
+                    }
+                }
+                if (arrastrando) {
+                    controladorTactil.marcarFinArrastreCompose()
+                }
+                arrastrando = false
+                punteroId = null
+                velocidadPxPorSeg = 0f
+                continue
+            }
+
+            when (ev.type) {
+                PointerEventType.Press -> {
+                    jobInercia?.cancel()
+                    jobInercia = null
+                    if (ev.buttons.isSecondaryPressed || ev.buttons.isTertiaryPressed) continue
+                    val ch = ev.changes.firstOrNull { it.pressed } ?: continue
+                    punteroId = ch.id
+                    origenPos = ch.position
+                    prevPos = ch.position
+                    prevTiempoMs = ch.uptimeMillis
+                    arrastrando = false
+                    velocidadPxPorSeg = 0f
+                }
+
+                PointerEventType.Move -> {
+                    val idActivo = punteroId ?: continue
+                    val ch = ev.changes.firstOrNull { it.id == idActivo } ?: continue
+                    if (!ch.pressed) {
+                        if (arrastrando) controladorTactil.marcarFinArrastreCompose()
+                        punteroId = null
+                        arrastrando = false
+                        velocidadPxPorSeg = 0f
+                        continue
+                    }
+
+                    val dxTotal = ch.position.x - origenPos.x
+                    val dyTotal = ch.position.y - origenPos.y
+                    val distTotal = hypot(dxTotal, dyTotal)
+                    val eraArrastrando = arrastrando
+
+                    if (!arrastrando && distTotal >= slopPx) {
+                        arrastrando = true
+                        controladorTactil.marcarInicioArrastreCompose()
+                    }
+
+                    if (arrastrando) {
+                        // Consumir en Initial -> cancela Press/Click/LongClick en TarjetaCuadernoDesktop
+                        ch.consume()
+                        val deltaEje = if (!eraArrastrando) {
+                            if (horizontal) -(ch.position.x - origenPos.x) else -(ch.position.y - origenPos.y)
+                        } else {
+                            if (horizontal) -(ch.position.x - prevPos.x) else -(ch.position.y - prevPos.y)
+                        }
+                        if (!controladorTactil.tuvoScrollNativoReciente() && abs(deltaEje) > 0.05f) {
+                            scrollState.dispatchRawDelta(deltaEje)
+                            val dtMs = (ch.uptimeMillis - prevTiempoMs).coerceAtLeast(1L)
+                            val dtS = dtMs / 1000f
+                            if (dtS in 0.002f..0.09f) {
+                                val paso = if (horizontal) -(ch.position.x - prevPos.x) else -(ch.position.y - prevPos.y)
+                                val v = (paso / dtS).coerceIn(-4200f, 4200f)
+                                velocidadPxPorSeg = velocidadPxPorSeg * 0.4f + v * 0.6f
+                            }
+                        }
+                    }
+
+                    prevPos = ch.position
+                    prevTiempoMs = ch.uptimeMillis
+                }
+
+                PointerEventType.Release -> {
+                    val idActivo = punteroId
+                    val ch = if (idActivo != null) {
+                        ev.changes.firstOrNull { it.id == idActivo }
+                    } else {
+                        ev.changes.firstOrNull()
+                    }
+                    val distAlSoltar = if (ch != null && idActivo != null) {
+                        hypot(ch.position.x - origenPos.x, ch.position.y - origenPos.y)
+                    } else {
+                        0f
+                    }
+                    val debeCancelarClic = arrastrando || distAlSoltar >= slopPx || controladorTactil.debeSuprimirClic()
+
+                    if (debeCancelarClic) {
+                        ev.changes.forEach { it.consume() }
+                    }
+                    if (arrastrando) {
+                        controladorTactil.marcarFinArrastreCompose()
+                        val velInicial = velocidadPxPorSeg
+                        if (!controladorTactil.tuvoScrollNativoReciente() && abs(velInicial) > 95f) {
+                            jobInercia?.cancel()
+                            jobInercia = scope.launch {
+                                var v = velInicial
+                                var prevNs = withFrameNanos { it }
+                                while (abs(v) > 28f) {
+                                    val nowNs = withFrameNanos { it }
+                                    val dt = ((nowNs - prevNs).coerceIn(1_000_000L, 50_000_000L) / 1_000_000_000.0).toFloat()
+                                    prevNs = nowNs
+                                    val consumido = scrollState.dispatchRawDelta(v * dt)
+                                    if (abs(consumido) < 0.05f) break
+                                    v *= exp((-6.5f * dt).toDouble()).toFloat()
+                                }
+                            }
+                        }
+                    }
+                    if (ch == null || !ch.pressed) {
+                        punteroId = null
+                        arrastrando = false
+                        velocidadPxPorSeg = 0f
+                    }
+                }
+
+                PointerEventType.Scroll -> {
+                    jobInercia?.cancel()
+                    jobInercia = null
+                }
+
+                else -> Unit
             }
         }
     }

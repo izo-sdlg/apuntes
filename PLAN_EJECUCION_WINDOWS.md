@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W5.1` — Servidor HTTP Local (`ServidorLocalDesktop.kt`, puerto `8787`) 100% retrocompatible con la app Android existente.
-- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W4` — Fase W4 cerrada al 100% (`W4.1`–`W4.5`, `W4.A1`–`W4.A5`, `GW4.1`–`GW4.3`), verificada en PC Escritorio e IdeaPad 5 con **`37/37` tests JVM en verde**, fusionada limpiamente a `main` y Fase W5 desbloqueada.
+- **Siguiente tarea pendiente:** `W5.2` — Portapapeles Compartido Windows (`PortapapelesWindows.kt` — Texto + capturas `Win+Shift+S` vía `WM_CLIPBOARDUPDATE` / `CF_DIB` en `apuntes_winink.cpp`).
+- **Último hito completado:** `W5.1` — Servidor HTTP Local `ServidorLocalDesktop.kt` (`:8787`, 100% retrocompatible con `conexion/servidor.py` y la app Android) + `ServidorLocalDesktopTest.kt` (`43/43` tests JVM en verde; archivos: `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktop.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktopTest.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt`, `windows/app/build.gradle.kts`).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`Fase W4` cerrada oficialmente al 100% y fusionada a `main`; `Fase W5` desbloqueada → siguiente ID: `W5.1`).
+- **Última actualización:** `2026-12-29` (`W5.1` completada y verificada con `43/43` tests JVM en verde → siguiente ID: `W5.2`).
 
 ---
 
@@ -111,7 +111,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 1 / 4 (25%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -468,7 +468,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ### Tareas Base (Fase W5)
 
-- [ ] **W5.1 — Servidor HTTP Local (`ServidorLocalDesktop.kt`, puerto `8787`)**
+- [x] **W5.1 — Servidor HTTP Local (`ServidorLocalDesktop.kt`, puerto `8787`)**
   - **Archivos a crear:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktop.kt`
   - **Qué implementar:**
     - Autenticación con la clave de `conexion.toml` (401 si no coincide).

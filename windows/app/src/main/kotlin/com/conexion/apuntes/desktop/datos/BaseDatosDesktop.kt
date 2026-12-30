@@ -281,6 +281,35 @@ class BaseDatosDesktop(
         }
     }
 
+    /**
+     * Actualiza metadatos editables de una nota (`POST /api/nota/<id>`, retrocompatible con `servidor.py`
+     * y `visor.html`), disparando los triggers FTS5 automáticamente.
+     */
+    fun actualizarMetadatosNota(
+        id: Long,
+        titulo: String? = null,
+        materia: String? = null,
+        etiquetas: String? = null,
+        fecha: String? = null,
+    ): Boolean = lock.withLock {
+        val actual = obtenerPorIdSinLock(id) ?: return false
+        val sql = """
+            UPDATE notas SET
+                titulo = ?, materia = ?, etiquetas = ?, fecha = ?, actualizado = ?, modificado_ms = ?
+            WHERE id = ?
+        """.trimIndent()
+        cx.prepareStatement(sql).use { ps ->
+            ps.setString(1, titulo?.trim()?.ifEmpty { actual.titulo } ?: actual.titulo)
+            ps.setString(2, materia?.trim()?.ifEmpty { actual.materia } ?: actual.materia)
+            ps.setString(3, etiquetas ?: actual.etiquetas)
+            ps.setString(4, fecha?.trim()?.ifEmpty { actual.fecha } ?: actual.fecha)
+            ps.setString(5, ahoraUtcIso())
+            ps.setLong(6, System.currentTimeMillis())
+            ps.setLong(7, id)
+            ps.executeUpdate() > 0
+        }
+    }
+
     fun renombrarMateriaEnNotas(materiaAnterior: String, materiaNueva: String): Int = lock.withLock {
         cx.prepareStatement("UPDATE notas SET materia = ?, actualizado = ? WHERE lower(materia) = lower(?)").use { ps ->
             ps.setString(1, materiaNueva.trim())

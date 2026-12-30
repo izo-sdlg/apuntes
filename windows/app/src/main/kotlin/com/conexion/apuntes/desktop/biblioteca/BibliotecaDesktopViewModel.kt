@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.conexion.apuntes.datos.GestorMateriasPuro
 import com.conexion.apuntes.datos.MateriaGuardada
 import com.conexion.apuntes.datos.ResultadoEdicionMateria
+import com.conexion.apuntes.desktop.datos.ArchivadorBandejas
 import com.conexion.apuntes.desktop.datos.BaseDatosDesktop
 import com.conexion.apuntes.desktop.datos.ConfigConexionDesktop
 import com.conexion.apuntes.desktop.datos.ConfigToml
@@ -148,6 +149,7 @@ class BibliotecaDesktopViewModel(
 
     val baseDatos: BaseDatosDesktop
     val vigilanteDrive: VigilanteDrive
+    val archivadorBandejas: ArchivadorBandejas
     var portapapelesWindows: PortapapelesWindows? = null
         private set
     var servidorLocal: ServidorLocalDesktop? = null
@@ -182,8 +184,20 @@ class BibliotecaDesktopViewModel(
             intervaloReescaneoFallbackMs = intervaloReconciliacionDriveMs,
             onEvento = { evento -> manejarEventoDrive(evento) },
         )
+        archivadorBandejas = ArchivadorBandejas(
+            proveedorConfig = { config },
+            baseDatos = baseDatos,
+            onArchivadoCompletado = { resumen ->
+                if (resumen.huboCambios) {
+                    refrescar()
+                }
+            },
+        )
 
         if (iniciarServiciosRedAlCrear) {
+            if (config.archivar) {
+                archivadorBandejas.iniciar()
+            }
             if (config.portapapelesActivo && puenteWinInk != null) {
                 val papel = PortapapelesWindows(
                     puenteWinInk = puenteWinInk,
@@ -198,6 +212,9 @@ class BibliotecaDesktopViewModel(
                 baseDatos = baseDatos,
                 portapapeles = portapapelesWindows,
                 puertoSolicitado = config.puerto,
+                onArchivoSubido = {
+                    archivadorBandejas.solicitarArchivadoPronto()
+                },
             )
             srv.iniciar()
             servidorLocal = srv
@@ -329,6 +346,9 @@ class BibliotecaDesktopViewModel(
         _ui.update { it.copy(escaneando = true, mensajeEstado = "Actualizando biblioteca…") }
         executorIo.submit {
             try {
+                if (config.archivar) {
+                    archivadorBandejas.archivarAhora(esperaMs = 0L)
+                }
                 val n = vigilanteDrive.escanearEIndexarTodo()
                 _ui.update {
                     it.copy(
@@ -973,6 +993,7 @@ class BibliotecaDesktopViewModel(
     override fun close() {
         servidorLocal?.close()
         servidorLocal = null
+        archivadorBandejas.close()
         portapapelesWindows?.close()
         portapapelesWindows = null
         vigilanteDrive.close()

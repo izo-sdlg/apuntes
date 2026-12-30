@@ -338,6 +338,17 @@ class BaseDatosDesktop(
     }
 
     /**
+     * Elimina únicamente filas PDF independientes (`ruta_xopp == ''`), protegiendo filas unificadas
+     * `.xopp` + `.pdf` (ej. cuadernos archivados por `doc_id` en [ArchivadorBandejas]).
+     */
+    fun eliminarPdfIndependientePorRuta(rutaPdf: String): Int = lock.withLock {
+        cx.prepareStatement("DELETE FROM notas WHERE ruta = ? AND ruta_xopp = ''").use { ps ->
+            ps.setString(1, rutaPdf)
+            ps.executeUpdate()
+        }
+    }
+
+    /**
      * Elimina entradas del índice cuyos archivos ya no existen en disco (tras borrado remoto en Drive)
      * o PDFs independientes que ya fueron reemplazados por su cuaderno hermano `<nombre>.xopp`.
      */

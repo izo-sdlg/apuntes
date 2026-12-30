@@ -438,7 +438,15 @@ class VigilanteDrive(
         }
         for ((clave, archivoElim) in eliminados) {
             estadoArchivosObservados.remove(clave)
-            baseDatos?.eliminarPorRuta(archivoElim.absolutePath)
+            val esPdf = archivoElim.name.endsWith(".pdf", ignoreCase = true) &&
+                !archivoElim.name.endsWith(".xopp.bg.pdf", ignoreCase = true)
+            val xoppHermanoExiste = esPdf &&
+                File(archivoElim.parentFile, "${archivoElim.nameWithoutExtension}.xopp").isFile
+            if (xoppHermanoExiste) {
+                baseDatos?.eliminarPdfIndependientePorRuta(archivoElim.absolutePath)
+            } else {
+                baseDatos?.eliminarPorRuta(archivoElim.absolutePath)
+            }
             cambios++
             onEvento(EventoDrive.ArchivoEliminado(archivoElim))
         }
@@ -481,17 +489,18 @@ class VigilanteDrive(
         val esPdf = nombreLower.endsWith(".pdf") && !nombreLower.endsWith(".xopp.bg.pdf")
         if (!esXopp && !esPdf) return null
 
-        // Si ya existe un `.xopp` con el mismo nombre base en la misma carpeta, eliminar la fila PDF redundante
+        // Si ya existe un `.xopp` hermano en la misma carpeta, limpiar solo filas PDF independientes
+        // (sin borrar nunca una fila unificada que ya vincula `.pdf` + `ruta_xopp` por `doc_id`).
         if (esPdf) {
             val xoppHermano = File(archivo.parentFile, "${archivo.nameWithoutExtension}.xopp")
             if (xoppHermano.isFile) {
-                bd.eliminarPorRuta(archivo.absolutePath)
+                bd.eliminarPdfIndependientePorRuta(archivo.absolutePath)
                 return null
             }
         } else if (esXopp) {
             val pdfHermano = File(archivo.parentFile, "${archivo.nameWithoutExtension}.pdf")
             if (pdfHermano.isFile) {
-                bd.eliminarPorRuta(pdfHermano.absolutePath)
+                bd.eliminarPdfIndependientePorRuta(pdfHermano.absolutePath)
             }
         }
 
@@ -501,7 +510,11 @@ class VigilanteDrive(
         val tienePreviewValido = existente != null &&
             existente.rutaPreview.isNotBlank() &&
             File(existente.rutaPreview).let { it.isFile && it.length() > 0L }
-        if (existente != null && existente.huella == sha && existente.bytes == archivo.length() && tienePreviewValido) {
+        val huellaCoincide = existente != null && (
+            (existente.huella == sha && existente.bytes == archivo.length()) ||
+                (esXopp && existente.sha256Base == sha && existente.rutaXopp.equals(archivo.absolutePath, ignoreCase = true))
+            )
+        if (huellaCoincide && tienePreviewValido) {
             return existente
         }
 
@@ -573,23 +586,35 @@ class VigilanteDrive(
             }
         }
 
+        val conservaPdfPrincipal = esXopp &&
+            existente != null &&
+            existente.ruta.endsWith(".pdf", ignoreCase = true) &&
+            !existente.ruta.equals(archivo.absolutePath, ignoreCase = true) &&
+            File(existente.ruta).isFile
+
+        val archivoPrincipal = if (conservaPdfPrincipal) File(existente!!.ruta) else archivo
         val nota = NotaIndexada(
             id = existente?.id ?: 0L,
             docId = docId,
-            ruta = archivo.absolutePath,
+            ruta = archivoPrincipal.absolutePath,
             rutaXopp = if (esXopp) archivo.absolutePath else "",
             titulo = titulo,
             materia = materia,
-            fecha = fechaIso,
-            tipo = if (esXopp) "xopp" else "pdf",
-            bytes = archivo.length(),
-            huella = sha,
+            fecha = existente?.fecha?.takeIf { it.isNotBlank() } ?: fechaIso,
+            tipo = if (conservaPdfPrincipal) "pdf" else if (esXopp) "xopp" else "pdf",
+            bytes = archivoPrincipal.length(),
+            huella = if (conservaPdfPrincipal) existente!!.huella.ifBlank { sha } else sha,
             sha256Base = sha,
+            etiquetas = existente?.etiquetas.orEmpty(),
+            texto = existente?.texto.orEmpty(),
+            ocrEstado = existente?.ocrEstado?.takeIf { it.isNotBlank() } ?: if (esXopp) "hecho" else "ok",
+            rol = existente?.rol.orEmpty(),
             paginas = paginas,
             estiloPapel = estiloPapel,
             tienePdfFondo = tienePdfFondo,
             rutaPreview = rutaPreview,
             estadoSync = "ok",
+            modificadoEn = existente?.modificadoEn.orEmpty(),
             modificadoMs = mtimeMs,
         )
         val idGuardado = bd.upsertNota(nota)

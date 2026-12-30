@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class ZonaManijaImagen {
     NINGUNA,
@@ -159,7 +160,7 @@ data class EstadoEditorDesktopUi(
     val esDocumentoPdfActivo: Boolean = false,
     val paginaActual: Int = 0,
     val totalPaginas: Int = 1,
-    val zoomPorcentaje: Int = 100,
+    val zoomPorcentaje: Int = 120,
     val puedeDeshacer: Boolean = false,
     val puedeRehacer: Boolean = false,
     val cambiosSinGuardar: Boolean = false,
@@ -375,7 +376,7 @@ class EditorDesktopViewModel(
                 p.camara.offsetYPx = viewportAltoPx * 0.5f - centroDocYAntes * p.camara.pxPorPt
                 p.camara.acotarScroll(p.layout, viewportAnchoPx, viewportAltoPx)
                 actualizarPaginaVisibleActual()
-                _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).toInt()) }
+                _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).roundToInt()) }
             } else if (docW <= viewportAnchoPx) {
                 p.camara.centrarHorizontal(p.layout, viewportAnchoPx)
                 p.camara.offsetYPx = viewportAltoPx * 0.5f - centroDocYAntes * p.camara.pxPorPt
@@ -389,7 +390,7 @@ class EditorDesktopViewModel(
                 p.camara.centrarHorizontal(p.layout, viewportAnchoPx)
                 p.camara.offsetYPx = viewportAltoPx * 0.5f - centroDocYAntes * p.camara.pxPorPt
                 p.camara.acotarScroll(p.layout, viewportAnchoPx, viewportAltoPx)
-                _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).toInt()) }
+                _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).roundToInt()) }
             } else {
                 p.camara.acotarScroll(p.layout, viewportAnchoPx, viewportAltoPx)
             }
@@ -781,7 +782,7 @@ class EditorDesktopViewModel(
         val p = pestanaActiva
         p.camara.aplicarZoomEnFoco(factor, focoXPx, focoYPx, p.layout, viewportAnchoPx, viewportAltoPx)
         actualizarPaginaVisibleActual()
-        _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).toInt()) }
+        _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).roundToInt()) }
         solicitarRepintado()
     }
 
@@ -1903,7 +1904,7 @@ class EditorDesktopViewModel(
         p.camara.margenSuperiorReposoPx = margenTop
         p.camara.encajarAncho(p.layout, viewportAnchoPx, margenH, margenTop)
         p.camaraInicializada = true
-        _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).toInt()) }
+        _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).roundToInt()) }
         solicitarRepintado()
     }
 
@@ -1949,7 +1950,7 @@ class EditorDesktopViewModel(
                 esDocumentoPdfActivo = esDocPdf,
                 paginaActual = p.paginaActual,
                 totalPaginas = p.documento.cantidadPaginas,
-                zoomPorcentaje = (p.camara.zoom * 100f).toInt(),
+                zoomPorcentaje = (p.camara.zoom * 100f).roundToInt(),
                 puedeDeshacer = p.historial.puedeDeshacer,
                 puedeRehacer = p.historial.puedeRehacer,
                 cambiosSinGuardar = p.cambiosSinGuardar,

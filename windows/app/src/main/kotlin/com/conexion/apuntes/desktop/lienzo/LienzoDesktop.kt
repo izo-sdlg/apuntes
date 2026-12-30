@@ -98,12 +98,12 @@ class LayoutDocumentoDesktop(
 }
 
 /**
- * Cámara 2D del lienzo Windows (`zoom` `0.15x..10x`, paneo suave y zoom anclado al foco/cursor).
+ * Cámara 2D del lienzo Windows (`zoom` `1.20x..10x`, paneo suave y zoom anclado al foco/cursor).
  * Opera en píxeles físicos del viewport (`viewportAnchoPx`, `viewportAltoPx`) para encajar
  * 1:1 con las coordenadas cliente de `apuntes_winink.dll`.
  */
 class CamaraLienzoDesktop(
-    var zoom: Float = 1.0f,
+    var zoom: Float = ZOOM_MIN,
     var offsetXPx: Float = 0f,
     var offsetYPx: Float = 0f,
     var escalaBasePxPorPt: Float = 1.3333f, // 96 DPI = 1.3333 px/pt
@@ -251,7 +251,7 @@ class CamaraLienzoDesktop(
     }
 
     companion object {
-        const val ZOOM_MIN = 0.15f
+        const val ZOOM_MIN = 1.20f
         const val ZOOM_MAX = 10.0f
         /** `16dp` margen cápsula + `46dp` altura cápsula + `10dp` respiro limpio = `72dp` (`ESPECIFICACION_DISENO.md` §2.1). */
         const val MARGEN_SUPERIOR_DESFIJADA_DP = 72f

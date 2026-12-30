@@ -91,7 +91,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`⏳ ESPERANDO APROBACIÓN`)
 - **Siguiente tarea pendiente:** `🔒 CIERRE OFICIAL FASE W4` — Esperando aprobación explícita del usuario (Regla R4) para cerrar Fase W4 al 100%, fusionar `windows → main` y desbloquear `Fase W5` (`W5.1`).
-- **Último hito completado:** `W4.A4` — Reducción del margen superior excesivo del Editor a `72 dp` desfijada / `136 dp` fijada (`MARGEN_SUPERIOR_PT = 0f` + `margenSuperiorReposoPx` escalado por DPI en [LienzoDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt) y [EditorDesktopViewModel.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt)), verificado visualmente en Día y Noche (`10 dp` de respiro limpio bajo las cápsulas, constante ante cualquier zoom y DPI en PC e IdeaPad 5). **`37/37` tests JVM en verde.**
+- **Último hito completado:** `W4.A5` — Zoom mínimo del Editor ajustado de `15%` a **`120%`** (rango `120%–1000%` en [LienzoDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt) y redondeo exacto `roundToInt()` en [EditorDesktopViewModel.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt)). **`37/37` tests JVM en verde**, smoke test OK, app PC y portable IdeaPad 5 actualizados.
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`W4.A4` completada y verificada visualmente + `37/37` tests JVM + app PC y portable IdeaPad 5 actualizados; Fase W4 al 100% en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
+- **Última actualización:** `2026-12-29` (`W4.A5` completada y verificada con `37/37` tests JVM + smoke test + app PC y portable IdeaPad 5 actualizados; Fase W4 al 100% en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
 
 ---
 
@@ -110,7 +110,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 4 / 4 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
@@ -448,6 +448,10 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué corregir:**
     - Eliminar el doble margen dependiente de zoom (`MARGEN_SUPERIOR_PT = 64f` escalado por `pxPorPt` + `maxY = 120f` en `CamaraLienzoDesktop`, que abría un hueco de `~180–270 px` en PC e IdeaPad 5).
     - Fijar `MARGEN_SUPERIOR_PT = 0f` en `LayoutDocumentoDesktop` y calibrar `CamaraLienzoDesktop.margenSuperiorReposoPx` en `dp` reales según `diseno/ESPECIFICACION_DISENO.md` §2.1: **`72 dp`** (solo `10 dp` de respiro limpio debajo de las cápsulas de `46 dp` en `top = 16 dp`) cuando la barra está desfijada y **`136 dp`** (`10 dp` debajo de la barra fijada `📌`), constante ante cualquier zoom y DPI (`100%`/`125%`), reajustando suavemente el borde superior al fijar/desfijar `📌`.
+- [x] **W4.A5 — Ajustar el zoom mínimo del Editor de `15%` a `120%` (rango `120%–1000%`)**
+  - **Archivos a modificar:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/lienzo/MotorGraficoSkiaTest.kt`
+  - **Qué corregir:**
+    - Cambiar `CamaraLienzoDesktop.ZOOM_MIN` de `0.15f` (`15%`) a `1.20f` (`120%`), manteniendo `ZOOM_MAX = 10.0f` (`1000%`), y redondear `zoomPorcentaje` con `roundToInt()` para mostrar siempre `120%` exacto en el tope inferior (tanto en pellizco táctil, `Ctrl+rueda`, `Ctrl+-` como en el botón `−`).
 
 ### Puerta de Salida — Gate Fase W4 (100% Obligatorio)
 - [x] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.

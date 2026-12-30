@@ -105,10 +105,10 @@ class MotorGraficoSkiaTest {
     }
 
     @Test
-    fun camaraLienzoMantieneFocoAlHacerZoomYAcotaRango015a10x() {
+    fun camaraLienzoMantieneFocoAlHacerZoomYAcotaRango120a1000PorCiento() {
         val doc = Documento(docId = "cam_test", titulo = "Camara")
         val layout = LayoutDocumentoDesktop.construir(doc)
-        val cam = CamaraLienzoDesktop(zoom = 1.0f, escalaBasePxPorPt = 1.3333f)
+        val cam = CamaraLienzoDesktop(zoom = 1.20f, escalaBasePxPorPt = 1.3333f)
         cam.encajarAncho(layout, viewportAnchoPx = 1280f, margenHorizontalPx = 48f)
 
         val focoX = 640f
@@ -120,10 +120,12 @@ class MotorGraficoSkiaTest {
         assertEquals(docAntesX, docDespX, 1.5f)
         assertEquals(docAntesY, docDespY, 1.5f)
 
-        // Clamps extremos
+        // Clamps extremos (`120%` mínimo .. `1000%` máximo)
         cam.aplicarZoomEnFoco(100f, focoX, focoY, layout, 1280f, 800f)
+        assertEquals(10.0f, cam.zoom, 0.001f)
         assertEquals(CamaraLienzoDesktop.ZOOM_MAX, cam.zoom, 0.001f)
         cam.aplicarZoomEnFoco(0.001f, focoX, focoY, layout, 1280f, 800f)
+        assertEquals(1.20f, cam.zoom, 0.001f)
         assertEquals(CamaraLienzoDesktop.ZOOM_MIN, cam.zoom, 0.001f)
     }
 

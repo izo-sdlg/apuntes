@@ -890,7 +890,7 @@ class RepositorioApuntes(private val context: Context) {
     fun consultarNotasDrive(): List<NotaRemotaPc>? {
         if (!Drive.tieneAccesoLecturaClases(app)) return emptyList()
         return try {
-            Drive.listarApuntesClases(app).map { a ->
+            val lista = Drive.listarApuntesClases(app).map { a ->
                 NotaRemotaPc(
                     idPc = 0,
                     hostPc = "Google Drive",
@@ -910,7 +910,16 @@ class RepositorioApuntes(private val context: Context) {
                     docIdRemoto = a.docId,
                 )
             }
-        } catch (_: Exception) {
+            try {
+                android.util.Log.i("ApuntesDrive", "Apuntes/Clases listado OK: ${lista.size} apuntes")
+            } catch (_: Throwable) {
+            }
+            lista
+        } catch (e: Exception) {
+            try {
+                android.util.Log.w("ApuntesDrive", "Error listando Apuntes/Clases: ${e.message}")
+            } catch (_: Throwable) {
+            }
             null
         }
     }

@@ -564,13 +564,24 @@ public final class Envio {
             Resultado r = new Resultado();
             Set<String> docsTocados = new HashSet<>();
             Set<String> docsEntregadosADrive = new HashSet<>();
+            Set<String> pcsInalcanzables = new HashSet<>();
 
             File[] listaFichas;
             synchronized (LOCK_COLA) {
                 listaFichas = fichas(c);
             }
 
-            for (File ficha : listaFichas) {
+            // Priorizar fichas que todavía tienen pendiente `drive` (subida rápida en cualquier red)
+            // delante de fichas antiguas que solo tienen destinos LAN pendientes.
+            List<File> ordenadas = new ArrayList<>(Arrays.asList(listaFichas));
+            ordenadas.sort((a, b) -> {
+                boolean aDrive = fichaTieneDestinoPendiente(a, DRIVE);
+                boolean bDrive = fichaTieneDestinoPendiente(b, DRIVE);
+                if (aDrive != bDrive) return aDrive ? -1 : 1;
+                return a.getName().compareTo(b.getName());
+            });
+
+            for (File ficha : ordenadas) {
                 JSONObject datos;
                 File archivo;
                 synchronized (LOCK_COLA) {
@@ -600,11 +611,28 @@ public final class Envio {
                         docsTocados.add(docId);
                     }
 
+                    // Ordenar destinos de la ficha: intentar DRIVE primero, luego PCs locales.
                     JSONArray quedan = datos.optJSONArray("pendientes");
+                    List<String> destinosOrdenados = new ArrayList<>();
+                    if (quedan != null) {
+                        for (int i = 0; i < quedan.length(); i++) {
+                            String d = quedan.optString(i);
+                            if (DRIVE.equals(d)) destinosOrdenados.add(d);
+                        }
+                        for (int i = 0; i < quedan.length(); i++) {
+                            String d = quedan.optString(i);
+                            if (!DRIVE.equals(d) && !d.isEmpty()) destinosOrdenados.add(d);
+                        }
+                    }
+
                     JSONArray siguen = new JSONArray();
                     boolean driveEntregadoEnEstaFicha = datos.optBoolean("drive_entregado", false);
-                    for (int i = 0; quedan != null && i < quedan.length(); i++) {
-                        String destino = quedan.optString(i);
+                    for (String destino : destinosOrdenados) {
+                        if (!DRIVE.equals(destino) && pcsInalcanzables.contains(destino)) {
+                            siguen.put(destino);
+                            r.falta.add(nombreDestino(destino));
+                            continue;
+                        }
                         try {
                             entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
                             r.entregas++;
@@ -616,17 +644,40 @@ public final class Envio {
                                 }
                             }
                         } catch (IOException e) {
+                            if (!DRIVE.equals(destino)) {
+                                // Cortocircuito: si la PC local no responde en esta red, no repetir
+                                // el timeout por cada archivo pendiente del mismo barrido.
+                                pcsInalcanzables.add(destino);
+                            }
                             siguen.put(destino);
                             r.falta.add(nombreDestino(destino));
                             r.ultimoError = nombreDestino(destino) + ": " + e.getMessage();
                         }
                     }
 
+                    // Si Google Drive ya recibió esta ficha (`drive_entregado == true`) y solo quedan
+                    // PCs locales inalcanzables (otra red), dar la ficha por completada y limpiar cola:
+                    // Google Drive para escritorio + ArchivadorBandejas ya entregan el archivo a las PCs.
+                    boolean soloFaltanPcsTrasDrive = driveEntregadoEnEstaFicha && siguen.length() > 0;
+                    if (soloFaltanPcsTrasDrive) {
+                        for (int i = 0; i < siguen.length(); i++) {
+                            if (DRIVE.equals(siguen.optString(i))) {
+                                soloFaltanPcsTrasDrive = false;
+                                break;
+                            }
+                        }
+                    }
+
                     synchronized (LOCK_COLA) {
-                        if (siguen.length() == 0) {
+                        if (siguen.length() == 0 || soloFaltanPcsTrasDrive) {
                             archivo.delete();
                             ficha.delete();
                             r.completados++;
+                            if (soloFaltanPcsTrasDrive) {
+                                // Si Drive completó la entrega, no reportar PCs fuera de red como fallo bloqueante.
+                                r.falta.remove(nombreDestino(PC1));
+                                r.falta.remove(nombreDestino(PC2));
+                            }
                         } else {
                             try {
                                 datos.put("pendientes", siguen);
@@ -647,8 +698,7 @@ public final class Envio {
 
             // Actualizar estado en BaseDatosApuntes:
             // - Si no quedan destinos pendientes -> SINCRONIZADO.
-            // - Si Drive ya entregó todo el cuaderno (no queda `drive` pendiente y tiene IDs en Drive)
-            //   y solo falta un PC local (:8787 en otra red) -> SINCRONIZADO (Drive entrega a la PC).
+            // - Si Drive ya entregó todo el cuaderno -> SINCRONIZADO.
             // - En otro caso -> EN_COLA.
             boolean driveAutorizado = Drive.autorizado(c);
             for (String docId : docsTocados) {
@@ -671,6 +721,18 @@ public final class Envio {
             }
             return r;
         }
+    }
+
+    private static boolean fichaTieneDestinoPendiente(File ficha, String destino) {
+        try {
+            JSONArray p = leerFicha(ficha).optJSONArray("pendientes");
+            for (int i = 0; p != null && i < p.length(); i++) {
+                if (destino.equals(p.optString(i))) return true;
+            }
+        } catch (Exception ignorada) {
+            // Ficha ilegible
+        }
+        return false;
     }
 
     private static boolean tieneDriveIdEnCatalogo(Context c, String docId) {
@@ -777,8 +839,8 @@ public final class Envio {
                 con.setRequestProperty("X-Clave", clavePc);
             }
             con.setDoOutput(true);
-            con.setConnectTimeout(6000);
-            con.setReadTimeout(60000);
+            con.setConnectTimeout(1500);
+            con.setReadTimeout(30000);
             con.setFixedLengthStreamingMode(archivo.length());
             con.setRequestProperty("X-Nombre", codificar(nombre));
             con.setRequestProperty("X-Materia", codificar(materia));

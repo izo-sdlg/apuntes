@@ -260,7 +260,7 @@ class SincronizacionLotesYDriveTest {
 
             val jsonResp = when {
                 query.contains("name='Apuntes'") ->
-                    """{"files":[{"id":"dir_apuntes","name":"Apuntes"}]}"""
+                    """{"files":[{"id":"dir_apuntes_vacio","name":"Apuntes"},{"id":"dir_apuntes","name":"Apuntes"}]}"""
                 query.contains("name='Clases'") && query.contains("'dir_apuntes' in parents") ->
                     """{"files":[{"id":"dir_clases","name":"Clases"}]}"""
                 query.contains("'dir_clases' in parents") ->
@@ -366,12 +366,12 @@ class SincronizacionLotesYDriveTest {
             ),
         )
         val remotasDrive = listOf(
-            // Ya existe localmente por (materia, titulo) -> debe ocultarse para 0 duplicados
+            // Ya existe localmente por (materia, titulo) incluso con prefijo YYYY-MM-DD_ de Windows -> 0 duplicados
             NotaRemotaPc(
                 idPc = 0,
                 hostPc = "Google Drive",
-                ruta = "Clases/Estadística y Probabilidad/2026-12/aña.xopp",
-                titulo = "aña",
+                ruta = "Clases/Estadística y Probabilidad/2026-12/2026-12-30_aña.xopp",
+                titulo = "2026-12-30_aña",
                 materia = "Estadística y Probabilidad",
                 fecha = "2026-12-30T07:00:00Z",
                 tipo = "xopp",
@@ -445,6 +445,8 @@ class SincronizacionLotesYDriveTest {
             materiaFiltro = "Arquitectura de Computadores",
         )
         assertEquals(0, filtradasArqui.size)
+        assertEquals("aña", BibliotecaViewModel.limpiarPrefijoFechaArchivo("2026-12-30_aña"))
+        assertEquals("calculo 2", BibliotecaViewModel.limpiarPrefijoFechaArchivo("2026-12-30_calculo 2"))
     }
 
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {

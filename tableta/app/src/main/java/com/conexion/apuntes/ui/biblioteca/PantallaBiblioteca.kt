@@ -116,6 +116,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -190,6 +191,13 @@ fun PantallaBiblioteca(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(20_000L)
+            viewModel.refrescarRemotoSilencioso()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -254,6 +262,11 @@ fun PantallaBiblioteca(
                             menuMasAbierto = false
                             menuOrdenAbierto = !menuOrdenAbierto
                         },
+                        onRefrescarRemoto = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            viewModel.refrescarAhora()
+                        },
                         onAbrirTransferencia = onAbrirTransferencia,
                         onBusqueda = { viewModel.actualizarBusqueda(it) },
                         onAbrirCuaderno = { cuaderno ->
@@ -314,6 +327,11 @@ fun PantallaBiblioteca(
                         onAbrirMenuOrden = {
                             menuMasAbierto = false
                             menuOrdenAbierto = !menuOrdenAbierto
+                        },
+                        onRefrescarRemoto = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            viewModel.refrescarAhora()
                         },
                         onAbrirTransferencia = onAbrirTransferencia,
                         onBusqueda = { viewModel.actualizarBusqueda(it) },
@@ -1116,6 +1134,7 @@ private fun AreaPrincipalBiblioteca(
     mostrarBotonAbrirSidebar: Boolean,
     onAbrirSidebar: () -> Unit,
     onAbrirMenuOrden: () -> Unit,
+    onRefrescarRemoto: () -> Unit,
     onAbrirTransferencia: () -> Unit,
     onBusqueda: (String) -> Unit,
     onAbrirCuaderno: (CuadernoUi) -> Unit,
@@ -1195,6 +1214,28 @@ private fun AreaPrincipalBiblioteca(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val interRefrescar = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .applePressScale(interRefrescar)
+                            .clip(CircleShape)
+                            .background(if (estado.refrescandoRemoto) c.accentSoft else c.card)
+                            .border(1.dp, if (estado.refrescandoRemoto) c.accent.copy(alpha = 0.4f) else c.border, CircleShape)
+                            .clickable(
+                                interactionSource = interRefrescar,
+                                indication = null,
+                                onClick = onRefrescarRemoto,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconoCalmo(
+                            IconosPapelCalmo.Sync,
+                            tint = if (estado.refrescandoRemoto) c.accent else c.muted,
+                            tamano = 16.dp,
+                        )
+                    }
+
                     if (mostrarBotonAbrirSidebar) {
                         Row(
                             modifier = Modifier

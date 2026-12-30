@@ -238,13 +238,17 @@ public final class Drive {
             throw new IOException("Google no devolvió un permiso duradero. "
                     + "Revoca la app en myaccount.google.com/permissions y repite.");
         }
+        String alcanceConcedido = r.optString("scope", "");
+        String alcanceGuardar = (alcanceConcedido.isEmpty() || alcanceConcedido.contains(ALCANCE))
+                ? ALCANCE
+                : alcanceConcedido;
         prefs(c).edit()
                 .putString(CLAVE_REFRESCO, refresco)
                 .putString(CLAVE_ACCESO, r.optString("access_token", ""))
                 .putLong(CLAVE_CADUCA, System.currentTimeMillis()
                         + r.optLong("expires_in", 3600) * 1000L)
                 .putLong(CLAVE_CONECTADO, System.currentTimeMillis())
-                .putString(CLAVE_ALCANCE, ALCANCE)
+                .putString(CLAVE_ALCANCE, alcanceGuardar)
                 .apply();
     }
 
@@ -847,15 +851,25 @@ public final class Drive {
     /** Variante pura testable en JVM con servidor HTTP mock. */
     static List<ArchivoRemotoDrive> listarApuntesClasesConToken(String bearerToken)
             throws IOException {
-        String apuntesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_APUNTES, "root");
-        if (apuntesId.isEmpty()) {
-            apuntesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_APUNTES, null);
+        List<String> candidatasApuntes = new ArrayList<>();
+        candidatasApuntes.addAll(buscarCarpetasPorNombreConToken(bearerToken, CARPETA_APUNTES, "root"));
+        for (String id : buscarCarpetasPorNombreConToken(bearerToken, CARPETA_APUNTES, null)) {
+            if (!candidatasApuntes.contains(id)) {
+                candidatasApuntes.add(id);
+            }
         }
-        if (apuntesId.isEmpty()) {
+        if (candidatasApuntes.isEmpty()) {
             return Collections.emptyList();
         }
 
-        String clasesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_CLASES, apuntesId);
+        String clasesId = "";
+        for (String apuntesId : candidatasApuntes) {
+            List<String> hijasClases = buscarCarpetasPorNombreConToken(bearerToken, CARPETA_CLASES, apuntesId);
+            if (!hijasClases.isEmpty()) {
+                clasesId = hijasClases.get(0);
+                break;
+            }
+        }
         if (clasesId.isEmpty()) {
             return Collections.emptyList();
         }
@@ -978,7 +992,7 @@ public final class Drive {
         }
     }
 
-    private static String buscarCarpetaPorNombreConToken(
+    private static List<String> buscarCarpetasPorNombreConToken(
             String bearerToken, String nombre, String padreId) throws IOException {
         StringBuilder q = new StringBuilder();
         q.append("name='").append(escaparConsulta(nombre)).append("'")
@@ -989,13 +1003,17 @@ public final class Drive {
         }
         String url = ARCHIVOS + "?q=" + codificar(q.toString())
                 + "&fields=" + codificar("files(id,name)")
-                + "&pageSize=5";
+                + "&pageSize=20";
         JSONObject listado = json(peticionConToken(bearerToken, "GET", url, null, null));
         JSONArray files = listado.optJSONArray("files");
-        if (files != null && files.length() > 0) {
-            return files.optJSONObject(0).optString("id", "");
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; files != null && i < files.length(); i++) {
+            String id = files.optJSONObject(i).optString("id", "");
+            if (!id.isEmpty()) {
+                ids.add(id);
+            }
         }
-        return "";
+        return ids;
     }
 
     private static List<EntradaCrudaDrive> listarHijosDeCarpetasConToken(

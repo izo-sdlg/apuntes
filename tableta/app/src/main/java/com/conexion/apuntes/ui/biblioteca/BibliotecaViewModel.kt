@@ -95,6 +95,7 @@ data class EstadoBibliotecaUi(
     val portapapelesActivo: Boolean = false,
     val pendientesCola: Int = 0,
     val cargando: Boolean = false,
+    val refrescandoRemoto: Boolean = false,
     val mensajeEstado: String? = null,
 )
 
@@ -158,41 +159,78 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         lanzarConsultaLocal(inmediata = true)
 
         // 2. Refresco único en segundo plano (Google Drive Apuntes/Clases + PC Wi-Fi opcional)
+        lanzarRefrescoRemoto(vaciarColaPrimero = false)
+    }
+
+    /**
+     * Acción manual del botón de refresco en Biblioteca: vacía cualquier entrega pendiente
+     * (`Envio.enviarPendientes`) y vuelve a consultar `Apuntes/Clases/` en Google Drive y PC `:8787`.
+     */
+    fun refrescarAhora() {
+        lanzarRefrescoRemoto(vaciarColaPrimero = true)
+    }
+
+    /** Refresco silencioso periódico (cada ~20 s en Biblioteca) para detectar apuntes nuevos de la PC. */
+    fun refrescarRemotoSilencioso() {
+        if (_ui.value.refrescandoRemoto) return
+        if (!Drive.tieneAccesoLecturaClases(app) &&
+            Envio.direccion(app, Envio.PC1).isBlank() &&
+            Envio.direccion(app, Envio.PC2).isBlank()
+        ) {
+            return
+        }
+        lanzarRefrescoRemoto(vaciarColaPrimero = Envio.pendientes(app) > 0)
+    }
+
+    private fun lanzarRefrescoRemoto(vaciarColaPrimero: Boolean) {
         val miSeqRemoto = secuenciaRemoto.incrementAndGet()
         jobRefrescoRemoto?.cancel()
         jobRefrescoRemoto = viewModelScope.launch(Dispatchers.IO) {
-            // 2a. Apuntes archivados en Google Drive (Apuntes/Clases/) — funciona en cualquier red
-            val notasDrive = if (Drive.tieneAccesoLecturaClases(app)) {
-                repositorio.consultarNotasDrive()
-            } else {
-                emptyList()
-            }
-            if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
-            if (notasDrive != null) {
-                cacheNotasDrive = notasDrive
-                publicarEstadoLocalConCaches()
-            }
+            _ui.update { it.copy(refrescandoRemoto = true) }
+            try {
+                if (vaciarColaPrimero && Envio.pendientes(app) > 0 && Envio.destinos(app).isNotEmpty()) {
+                    Envio.enviarPendientes(app)
+                    if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+                    publicarEstadoLocalConCaches()
+                }
 
-            // 2b. Servidor local PC (:8787) solo si hay alguna PC configurada
-            val hayPcs = Envio.direccion(app, Envio.PC1).isNotBlank() ||
-                Envio.direccion(app, Envio.PC2).isNotBlank()
-            if (hayPcs) {
-                val remotoTodos = repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
-                if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
-                hostPcActual = remotoTodos.hostConectado
-                cacheNotasRemotasPc = if (remotoTodos.hostConectado != null) {
-                    remotoTodos.notas
+                // 2a. Apuntes archivados en Google Drive (Apuntes/Clases/) — funciona en cualquier red
+                val notasDrive = if (Drive.tieneAccesoLecturaClases(app)) {
+                    repositorio.consultarNotasDrive()
                 } else {
                     emptyList()
                 }
-                if (remotoTodos.hostConectado != null) {
-                    actualizarMateriasBaseDesde(Envio.materias(app))
-                }
                 if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
-                publicarEstadoLocalConCaches()
-            } else {
-                hostPcActual = null
-                cacheNotasRemotasPc = emptyList()
+                if (notasDrive != null) {
+                    cacheNotasDrive = notasDrive
+                    publicarEstadoLocalConCaches()
+                }
+
+                // 2b. Servidor local PC (:8787) solo si hay alguna PC configurada
+                val hayPcs = Envio.direccion(app, Envio.PC1).isNotBlank() ||
+                    Envio.direccion(app, Envio.PC2).isNotBlank()
+                if (hayPcs) {
+                    val remotoTodos = repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
+                    if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+                    hostPcActual = remotoTodos.hostConectado
+                    cacheNotasRemotasPc = if (remotoTodos.hostConectado != null) {
+                        remotoTodos.notas
+                    } else {
+                        emptyList()
+                    }
+                    if (remotoTodos.hostConectado != null) {
+                        actualizarMateriasBaseDesde(Envio.materias(app))
+                    }
+                    if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+                    publicarEstadoLocalConCaches()
+                } else {
+                    hostPcActual = null
+                    cacheNotasRemotasPc = emptyList()
+                }
+            } finally {
+                if (secuenciaRemoto.get() == miSeqRemoto) {
+                    _ui.update { it.copy(refrescandoRemoto = false) }
+                }
             }
         }
     }
@@ -807,7 +845,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
         return CuadernoUi(
             id = idUi,
-            titulo = n.titulo,
+            titulo = limpiarPrefijoFechaArchivo(n.titulo),
             materiaNombre = n.materia,
             materiaCortaVisible = ColoresMaterias.etiquetaCorta(n.materia, codigo),
             materiaCodigo = codigo,
@@ -889,7 +927,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             }
             val paresLocales = buildSet {
                 for (r in locales) {
-                    val t = BaseDatosApuntes.normalizarSinAcentos(r.titulo)
+                    val t = BaseDatosApuntes.normalizarSinAcentos(limpiarPrefijoFechaArchivo(r.titulo))
                     if (t.isBlank()) continue
                     val mNombre = BaseDatosApuntes.normalizarSinAcentos(r.materiaNombre)
                     val mCorta = BaseDatosApuntes.normalizarSinAcentos(r.materiaCorta)
@@ -906,7 +944,8 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 if (n.huella.isNotBlank() && n.huella in hashesLocales) continue
                 if (n.driveFileId.isNotBlank() && n.driveFileId in driveIdsLocales) continue
 
-                val clavePar = "${BaseDatosApuntes.normalizarSinAcentos(n.materia)}|${BaseDatosApuntes.normalizarSinAcentos(n.titulo)}"
+                val tituloNorm = BaseDatosApuntes.normalizarSinAcentos(limpiarPrefijoFechaArchivo(n.titulo))
+                val clavePar = "${BaseDatosApuntes.normalizarSinAcentos(n.materia)}|$tituloNorm"
                 if (clavePar in paresLocales) continue
                 if (!vistas.add(clavePar)) continue
                 dedup.add(n)
@@ -931,6 +970,12 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 true
             }
+        }
+
+        /** Quita el prefijo de fecha `YYYY-MM-DD_` que agrega `ArchivadorBandejas` en Windows. */
+        fun limpiarPrefijoFechaArchivo(titulo: String): String {
+            val limpio = titulo.trim().replace(Regex("^\\d{4}-\\d{2}-\\d{2}[ _-]+"), "").trim()
+            return limpio.ifBlank { titulo.trim() }
         }
 
         fun ordenarCuadernos(lista: List<CuadernoUi>, orden: OrdenBiblioteca): List<CuadernoUi> {

@@ -92,6 +92,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.conexion.apuntes.datos.GestorMaterias
 import com.conexion.apuntes.datos.NotaRemotaPc
+import com.conexion.apuntes.datos.OrigenNotaRemota
 import com.conexion.apuntes.documento.EstiloFondoSolido
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
@@ -2442,12 +2443,16 @@ private fun ModalAccionesRemotoPc(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val esDrive = nota.origen == OrigenNotaRemota.GOOGLE_DRIVE
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextoCalmo("Apunte en PC (Wi-Fi)", TipografiaPapelCalmo.titulo14(c.ink))
+            TextoCalmo(
+                texto = if (esDrive) "Apunte en Google Drive" else "Apunte en PC (Wi-Fi)",
+                estilo = TipografiaPapelCalmo.titulo14(c.ink),
+            )
             Box(
                 modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCerrar),
                 contentAlignment = Alignment.Center,
@@ -2470,7 +2475,7 @@ private fun ModalAccionesRemotoPc(
                 estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
             )
             TextoCalmo(
-                texto = "Servidor: ${nota.hostPc}",
+                texto = if (esDrive) "Origen: Google Drive · ${nota.ruta}" else "Servidor: ${nota.hostPc}",
                 estilo = TipografiaPapelCalmo.badge10(c.muted, FontWeight.Normal),
             )
         }

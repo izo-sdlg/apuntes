@@ -84,9 +84,17 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
     private val _ui = MutableStateFlow(EstadoTransferenciaUi())
     val ui: StateFlow<EstadoTransferenciaUi> = _ui.asStateFlow()
 
+    private val observadorCola = Runnable { refrescar() }
+
     init {
+        Envio.registrarObservadorCola(observadorCola)
         refrescar()
         comprobarPcsSilencioso()
+    }
+
+    override fun onCleared() {
+        Envio.quitarObservadorCola(observadorCola)
+        super.onCleared()
     }
 
     fun refrescar() {
@@ -105,6 +113,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
 
         val driveConf = Drive.configurado(app)
         val driveAuth = Drive.autorizado(app)
+        val driveLecturaClases = Drive.tieneAccesoLecturaClases(app)
         val diasDrive = Drive.diasConectado(app)
         val (driveSub, driveBadge, driveTipo) = when {
             !driveConf -> Triple(
@@ -117,13 +126,18 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
                 "Falta conectar",
                 EstadoBadgeDestino.ALERTA,
             )
+            !driveLecturaClases -> Triple(
+                "Reconecta con Google para ver tus apuntes de PC (Apuntes/Clases)",
+                "Reconectar",
+                EstadoBadgeDestino.ALERTA,
+            )
             diasDrive >= Drive.DIAS_EN_PRUEBA - 1 -> Triple(
                 "Conectado hace $diasDrive días · Conviene reconectar",
                 "Reconectar",
                 EstadoBadgeDestino.ALERTA,
             )
             else -> Triple(
-                "Carpeta ${Drive.RAIZ} · Sin duplicados",
+                "Apuntes/Clases + ${Drive.RAIZ} · Sin duplicados",
                 "Activo",
                 EstadoBadgeDestino.OK,
             )
@@ -293,11 +307,22 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
                     val codigo = espera.esperarCodigo()
                         ?: throw IOException("No llegó el código de autorización")
                     Drive.canjear(app, codigo, espera.redireccion())
+                    Envio.agregarDriveAPendientesSiFalta(app)
+                    val resumenEnvio = if (Envio.pendientes(app) > 0) {
+                        Envio.enviarPendientes(app).resumen()
+                    } else {
+                        ""
+                    }
+                    val mensajeFinal = if (resumenEnvio.isNotBlank()) {
+                        "Google Drive conectado · $resumenEnvio"
+                    } else {
+                        "Google Drive conectado correctamente (lectura de Apuntes/Clases activa)."
+                    }
                     _ui.update {
                         it.copy(
                             driveConectando = false,
-                            driveMensaje = "Google Drive conectado correctamente.",
-                            mensajeEstado = "Google Drive conectado.",
+                            driveMensaje = mensajeFinal,
+                            mensajeEstado = mensajeFinal,
                         )
                     }
                     refrescar()

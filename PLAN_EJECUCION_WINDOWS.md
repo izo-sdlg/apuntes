@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (sincronización Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red, actualizar 2 veces sin duplicados).
-- **Último hito completado:** `W5.A1` — Retirado el portapapeles compartido de Apuntes Windows (`PortapapelesWindows.kt` y `WM_CLIPBOARDUPDATE`/`CF_DIB` eliminados, `/api/portapapeles*` responde `404` retrocompatible, tarjeta/modal `PC + Drive` enfocado 100% en sincronización Drive `Clases/` + `Apuntes-tableta/` + `:8787` opcional; `46/46` tests JVM en verde; `Apuntes.exe` en PC Escritorio actualizado).
+- **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (sincronización Google Drive `Apuntes-tableta/` + lectura `Apuntes/Clases/` en cualquier red y/o `:8787` en misma red, actualizar 2 veces sin duplicados).
+- **Último hito completado:** `W5.A2` — Corregidos en Android (`tableta/`) el parpadeo de Biblioteca por timeout HTTP de PC, el badge atascado en `En cola Drive` (ahora distingue `Sincronizado` / `En cola Drive` / `En cola PC`, auto-vacía la cola al reconectar Drive y notifica a Biblioteca al terminar), y añadida lectura/descarga de apuntes de PC desde Google Drive (`Apuntes/Clases/<Materia>/<mes>/`, alcance `drive`, emparejando `.xopp`+`.pdf`+`.xopp.bg.pdf` sin duplicados). Verificado R5 (`testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `lintVitalRelease` en `tableta/` + `test` en `windows/` en verde).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-30` (`W5.A1` completada: portapapeles compartido retirado, enfoque 100% en sincronización, `46/46` tests JVM en verde → siguiente ID: `W5.4`).
+- **Última actualización:** `2026-12-30` (`W5.A2` completada: Biblioteca Android sin parpadeo, estado real `Sincronizado` vs `En cola Drive`/`En cola PC` y lectura/descarga desde Google Drive `Apuntes/Clases/` → siguiente ID: `W5.4`).
 
 ---
 
@@ -111,7 +111,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 1 / 1 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 2 / 2 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -497,6 +497,13 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Retirar el monitor `WM_CLIPBOARDUPDATE`/`CF_DIB` y toda UI de portapapeles compartido (manteniendo el pegado local `Ctrl+V` de imágenes dentro del Editor).
     - Mantener `/api/portapapeles` y `/api/portapapeles/imagen` devolviendo `404` limpio (100% retrocompatible con Android y `visor.html` cuando el portapapeles está desactivado).
     - Dejar la tarjeta y el modal **`PC + Drive`** enfocados en sincronización Google Drive (`Clases/` + buzón `Apuntes-tableta/` con `ArchivadorBandejas`, sin requerir misma red) + servidor local `:8787` opcional cuando compartan red.
+- [x] **W5.A2 — Corregir sincronización y Biblioteca en Android (`tableta/`): cero parpadeo por timeout de PC, estado real (`Sincronizado` vs `En cola Drive`/`En cola PC`) y lectura/descarga de apuntes de PC desde Google Drive (`Apuntes/Clases/`)**
+  - **Archivos a modificar:** `tableta/app/src/main/java/com/conexion/apuntes/Drive.java`, `tableta/app/src/main/java/com/conexion/apuntes/Envio.java`, `tableta/app/src/main/java/com/conexion/apuntes/datos/RepositorioApuntes.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/biblioteca/BibliotecaViewModel.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/biblioteca/PantallaBiblioteca.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/sync/TransferenciaViewModel.kt`, `tableta/app/src/main/java/com/conexion/apuntes/ui/navegacion/AppApuntes.kt`, y tests JVM en `tableta/app/src/test/java/com/conexion/apuntes/`.
+  - **Qué hacer (cumpliendo Regla R5):**
+    - **Cero parpadeo en Biblioteca:** pintar resultados locales de SQLite al instante (`< 5 ms`) al cambiar materia/buscar, deduplicar/cancelar el refresco remoto con control de secuencia y aplicar sus resultados siempre contra el filtro actualmente seleccionado.
+    - **Estado real de sincronización:** distinguir destino pendiente por `doc_id` (`En cola Drive` solo si falta Drive; `Sincronizado` cuando Drive ya entregó aunque el canal local `:8787` esté fuera de red; `En cola PC` si solo falta PC sin Drive), auto-vaciar la cola al reconectar Drive y notificar a Biblioteca cuando termina el envío en segundo plano.
+    - **Ver y descargar apuntes de PC desde Google Drive (`Apuntes/Clases/`):** ampliar permiso OAuth de Drive a `drive` (con aviso de reconexión único), listar `Apuntes/Clases/<Materia>/<mes>/` emparejando `.xopp`+`.pdf`+`.xopp.bg.pdf` sin duplicados ni choques con cuadernos locales, y permitir descargar/importar para anotar (incluyendo `.xopp.bg.pdf`) desde cualquier red.
+  - **Verificación obligatoria (Regla R5):** `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` en `tableta/`, más `test` en `windows/`.
 
 ### Puerta de Salida — Gate Fase W5 (100% Obligatorio)
 - [ ] `GW5.1` App Android actual se conecta/sincroniza (vía Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red) sin errores ni duplicados.

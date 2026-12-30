@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Cola de salida con varios destinos (`pc1`, `pc2`, `drive`).
@@ -62,6 +63,30 @@ public final class Envio {
     private static final Object LOCK_ENVIO = new Object();
     /** Nombre de ficha actualmente en tránsito de red (no borrar mientras se lee su `.dat`). */
     private static volatile String fichaEnCurso = null;
+    /** Observadores ligeros notificados al encolar o entregar lotes (p. ej. BibliotecaViewModel). */
+    private static final CopyOnWriteArrayList<Runnable> OBSERVADORES_COLA = new CopyOnWriteArrayList<>();
+
+    public static void registrarObservadorCola(Runnable observador) {
+        if (observador != null && !OBSERVADORES_COLA.contains(observador)) {
+            OBSERVADORES_COLA.add(observador);
+        }
+    }
+
+    public static void quitarObservadorCola(Runnable observador) {
+        if (observador != null) {
+            OBSERVADORES_COLA.remove(observador);
+        }
+    }
+
+    private static void notificarObservadoresCola() {
+        for (Runnable r : OBSERVADORES_COLA) {
+            try {
+                r.run();
+            } catch (Throwable ignorada) {
+                // Un observador defectuoso no debe interrumpir el envío.
+            }
+        }
+    }
 
     /** Se usan mientras no hayamos podido preguntarle a una PC. */
     public static final String[][] MATERIAS_POR_DEFECTO = {
@@ -171,6 +196,77 @@ public final class Envio {
             }
             return total;
         }
+    }
+
+    /** Conjunto exacto de destinos (`pc1`, `pc2`, `drive`) aún pendientes en cola para un `doc_id`. */
+    public static Set<String> destinosPendientesDeDoc(Context c, String docId) {
+        Set<String> destinos = new HashSet<>();
+        if (docId == null || docId.trim().isEmpty()) return destinos;
+        synchronized (LOCK_COLA) {
+            for (File ficha : fichas(c)) {
+                try {
+                    JSONObject d = leerFicha(ficha);
+                    if (docId.equals(d.optString("doc_id"))) {
+                        JSONArray p = d.optJSONArray("pendientes");
+                        for (int i = 0; p != null && i < p.length(); i++) {
+                            String dest = p.optString(i, "").trim();
+                            if (!dest.isEmpty()) {
+                                destinos.add(dest);
+                            }
+                        }
+                    }
+                } catch (Exception ignorada) {
+                    // Ignorar fichas ilegibles en consulta de estado.
+                }
+            }
+        }
+        return destinos;
+    }
+
+    /**
+     * Tras reconectar Google Drive, asegura que cualquier ficha encolada mientras Drive estuvo
+     * desconectado/caducado (y que todavía no se haya entregado a Drive) incluya el destino `drive`.
+     */
+    public static int agregarDriveAPendientesSiFalta(Context c) {
+        if (!Drive.autorizado(c)) return 0;
+        int actualizadas = 0;
+        synchronized (LOCK_COLA) {
+            String enCurso = fichaEnCurso;
+            for (File ficha : fichas(c)) {
+                if (enCurso != null && enCurso.equals(ficha.getName())) {
+                    continue;
+                }
+                try {
+                    JSONObject d = leerFicha(ficha);
+                    if (d.optBoolean("drive_entregado", false)) {
+                        continue;
+                    }
+                    JSONArray p = d.optJSONArray("pendientes");
+                    if (p == null) {
+                        p = new JSONArray();
+                    }
+                    boolean yaTieneDrive = false;
+                    for (int i = 0; i < p.length(); i++) {
+                        if (DRIVE.equals(p.optString(i))) {
+                            yaTieneDrive = true;
+                            break;
+                        }
+                    }
+                    if (!yaTieneDrive) {
+                        p.put(DRIVE);
+                        d.put("pendientes", p);
+                        escribirFicha(ficha, d);
+                        actualizadas++;
+                    }
+                } catch (Exception ignorada) {
+                    // Continuar con el resto de fichas.
+                }
+            }
+        }
+        if (actualizadas > 0) {
+            notificarObservadoresCola();
+        }
+        return actualizadas;
     }
 
     /** Cuántas entregas siguen pendientes en cola para un destino concreto (`pc1`, `pc2`, `drive`). */
@@ -353,6 +449,7 @@ public final class Envio {
         } catch (Exception ignorada) {
             // Si la BD no tiene aún el doc_id (p. ej. prueba directa), no bloqueamos la cola.
         }
+        notificarObservadoresCola();
         return encolados;
     }
 
@@ -466,7 +563,7 @@ public final class Envio {
         synchronized (LOCK_ENVIO) {
             Resultado r = new Resultado();
             Set<String> docsTocados = new HashSet<>();
-            Set<String> docsConPendientes = new HashSet<>();
+            Set<String> docsEntregadosADrive = new HashSet<>();
 
             File[] listaFichas;
             synchronized (LOCK_COLA) {
@@ -505,12 +602,19 @@ public final class Envio {
 
                     JSONArray quedan = datos.optJSONArray("pendientes");
                     JSONArray siguen = new JSONArray();
+                    boolean driveEntregadoEnEstaFicha = datos.optBoolean("drive_entregado", false);
                     for (int i = 0; quedan != null && i < quedan.length(); i++) {
                         String destino = quedan.optString(i);
                         try {
                             entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
                             r.entregas++;
                             r.entregados.add(nombreDestino(destino));
+                            if (DRIVE.equals(destino)) {
+                                driveEntregadoEnEstaFicha = true;
+                                if (!docId.isEmpty()) {
+                                    docsEntregadosADrive.add(docId);
+                                }
+                            }
                         } catch (IOException e) {
                             siguen.put(destino);
                             r.falta.add(nombreDestino(destino));
@@ -524,11 +628,11 @@ public final class Envio {
                             ficha.delete();
                             r.completados++;
                         } else {
-                            if (!docId.isEmpty()) {
-                                docsConPendientes.add(docId);
-                            }
                             try {
                                 datos.put("pendientes", siguen);
+                                if (driveEntregadoEnEstaFicha) {
+                                    datos.put("drive_entregado", true);
+                                }
                                 escribirFicha(ficha, datos);
                             } catch (Exception ignorada) {
                                 // si no podemos reescribir la ficha, se reintenta entera
@@ -541,22 +645,45 @@ public final class Envio {
                 }
             }
 
-            // Marcar en BaseDatosApuntes los cuadernos cuyos lotes terminaron por completo.
+            // Actualizar estado en BaseDatosApuntes:
+            // - Si no quedan destinos pendientes -> SINCRONIZADO.
+            // - Si Drive ya entregó todo el cuaderno (no queda `drive` pendiente y tiene IDs en Drive)
+            //   y solo falta un PC local (:8787 en otra red) -> SINCRONIZADO (Drive entrega a la PC).
+            // - En otro caso -> EN_COLA.
+            boolean driveAutorizado = Drive.autorizado(c);
             for (String docId : docsTocados) {
                 try {
-                    boolean siguePendiente = docsConPendientes.contains(docId)
-                            || pendientesDeDoc(c, docId) > 0;
-                    String nuevoEstado = siguePendiente
-                            ? EstadoSync.EN_COLA
-                            : EstadoSync.SINCRONIZADO;
+                    Set<String> pendDoc = destinosPendientesDeDoc(c, docId);
+                    boolean sincronizadoPorDrive = driveAutorizado
+                            && !pendDoc.contains(DRIVE)
+                            && (docsEntregadosADrive.contains(docId) || tieneDriveIdEnCatalogo(c, docId));
+                    String nuevoEstado = (pendDoc.isEmpty() || sincronizadoPorDrive)
+                            ? EstadoSync.SINCRONIZADO
+                            : EstadoSync.EN_COLA;
                     BaseDatosApuntes.Companion.obtener(c)
                             .actualizarEstadoSync(docId, nuevoEstado, null);
                 } catch (Exception ignorada) {
                     // Sin impacto sobre el resultado del envío.
                 }
             }
+            if (!docsTocados.isEmpty() || r.entregas > 0 || r.completados > 0) {
+                notificarObservadoresCola();
+            }
             return r;
         }
+    }
+
+    private static boolean tieneDriveIdEnCatalogo(Context c, String docId) {
+        try {
+            RegistroCuaderno reg = BaseDatosApuntes.Companion.obtener(c).obtener(docId);
+            if (reg != null && (!reg.getDriveXoppId().isEmpty() || !reg.getDrivePdfId().isEmpty())) {
+                return true;
+            }
+        } catch (Exception ignorada) {
+            // Respaldo en SharedPreferences
+        }
+        return !Drive.fileIdGuardado(c, docId, ROL_XOPP).isEmpty()
+                || !Drive.fileIdGuardado(c, docId, ROL_PDF).isEmpty();
     }
 
     private static void entregar(
@@ -708,8 +835,8 @@ public final class Envio {
                 (HttpURLConnection) new URL("http://" + host + ruta).openConnection();
         try {
             ponerClave(c, con);
-            con.setConnectTimeout(5000);
-            con.setReadTimeout(10000);
+            con.setConnectTimeout(1500);
+            con.setReadTimeout(5000);
             if (con.getResponseCode() != 200) {
                 throw new IOException("respondió " + con.getResponseCode());
             }

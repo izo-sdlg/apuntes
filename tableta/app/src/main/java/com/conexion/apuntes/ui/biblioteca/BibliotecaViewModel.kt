@@ -9,9 +9,11 @@ import androidx.lifecycle.viewModelScope
 import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.Portapapeles
+import com.conexion.apuntes.datos.BaseDatosApuntes
 import com.conexion.apuntes.datos.EstadoSync
 import com.conexion.apuntes.datos.GestorMaterias
 import com.conexion.apuntes.datos.NotaRemotaPc
+import com.conexion.apuntes.datos.OrigenNotaRemota
 import com.conexion.apuntes.datos.RegistroCuaderno
 import com.conexion.apuntes.datos.RepositorioApuntes
 import com.conexion.apuntes.datos.ResultadoEdicionMateria
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -33,6 +36,7 @@ import java.text.Collator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 enum class TipoMiniatura { CALC, PDF, GRAPH }
 
@@ -102,15 +106,39 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     private val _ui = MutableStateFlow(EstadoBibliotecaUi())
     val ui: StateFlow<EstadoBibliotecaUi> = _ui.asStateFlow()
 
+    @Volatile
     private var materiasBase: List<Pair<String, String>> = emptyList()
-    private var jobBusqueda: Job? = null
+    @Volatile
+    private var cacheNotasRemotasPc: List<NotaRemotaPc> = emptyList()
+    @Volatile
+    private var cacheNotasDrive: List<NotaRemotaPc> = emptyList()
+    @Volatile
+    private var hostPcActual: String? = null
+
+    private var jobConsultaLocal: Job? = null
+    private var jobRefrescoRemoto: Job? = null
+    private val secuenciaLocal = AtomicLong(0L)
+    private val secuenciaRemoto = AtomicLong(0L)
+
+    private val observadorCola = Runnable {
+        _ui.update { it.copy(pendientesCola = Envio.pendientes(app)) }
+        lanzarConsultaLocal(inmediata = true)
+    }
 
     init {
         val ordenGuardado = OrdenBiblioteca.desdeCodigo(
             Envio.prefs(app).getString(PREF_ORDEN_BIBLIOTECA, OrdenBiblioteca.RECIENTES.codigo),
         )
         _ui.update { it.copy(orden = ordenGuardado) }
+        Envio.registrarObservadorCola(observadorCola)
         recargar()
+    }
+
+    override fun onCleared() {
+        Envio.quitarObservadorCola(observadorCola)
+        jobConsultaLocal?.cancel()
+        jobRefrescoRemoto?.cancel()
+        super.onCleared()
     }
 
     fun recargar() {
@@ -125,21 +153,47 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
-            // 1. Pintado instantáneo desde caché + materias locales (0 ms de espera de red)
-            actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
-            ejecutarConsulta(
-                consulta = _ui.value.consultaBusqueda,
-                materiaSeleccionada = _ui.value.materiaSeleccionada,
-                consultarRemoto = false,
-            )
-            // 2. Refresco opcional con PC en segundo plano (respeta locales y ocultas)
-            actualizarMateriasBaseDesde(Envio.materias(app))
-            ejecutarConsulta(
-                consulta = _ui.value.consultaBusqueda,
-                materiaSeleccionada = _ui.value.materiaSeleccionada,
-                consultarRemoto = true,
-            )
+        // 1. Pintado local instantáneo (< 5 ms, sin esperar timeouts de red)
+        actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+        lanzarConsultaLocal(inmediata = true)
+
+        // 2. Refresco único en segundo plano (Google Drive Apuntes/Clases + PC Wi-Fi opcional)
+        val miSeqRemoto = secuenciaRemoto.incrementAndGet()
+        jobRefrescoRemoto?.cancel()
+        jobRefrescoRemoto = viewModelScope.launch(Dispatchers.IO) {
+            // 2a. Apuntes archivados en Google Drive (Apuntes/Clases/) — funciona en cualquier red
+            val notasDrive = if (Drive.tieneAccesoLecturaClases(app)) {
+                repositorio.consultarNotasDrive()
+            } else {
+                emptyList()
+            }
+            if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+            if (notasDrive != null) {
+                cacheNotasDrive = notasDrive
+                publicarEstadoLocalConCaches()
+            }
+
+            // 2b. Servidor local PC (:8787) solo si hay alguna PC configurada
+            val hayPcs = Envio.direccion(app, Envio.PC1).isNotBlank() ||
+                Envio.direccion(app, Envio.PC2).isNotBlank()
+            if (hayPcs) {
+                val remotoTodos = repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
+                if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+                hostPcActual = remotoTodos.hostConectado
+                cacheNotasRemotasPc = if (remotoTodos.hostConectado != null) {
+                    remotoTodos.notas
+                } else {
+                    emptyList()
+                }
+                if (remotoTodos.hostConectado != null) {
+                    actualizarMateriasBaseDesde(Envio.materias(app))
+                }
+                if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
+                publicarEstadoLocalConCaches()
+            } else {
+                hostPcActual = null
+                cacheNotasRemotasPc = emptyList()
+            }
         }
     }
 
@@ -159,11 +213,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch(Dispatchers.IO) {
             actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
-            ejecutarConsulta(
-                consulta = _ui.value.consultaBusqueda,
-                materiaSeleccionada = _ui.value.materiaSeleccionada,
-                consultarRemoto = false,
-            )
+            publicarEstadoLocalConCaches()
             _ui.update { it.copy(mensajeEstado = "Materia «${guardada.nombre}» añadida.") }
         }
     }
@@ -232,12 +282,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                         seleccionActual
                     }
                     _ui.update { it.copy(materiaSeleccionada = nuevaSeleccion) }
-
-                    ejecutarConsulta(
-                        consulta = _ui.value.consultaBusqueda,
-                        materiaSeleccionada = nuevaSeleccion,
-                        consultarRemoto = false,
-                    )
+                    publicarEstadoLocalConCaches()
 
                     val etiquetaFinal = ColoresMaterias.etiquetaCorta(
                         resultado.materia.nombre,
@@ -292,11 +337,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 _ui.value.materiaSeleccionada
             }
             _ui.update { it.copy(materiaSeleccionada = nuevaSeleccion) }
-            ejecutarConsulta(
-                consulta = _ui.value.consultaBusqueda,
-                materiaSeleccionada = nuevaSeleccion,
-                consultarRemoto = false,
-            )
+            publicarEstadoLocalConCaches()
             val aviso = if (movidos > 0) {
                 "Materia «${materia.cortoVisible}» eliminada ($movidos cuaderno(s) siguen en «Todas»)."
             } else {
@@ -308,12 +349,12 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     fun seleccionarMateria(idMateria: String) {
         _ui.update { it.copy(materiaSeleccionada = idMateria) }
-        lanzarBusqueda(inmediata = true)
+        lanzarConsultaLocal(inmediata = true)
     }
 
     fun actualizarBusqueda(texto: String) {
         _ui.update { it.copy(consultaBusqueda = texto) }
-        lanzarBusqueda(inmediata = texto.isBlank())
+        lanzarConsultaLocal(inmediata = texto.isBlank())
     }
 
     fun cambiarOrden(nuevoOrden: OrdenBiblioteca) {
@@ -377,7 +418,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+                    publicarEstadoLocalConCaches()
                 }
                 _ui.update { it.copy(cargando = false) }
                 onCreado(creado.docId)
@@ -411,7 +452,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+                    publicarEstadoLocalConCaches()
                 }
                 _ui.update { it.copy(cargando = false, mensajeEstado = null) }
                 onImportado(creado.docId)
@@ -431,7 +472,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         if (limpio.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             repositorio.renombrarCuaderno(docId, limpio)
-            ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+            publicarEstadoLocalConCaches()
         }
     }
 
@@ -442,14 +483,14 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 materiaCorta = materia.codigoCorto.ifBlank { materia.nombreCompleto.lowercase(Locale.ROOT) },
                 materiaNombre = materia.nombreCompleto,
             )
-            ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+            publicarEstadoLocalConCaches()
         }
     }
 
     fun eliminarCuaderno(docId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             repositorio.eliminarCuaderno(docId)
-            ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+            publicarEstadoLocalConCaches()
         }
     }
 
@@ -461,7 +502,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     repositorio.sincronizarCuaderno(docId)
                 }
                 withContext(Dispatchers.IO) {
-                    ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+                    publicarEstadoLocalConCaches()
                 }
                 _ui.update {
                     it.copy(
@@ -486,8 +527,9 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         onImportado: (String) -> Unit,
     ) {
         val codigo = codigoParaMateriaNombre(nota.materia)
+        val origenTxt = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) "Google Drive" else "PC"
         viewModelScope.launch {
-            _ui.update { it.copy(cargando = true, mensajeEstado = "Descargando de PC…") }
+            _ui.update { it.copy(cargando = true, mensajeEstado = "Descargando desde $origenTxt…") }
             try {
                 val creado = withContext(Dispatchers.IO) {
                     repositorio.importarNotaRemotaParaAnotar(
@@ -497,7 +539,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 withContext(Dispatchers.IO) {
-                    ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+                    publicarEstadoLocalConCaches()
                 }
                 _ui.update { it.copy(cargando = false, mensajeEstado = null) }
                 onImportado(creado.docId)
@@ -505,7 +547,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 _ui.update {
                     it.copy(
                         cargando = false,
-                        mensajeEstado = e.message ?: "No se pudo importar desde la PC",
+                        mensajeEstado = e.message ?: "No se pudo importar desde $origenTxt",
                     )
                 }
             }
@@ -516,8 +558,9 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         nota: NotaRemotaPc,
         onDescargado: (File) -> Unit,
     ) {
+        val origenTxt = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) "Google Drive" else "PC"
         viewModelScope.launch {
-            _ui.update { it.copy(cargando = true, mensajeEstado = "Descargando desde PC…") }
+            _ui.update { it.copy(cargando = true, mensajeEstado = "Descargando desde $origenTxt…") }
             try {
                 val archivo = withContext(Dispatchers.IO) {
                     repositorio.descargarArchivoRemoto(nota)
@@ -528,69 +571,75 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 _ui.update {
                     it.copy(
                         cargando = false,
-                        mensajeEstado = "No se pudo descargar de PC: ${e.message}",
+                        mensajeEstado = "No se pudo descargar desde $origenTxt: ${e.message}",
                     )
                 }
             }
         }
     }
 
-    private fun lanzarBusqueda(inmediata: Boolean) {
-        jobBusqueda?.cancel()
-        jobBusqueda = viewModelScope.launch(Dispatchers.IO) {
+    private fun lanzarConsultaLocal(inmediata: Boolean) {
+        val miSeq = secuenciaLocal.incrementAndGet()
+        jobConsultaLocal?.cancel()
+        jobConsultaLocal = viewModelScope.launch(Dispatchers.IO) {
             if (!inmediata) delay(120L)
-            ejecutarConsulta(_ui.value.consultaBusqueda, _ui.value.materiaSeleccionada)
+            if (!isActive || secuenciaLocal.get() != miSeq) return@launch
+            publicarEstadoLocalConCaches(seqEsperada = miSeq)
         }
     }
 
-    private fun ejecutarConsulta(
-        consulta: String,
-        materiaSeleccionada: String,
-        consultarRemoto: Boolean = true,
-    ) {
-        // 1. Resultados locales instantáneos desde SQLite + FTS5
+    /**
+     * Consulta local instantánea en SQLite + filtrado en memoria de las notas remotas en caché
+     * (Google Drive `Apuntes/Clases/` y PC Wi-Fi `:8787`), validando que el filtro activo no haya
+     * cambiado antes de escribir en `_ui` (cero parpadeos ni resultados obsoletos).
+     */
+    private fun publicarEstadoLocalConCaches(seqEsperada: Long? = null) {
+        val estadoActual = _ui.value
+        val consulta = estadoActual.consultaBusqueda
+        val materiaSeleccionada = estadoActual.materiaSeleccionada
+
         val todosLocales = repositorio.listarLocales()
         val filtradosLocales = repositorio.buscarLocales(
             consulta = consulta,
             materiaFiltro = materiaSeleccionada,
         )
-        val hashesLocales = todosLocales.mapNotNull { it.hashLocal.takeIf(String::isNotBlank) }.toSet()
 
-        // 2. Consulta remota opcional a la PC (GET /api/buscar)
-        val remotoTodos = if (consultarRemoto) {
-            repositorio.consultarNotasRemotas(consulta = "", materiaNombre = "")
-        } else {
-            com.conexion.apuntes.datos.ResultadoRemotoPc(hostConectado = _ui.value.hostPcConectado, notas = emptyList())
-        }
-        val remotoFiltrado = if (!consultarRemoto) {
-            remotoTodos
-        } else if (consulta.isBlank() && materiaSeleccionada == "Todas") {
-            remotoTodos
-        } else {
-            repositorio.consultarNotasRemotas(
-                consulta = consulta,
-                materiaNombre = if (materiaSeleccionada == "Todas") "" else materiaSeleccionada,
-            )
-        }
-
-        val remotasVisiblesTodas = remotoTodos.notas.filter { it.huella.isBlank() || it.huella !in hashesLocales }
-        val remotasVisiblesFiltradas = remotoFiltrado.notas.filter { it.huella.isBlank() || it.huella !in hashesLocales }
+        val remotasVisiblesTodas = combinarYFiltrarRemotas(
+            locales = todosLocales,
+            remotasDrive = cacheNotasDrive,
+            remotasPc = cacheNotasRemotasPc,
+            consulta = "",
+            materiaFiltro = "Todas",
+        )
+        val remotasVisiblesFiltradas = combinarYFiltrarRemotas(
+            locales = todosLocales,
+            remotasDrive = cacheNotasDrive,
+            remotasPc = cacheNotasRemotasPc,
+            consulta = consulta,
+            materiaFiltro = materiaSeleccionada,
+        )
 
         val uiLocales = filtradosLocales.map { registroAUi(it) }
         val uiRemotas = remotasVisiblesFiltradas.map { notaRemotaAUi(it) }
         val combinados = ordenarCuadernos(uiLocales + uiRemotas, _ui.value.orden)
-
         val materiasUi = construirMateriasUi(todosLocales, remotasVisiblesTodas)
-        val conectado = remotoTodos.hostConectado != null ||
+        val conectado = hostPcActual != null ||
             Envio.destinos(app).isNotEmpty() ||
             Drive.autorizado(app)
+        val pendientesAhora = Envio.pendientes(app)
 
-        _ui.update {
-            it.copy(
+        if (seqEsperada != null && secuenciaLocal.get() != seqEsperada) return
+
+        _ui.update { vigente ->
+            if (vigente.consultaBusqueda != consulta || vigente.materiaSeleccionada != materiaSeleccionada) {
+                return@update vigente
+            }
+            vigente.copy(
                 materias = materiasUi,
                 cuadernos = combinados,
                 enLinea = conectado,
-                hostPcConectado = remotoTodos.hostConectado,
+                hostPcConectado = hostPcActual,
+                pendientesCola = pendientesAhora,
             )
         }
     }
@@ -602,28 +651,35 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         val total = todosLocales.size + todasRemotas.size
         val ocultas = GestorMaterias.leerOcultas(app)
         val conocidas = LinkedHashMap<String, String>()
-        for ((nombre, codigo) in materiasBase) {
+        val clavesConocidas = HashSet<String>()
+        fun registrarConocida(nombre: String, codigo: String) {
+            val kNombre = GestorMaterias.normalizarClave(nombre)
+            val kCodigo = GestorMaterias.normalizarClave(codigo)
+            if (kNombre.isEmpty() || kNombre in clavesConocidas) return
             conocidas[nombre] = codigo
+            clavesConocidas.add(kNombre)
+            if (kCodigo.isNotEmpty()) clavesConocidas.add(kCodigo)
+        }
+        for ((nombre, codigo) in materiasBase) {
+            registrarConocida(nombre, codigo)
         }
         // Incluir cualquier materia presente en registros locales/remotos que no haya sido ocultada ni sea «Sin clasificar»
         for (r in todosLocales) {
             if (
                 r.materiaNombre.isNotBlank() &&
                 !GestorMaterias.esNombreReservado(r.materiaNombre) &&
-                !conocidas.containsKey(r.materiaNombre) &&
                 !GestorMaterias.estaOculta(app, r.materiaNombre, r.materiaCorta)
             ) {
-                conocidas[r.materiaNombre] = r.materiaCorta.ifBlank { r.materiaNombre }
+                registrarConocida(r.materiaNombre, r.materiaCorta.ifBlank { r.materiaNombre })
             }
         }
         for (n in todasRemotas) {
             if (
                 n.materia.isNotBlank() &&
                 !GestorMaterias.esNombreReservado(n.materia) &&
-                !conocidas.containsKey(n.materia) &&
                 GestorMaterias.normalizarClave(n.materia) !in ocultas
             ) {
-                conocidas[n.materia] = n.materia
+                registrarConocida(n.materia, n.materia)
             }
         }
 
@@ -639,11 +695,16 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 ),
             )
             for ((nombre, codigo) in conocidas) {
+                val kNombre = GestorMaterias.normalizarClave(nombre)
+                val kCodigo = GestorMaterias.normalizarClave(codigo)
                 val cLoc = todosLocales.count {
-                    it.materiaNombre.equals(nombre, ignoreCase = true) ||
-                        (codigo.isNotBlank() && it.materiaCorta.equals(codigo, ignoreCase = true))
+                    GestorMaterias.normalizarClave(it.materiaNombre) == kNombre ||
+                        (kCodigo.isNotEmpty() && GestorMaterias.normalizarClave(it.materiaCorta) == kCodigo)
                 }
-                val cRem = todasRemotas.count { it.materia.equals(nombre, ignoreCase = true) }
+                val cRem = todasRemotas.count {
+                    val km = GestorMaterias.normalizarClave(it.materia)
+                    km == kNombre || (kCodigo.isNotEmpty() && km == kCodigo)
+                }
                 val colorCustom = GestorMaterias.colorPersonalizadoDe(app, nombre, codigo)
                 add(
                     MateriaUi(
@@ -683,12 +744,16 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun registroAUi(r: RegistroCuaderno): CuadernoUi {
-        val (estadoTxt, estadoTipo) = when (r.estadoSync) {
-            EstadoSync.SINCRONIZADO -> "Sincronizado" to TipoEstadoCuaderno.OK
-            EstadoSync.EN_COLA -> "En cola Drive" to TipoEstadoCuaderno.QUEUE
-            EstadoSync.EDITADO_PC -> "Editado en PC" to TipoEstadoCuaderno.PC
-            else -> "Local" to TipoEstadoCuaderno.OK
-        }
+        val destinosPendientes = Envio.destinosPendientesDeDoc(app, r.docId)
+        val tieneDriveId = r.driveXoppId.isNotBlank() ||
+            r.drivePdfId.isNotBlank() ||
+            Drive.fileIdGuardado(app, r.docId, Envio.ROL_XOPP).isNotBlank() ||
+            Drive.fileIdGuardado(app, r.docId, Envio.ROL_PDF).isNotBlank()
+        val (estadoTxt, estadoTipo) = resolverEstadoSyncUi(
+            estadoSyncBd = r.estadoSync,
+            destinosPendientes = destinosPendientes,
+            tieneIdEnDrive = tieneDriveId,
+        )
         val miniatura = when {
             r.tienePdfFondo -> TipoMiniatura.PDF
             r.estiloPapel == "dotted" || r.estiloPapel == "isodotted" -> TipoMiniatura.GRAPH
@@ -726,8 +791,22 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             else -> TipoMiniatura.CALC
         }
         val colorCustom = GestorMaterias.colorPersonalizadoDe(app, n.materia, codigo)
+        val esDrive = n.origen == OrigenNotaRemota.GOOGLE_DRIVE
+        val idUi = if (esDrive) "drv_${n.driveFileId}" else "pc_${n.idPc}"
+        val formatoCorto = when {
+            esDrive && tipo == "xopp" -> ".xopp"
+            esDrive && tipo == "pdf" -> "PDF"
+            esDrive -> "Drive"
+            else -> "PC"
+        }
+        val formatoLargo = when {
+            esDrive && tipo == "xopp" -> ".xopp (Drive)"
+            esDrive && tipo == "pdf" -> "PDF (Drive)"
+            esDrive -> "En Drive"
+            else -> "Solo en PC"
+        }
         return CuadernoUi(
-            id = "pc_${n.idPc}",
+            id = idUi,
             titulo = n.titulo,
             materiaNombre = n.materia,
             materiaCortaVisible = ColoresMaterias.etiquetaCorta(n.materia, codigo),
@@ -735,9 +814,9 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             color = ColoresMaterias.colorDe(codigo.ifBlank { n.materia }, colorCustom),
             paginas = 1,
             paginaActual = 1,
-            formato = "Solo en PC",
-            formatoCorto = "PC",
-            estadoTexto = "En PC (Wi-Fi)",
+            formato = formatoLargo,
+            formatoCorto = formatoCorto,
+            estadoTexto = if (esDrive) "En Drive" else "En PC (Wi-Fi)",
             estadoTipo = TipoEstadoCuaderno.REMOTE,
             tipoPapel = if (tipo == "pdf") "pdf" else "plain",
             miniatura = miniatura,
@@ -751,6 +830,108 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         const val PREF_ORDEN_BIBLIOTECA = "biblioteca_orden"
+
+        /**
+         * Resuelve la etiqueta y tipo visual del estado de sincronización a partir del estado en BD,
+         * los destinos realmente pendientes en `files/cola/` y si el cuaderno ya tiene copia en Drive.
+         */
+        fun resolverEstadoSyncUi(
+            estadoSyncBd: String,
+            destinosPendientes: Set<String>,
+            tieneIdEnDrive: Boolean,
+        ): Pair<String, TipoEstadoCuaderno> {
+            return when {
+                Envio.DRIVE in destinosPendientes ->
+                    "En cola Drive" to TipoEstadoCuaderno.QUEUE
+                estadoSyncBd == EstadoSync.SINCRONIZADO ->
+                    "Sincronizado" to TipoEstadoCuaderno.OK
+                destinosPendientes.isNotEmpty() -> {
+                    if (tieneIdEnDrive) {
+                        "Sincronizado" to TipoEstadoCuaderno.OK
+                    } else {
+                        "En cola PC" to TipoEstadoCuaderno.QUEUE
+                    }
+                }
+                estadoSyncBd == EstadoSync.EDITADO_PC ->
+                    "Editado en PC" to TipoEstadoCuaderno.PC
+                estadoSyncBd == EstadoSync.EN_COLA -> {
+                    // Cola ya vacía: evitar mostrar "En cola Drive" obsoleto.
+                    if (tieneIdEnDrive) {
+                        "Sincronizado" to TipoEstadoCuaderno.OK
+                    } else {
+                        "Local" to TipoEstadoCuaderno.OK
+                    }
+                }
+                else ->
+                    "Local" to TipoEstadoCuaderno.OK
+            }
+        }
+
+        /**
+         * Combina notas remotas de Google Drive (`Apuntes/Clases/`) y PC Wi-Fi (`:8787`),
+         * eliminando duplicados contra el catálogo local y entre ambas fuentes, y aplicando el
+         * filtro vigente de materia y búsqueda sin acentos.
+         */
+        fun combinarYFiltrarRemotas(
+            locales: List<RegistroCuaderno>,
+            remotasDrive: List<NotaRemotaPc>,
+            remotasPc: List<NotaRemotaPc>,
+            consulta: String,
+            materiaFiltro: String,
+        ): List<NotaRemotaPc> {
+            val docIdsLocales = locales.mapNotNull { it.docId.takeIf(String::isNotBlank) }.toSet()
+            val hashesLocales = locales.mapNotNull { it.hashLocal.takeIf(String::isNotBlank) }.toSet()
+            val driveIdsLocales = buildSet {
+                for (r in locales) {
+                    if (r.driveXoppId.isNotBlank()) add(r.driveXoppId)
+                    if (r.drivePdfId.isNotBlank()) add(r.drivePdfId)
+                }
+            }
+            val paresLocales = buildSet {
+                for (r in locales) {
+                    val t = BaseDatosApuntes.normalizarSinAcentos(r.titulo)
+                    if (t.isBlank()) continue
+                    val mNombre = BaseDatosApuntes.normalizarSinAcentos(r.materiaNombre)
+                    val mCorta = BaseDatosApuntes.normalizarSinAcentos(r.materiaCorta)
+                    if (mNombre.isNotBlank()) add("$mNombre|$t")
+                    if (mCorta.isNotBlank()) add("$mCorta|$t")
+                }
+            }
+
+            val vistas = LinkedHashSet<String>()
+            val dedup = ArrayList<NotaRemotaPc>()
+            // Priorizar Google Drive (disponible en cualquier red) y completar con PC Wi-Fi si falta.
+            for (n in remotasDrive + remotasPc) {
+                if (n.docIdRemoto.isNotBlank() && n.docIdRemoto in docIdsLocales) continue
+                if (n.huella.isNotBlank() && n.huella in hashesLocales) continue
+                if (n.driveFileId.isNotBlank() && n.driveFileId in driveIdsLocales) continue
+
+                val clavePar = "${BaseDatosApuntes.normalizarSinAcentos(n.materia)}|${BaseDatosApuntes.normalizarSinAcentos(n.titulo)}"
+                if (clavePar in paresLocales) continue
+                if (!vistas.add(clavePar)) continue
+                dedup.add(n)
+            }
+
+            val matFiltroNorm = BaseDatosApuntes.normalizarSinAcentos(materiaFiltro)
+            val filtrarMateria = matFiltroNorm.isNotEmpty() && matFiltroNorm != "todas"
+            val tokens = BaseDatosApuntes.normalizarSinAcentos(consulta)
+                .split(' ')
+                .filter { it.isNotEmpty() }
+
+            return dedup.filter { n ->
+                if (filtrarMateria) {
+                    val matNota = BaseDatosApuntes.normalizarSinAcentos(n.materia)
+                    if (matNota != matFiltroNorm) return@filter false
+                }
+                if (tokens.isNotEmpty()) {
+                    val pajar = BaseDatosApuntes.normalizarSinAcentos(
+                        "${n.titulo} ${n.materia} ${n.etiquetas.joinToString(" ")}",
+                    )
+                    if (!tokens.all { tok -> pajar.contains(tok) }) return@filter false
+                }
+                true
+            }
+        }
 
         fun ordenarCuadernos(lista: List<CuadernoUi>, orden: OrdenBiblioteca): List<CuadernoUi> {
             val collator = Collator.getInstance(Locale.forLanguageTag("es")).apply {

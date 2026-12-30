@@ -86,6 +86,7 @@ fun AppApuntes(
             RutaApuntes.DiagnosticoLapiz -> RutaApuntes.Transferencia
             RutaApuntes.Transferencia -> {
                 editorVm.refrescarPreferenciasYSync()
+                bibliotecaVm.recargar()
                 origenTransferencia
             }
             is RutaApuntes.Editor -> {
@@ -139,6 +140,7 @@ fun AppApuntes(
                 viewModel = transferenciaVm,
                 onVolver = {
                     editorVm.refrescarPreferenciasYSync()
+                    bibliotecaVm.recargar()
                     ruta = origenTransferencia
                 },
                 onAbrirDiagnosticoLapiz = { ruta = RutaApuntes.DiagnosticoLapiz },

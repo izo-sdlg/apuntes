@@ -9,6 +9,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.ConstantesXopp
@@ -44,8 +45,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+enum class OrigenNotaRemota { PC_WIFI, GOOGLE_DRIVE }
+
 /**
- * Representación de una nota archivada en la PC (devuelta por `GET /api/buscar` de `conexion/servidor.py`).
+ * Representación de una nota remota disponible desde la PC (`GET /api/buscar`) o desde
+ * Google Drive (`Apuntes/Clases/<Materia>/<mes>/`).
  */
 data class NotaRemotaPc(
     val idPc: Int,
@@ -59,6 +63,11 @@ data class NotaRemotaPc(
     val huella: String,
     val etiquetas: List<String>,
     val extracto: String,
+    val origen: OrigenNotaRemota = OrigenNotaRemota.PC_WIFI,
+    val driveFileId: String = "",
+    val driveBgPdfFileId: String = "",
+    val drivePdfFileId: String = "",
+    val docIdRemoto: String = "",
 )
 
 data class ResultadoRemotoPc(
@@ -565,9 +574,18 @@ class RepositorioApuntes(private val context: Context) {
         tituloOpcional: String?,
         materiaCorta: String,
         materiaNombre: String,
+        archivoBgPdfOpcional: File? = null,
+        docIdOpcional: String? = null,
+        driveXoppId: String = "",
+        drivePdfId: String = "",
+        driveBgId: String = "",
+        estadoInicialSync: String = EstadoSync.LOCAL,
     ): RegistroCuaderno {
         val ahoraMs = System.currentTimeMillis()
-        val docId = GeneradorIds.generarDocId()
+        val docIdLimpio = docIdOpcional?.trim()?.takeIf {
+            it.isNotEmpty() && bd.obtener(it) == null
+        }
+        val docId = docIdLimpio ?: GeneradorIds.generarDocId()
         val tituloPorDefecto = tituloOpcional?.trim()?.takeIf { it.isNotEmpty() }
             ?: archivoXopp.nameWithoutExtension.ifBlank { tituloPorDefecto(ahoraMs) }
         val doc = CodecXopp.leerArchivo(
@@ -578,6 +596,9 @@ class RepositorioApuntes(private val context: Context) {
         )
         val rutas = journal.rutas(docId)
         rutas.asegurarDirectorio()
+        if (archivoBgPdfOpcional != null && archivoBgPdfOpcional.isFile && archivoBgPdfOpcional.length() > 0L) {
+            archivoBgPdfOpcional.copyTo(rutas.archivoBgPdf, overwrite = true)
+        }
         CodecXopp.escribirArchivo(doc, rutas.archivoXopp)
 
         val previewBytes = doc.previewPng ?: generarPreviewPlantillaPng(
@@ -603,7 +624,10 @@ class RepositorioApuntes(private val context: Context) {
             tienePdfFondo = tienePdf,
             modificadoMs = ahoraMs,
             hashLocal = sha256Archivo(rutas.archivoXopp),
-            estadoSync = EstadoSync.LOCAL,
+            estadoSync = estadoInicialSync,
+            driveXoppId = driveXoppId,
+            drivePdfId = drivePdfId,
+            driveBgId = driveBgId,
             rutaPreview = archivoPreview.absolutePath,
             estiloPapel = estilo,
             paginaActual = 1,
@@ -635,7 +659,7 @@ class RepositorioApuntes(private val context: Context) {
                     CodecXopp.escribirArchivo(doc, rutas.archivoXopp)
                     bd.actualizarEstadoSync(
                         docId = docId,
-                        estadoSync = if (reg?.estadoSync == EstadoSync.SINCRONIZADO) EstadoSync.EN_COLA else (reg?.estadoSync ?: EstadoSync.LOCAL),
+                        estadoSync = if (reg?.estadoSync == EstadoSync.SINCRONIZADO) EstadoSync.LOCAL else (reg?.estadoSync ?: EstadoSync.LOCAL),
                         hashLocal = sha256Archivo(rutas.archivoXopp),
                     )
                 } catch (_: Exception) {
@@ -650,7 +674,7 @@ class RepositorioApuntes(private val context: Context) {
         val actual = bd.obtener(docId) ?: return false
         val ok = bd.cambiarMateria(docId, materiaCorta, materiaNombre)
         if (ok && actual.estadoSync == EstadoSync.SINCRONIZADO) {
-            bd.actualizarEstadoSync(docId, EstadoSync.EN_COLA)
+            bd.actualizarEstadoSync(docId, EstadoSync.LOCAL)
         }
         return ok
     }
@@ -856,7 +880,40 @@ class RepositorioApuntes(private val context: Context) {
         return Envio.enviarPendientes(app)
     }
 
-    // --- Integración remota con PC (GET /api/buscar y GET /archivo/<id>) ---
+    // --- Integración remota con Google Drive (Apuntes/Clases/) y PC (:8787) ---
+
+    /**
+     * Lista los apuntes archivados por Windows en `Mi unidad/Apuntes/Clases/<Materia>/<mes>/`
+     * directamente desde Google Drive (sin requerir misma red Wi-Fi con la PC).
+     * Devuelve `null` si hubo error de red/autenticación (para conservar caché previa en UI).
+     */
+    fun consultarNotasDrive(): List<NotaRemotaPc>? {
+        if (!Drive.tieneAccesoLecturaClases(app)) return emptyList()
+        return try {
+            Drive.listarApuntesClases(app).map { a ->
+                NotaRemotaPc(
+                    idPc = 0,
+                    hostPc = "Google Drive",
+                    ruta = a.rutaRelativa,
+                    titulo = a.titulo.ifBlank { a.nombre },
+                    materia = a.materia.ifBlank { "Sin clasificar" },
+                    fecha = a.modificadoIso,
+                    tipo = a.tipo,
+                    kb = ((a.bytes + 1023L) / 1024L).toInt().coerceAtLeast(1),
+                    huella = a.md5,
+                    etiquetas = emptyList(),
+                    extracto = "",
+                    origen = OrigenNotaRemota.GOOGLE_DRIVE,
+                    driveFileId = a.fileId,
+                    driveBgPdfFileId = a.bgPdfFileId,
+                    drivePdfFileId = a.pdfFileId,
+                    docIdRemoto = a.docId,
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun consultarNotasRemotas(
         consulta: String = "",
@@ -890,6 +947,16 @@ class RepositorioApuntes(private val context: Context) {
 
     @Throws(IOException::class)
     fun descargarArchivoRemoto(nota: NotaRemotaPc): File {
+        if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) {
+            val nombreOrig = nota.ruta.substringAfterLast('/').substringAfterLast('\\')
+                .ifBlank { "${nota.titulo}.${nota.tipo}" }
+            val prefijo = nota.driveFileId.take(12).replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val nombreSeguro = "drv_${prefijo}_" + nombreOrig.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val destino = File(carpetaCacheRemoto, nombreSeguro)
+            Drive.descargarArchivo(app, nota.driveFileId, destino)
+            return destino
+        }
+
         val clave = Envio.clave(app)
         val nombreOrig = nota.ruta.substringAfterLast('/').substringAfterLast('\\')
             .ifBlank { "${nota.titulo}.${nota.tipo}" }
@@ -937,8 +1004,40 @@ class RepositorioApuntes(private val context: Context) {
         return when {
             ext == "pdf" || nota.tipo.equals("pdf", ignoreCase = true) ->
                 importarPdfDesdeArchivo(descargado, nota.titulo, materiaCorta, materiaNombre)
-            ext == "xopp" || nota.tipo.equals("xopp", ignoreCase = true) ->
-                importarXoppDesdeArchivo(descargado, nota.titulo, materiaCorta, materiaNombre)
+            ext == "xopp" || nota.tipo.equals("xopp", ignoreCase = true) -> {
+                var bgDescargado: File? = null
+                if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE && nota.driveBgPdfFileId.isNotBlank()) {
+                    val tempBg = File(carpetaCacheRemoto, "drv_bg_${nota.driveBgPdfFileId.take(12)}.pdf")
+                    try {
+                        Drive.descargarArchivo(app, nota.driveBgPdfFileId, tempBg)
+                        if (tempBg.isFile && tempBg.length() > 0L) {
+                            bgDescargado = tempBg
+                        }
+                    } catch (_: Exception) {
+                        tempBg.delete()
+                    }
+                }
+                try {
+                    importarXoppDesdeArchivo(
+                        archivoXopp = descargado,
+                        tituloOpcional = nota.titulo,
+                        materiaCorta = materiaCorta,
+                        materiaNombre = materiaNombre,
+                        archivoBgPdfOpcional = bgDescargado,
+                        docIdOpcional = nota.docIdRemoto.takeIf { it.isNotBlank() },
+                        driveXoppId = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) nota.driveFileId else "",
+                        drivePdfId = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) nota.drivePdfFileId else "",
+                        driveBgId = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) nota.driveBgPdfFileId else "",
+                        estadoInicialSync = if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE) {
+                            EstadoSync.SINCRONIZADO
+                        } else {
+                            EstadoSync.LOCAL
+                        },
+                    )
+                } finally {
+                    bgDescargado?.delete()
+                }
+            }
             ext in setOf("png", "jpg", "jpeg", "webp", "bmp") || nota.tipo.equals("imagen", ignoreCase = true) ->
                 importarImagenDesdeArchivo(descargado, nota.titulo, materiaCorta, materiaNombre)
             else -> throw IOException("Formato .$ext solo disponible para lectura (usa Descargar y abrir)")
@@ -949,8 +1048,8 @@ class RepositorioApuntes(private val context: Context) {
 
     private fun peticionGetTexto(host: String, ruta: String, clave: String): String {
         val con = (URL("http://$host$ruta").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 3500
-            readTimeout = 8000
+            connectTimeout = 1500
+            readTimeout = 4500
             if (clave.isNotBlank()) setRequestProperty("X-Clave", clave)
         }
         try {

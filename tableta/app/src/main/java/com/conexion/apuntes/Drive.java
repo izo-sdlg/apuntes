@@ -11,6 +11,7 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -24,8 +25,12 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Subida y actualización directa en Google Drive (`PATCH` sin duplicados),
@@ -46,6 +51,7 @@ public final class Drive {
     static final String CLAVE_CADUCA = "drive_caduca";
     static final String CLAVE_CARPETA = "drive_carpeta_";
     static final String CLAVE_CONECTADO = "drive_conectado_en";
+    static final String CLAVE_ALCANCE = "drive_scope";
     static final String CLAVE_ARCHIVO_DOC = "drive_file_";
     static final String CLAVE_META_DOC = "drive_meta_";
 
@@ -58,9 +64,11 @@ public final class Drive {
     static final String ARCHIVOS_DEFECTO = "https://www.googleapis.com/drive/v3/files";
     static volatile String SUBIDA = SUBIDA_DEFECTO;
     static volatile String ARCHIVOS = ARCHIVOS_DEFECTO;
-    static final String ALCANCE = "https://www.googleapis.com/auth/drive.file";
+    static final String ALCANCE = "https://www.googleapis.com/auth/drive";
     static final String CARPETA = "application/vnd.google-apps.folder";
     public static final String RAIZ = "Apuntes-tableta";
+    public static final String CARPETA_APUNTES = "Apuntes";
+    public static final String CARPETA_CLASES = "Clases";
     public static final String SUFIJO_MANIFIESTO = ".conexion.json";
 
     private Drive() {
@@ -102,6 +110,14 @@ public final class Drive {
 
     public static boolean autorizado(Context c) {
         return !prefs(c).getString(CLAVE_REFRESCO, "").isEmpty();
+    }
+
+    /**
+     * Indica si el token guardado fue autorizado con alcance `drive` completo para leer
+     * `Apuntes/Clases/` creados desde la PC o la IdeaPad 5 (y no solo `drive.file`).
+     */
+    public static boolean tieneAccesoLecturaClases(Context c) {
+        return autorizado(c) && ALCANCE.equals(prefs(c).getString(CLAVE_ALCANCE, ""));
     }
 
     public static void olvidar(Context c) {
@@ -228,6 +244,7 @@ public final class Drive {
                 .putLong(CLAVE_CADUCA, System.currentTimeMillis()
                         + r.optLong("expires_in", 3600) * 1000L)
                 .putLong(CLAVE_CONECTADO, System.currentTimeMillis())
+                .putString(CLAVE_ALCANCE, ALCANCE)
                 .apply();
     }
 
@@ -716,6 +733,475 @@ public final class Drive {
         return out.toByteArray();
     }
 
+    // --- lectura y descarga desde Apuntes/Clases/ en Google Drive ----------
+
+    /** Apunte detectado en `Apuntes/Clases/<Materia>/<mes>/` de Google Drive. */
+    public static final class ArchivoRemotoDrive {
+        public final String fileId;
+        public final String nombre;
+        public final String titulo;
+        public final String materia;
+        public final String rutaRelativa;
+        public final String tipo;
+        public final long bytes;
+        public final String modificadoIso;
+        public final String md5;
+        public final String docId;
+        public final String bgPdfFileId;
+        public final String pdfFileId;
+
+        public ArchivoRemotoDrive(
+                String fileId,
+                String nombre,
+                String titulo,
+                String materia,
+                String rutaRelativa,
+                String tipo,
+                long bytes,
+                String modificadoIso,
+                String md5,
+                String docId,
+                String bgPdfFileId,
+                String pdfFileId
+        ) {
+            this.fileId = fileId;
+            this.nombre = nombre;
+            this.titulo = titulo;
+            this.materia = materia;
+            this.rutaRelativa = rutaRelativa;
+            this.tipo = tipo;
+            this.bytes = bytes;
+            this.modificadoIso = modificadoIso;
+            this.md5 = md5;
+            this.docId = docId;
+            this.bgPdfFileId = bgPdfFileId;
+            this.pdfFileId = pdfFileId;
+        }
+    }
+
+    private static final class EntradaCrudaDrive {
+        final String id;
+        final String name;
+        final String mimeType;
+        final long size;
+        final String modifiedTime;
+        final String md5Checksum;
+        final List<String> parents;
+        final String docId;
+
+        EntradaCrudaDrive(
+                String id,
+                String name,
+                String mimeType,
+                long size,
+                String modifiedTime,
+                String md5Checksum,
+                List<String> parents,
+                String docId
+        ) {
+            this.id = id;
+            this.name = name;
+            this.mimeType = mimeType;
+            this.size = size;
+            this.modifiedTime = modifiedTime;
+            this.md5Checksum = md5Checksum;
+            this.parents = parents;
+            this.docId = docId;
+        }
+
+        boolean esCarpeta() {
+            return CARPETA.equals(mimeType);
+        }
+    }
+
+    private static final class CandidatoArchivoClases {
+        final EntradaCrudaDrive entrada;
+        final String materia;
+        final String carpetaPadreId;
+        final String subcarpeta;
+
+        CandidatoArchivoClases(
+                EntradaCrudaDrive entrada,
+                String materia,
+                String carpetaPadreId,
+                String subcarpeta
+        ) {
+            this.entrada = entrada;
+            this.materia = materia;
+            this.carpetaPadreId = carpetaPadreId;
+            this.subcarpeta = subcarpeta;
+        }
+    }
+
+    /**
+     * Lista los apuntes archivados por Windows en `Mi unidad/Apuntes/Clases/<Materia>/<mes>/`,
+     * emparejando `.xopp` + `.pdf` + `.xopp.bg.pdf` para no generar tarjetas duplicadas.
+     */
+    public static List<ArchivoRemotoDrive> listarApuntesClases(Context c) throws IOException {
+        if (!autorizado(c)) {
+            return Collections.emptyList();
+        }
+        return listarApuntesClasesConToken(token(c));
+    }
+
+    /** Variante pura testable en JVM con servidor HTTP mock. */
+    static List<ArchivoRemotoDrive> listarApuntesClasesConToken(String bearerToken)
+            throws IOException {
+        String apuntesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_APUNTES, "root");
+        if (apuntesId.isEmpty()) {
+            apuntesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_APUNTES, null);
+        }
+        if (apuntesId.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        String clasesId = buscarCarpetaPorNombreConToken(bearerToken, CARPETA_CLASES, apuntesId);
+        if (clasesId.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<EntradaCrudaDrive> hijosClases = listarPorConsultaConToken(
+                bearerToken, "'" + escaparConsulta(clasesId) + "' in parents and trashed=false");
+
+        Map<String, String> materiaPorCarpetaId = new LinkedHashMap<>();
+        List<CandidatoArchivoClases> candidatos = new ArrayList<>();
+
+        for (EntradaCrudaDrive item : hijosClases) {
+            if (esNombreOcultoOInterno(item.name)) {
+                continue;
+            }
+            if (item.esCarpeta()) {
+                materiaPorCarpetaId.put(item.id, item.name.trim());
+            } else {
+                candidatos.add(new CandidatoArchivoClases(item, "Sin clasificar", clasesId, ""));
+            }
+        }
+
+        // Nivel 2: hijos directos de cada <Materia> (subcarpetas YYYY-MM o archivos sueltos)
+        Map<String, String[]> subcarpetaInfo = new LinkedHashMap<>();
+        if (!materiaPorCarpetaId.isEmpty()) {
+            List<EntradaCrudaDrive> hijosMaterias = listarHijosDeCarpetasConToken(
+                    bearerToken, new ArrayList<>(materiaPorCarpetaId.keySet()), false);
+            for (EntradaCrudaDrive item : hijosMaterias) {
+                if (esNombreOcultoOInterno(item.name)) {
+                    continue;
+                }
+                String padreMateriaId = primerPadreEnMapa(item.parents, materiaPorCarpetaId);
+                if (padreMateriaId == null) {
+                    continue;
+                }
+                String nombreMateria = materiaPorCarpetaId.get(padreMateriaId);
+                if (item.esCarpeta()) {
+                    subcarpetaInfo.put(item.id, new String[]{nombreMateria, item.name.trim()});
+                } else {
+                    candidatos.add(new CandidatoArchivoClases(
+                            item, nombreMateria, padreMateriaId, ""));
+                }
+            }
+        }
+
+        // Nivel 3: archivos dentro de cada subcarpeta de mes (YYYY-MM)
+        if (!subcarpetaInfo.isEmpty()) {
+            List<EntradaCrudaDrive> archivosMes = listarHijosDeCarpetasConToken(
+                    bearerToken, new ArrayList<>(subcarpetaInfo.keySet()), true);
+            for (EntradaCrudaDrive item : archivosMes) {
+                if (item.esCarpeta() || esNombreOcultoOInterno(item.name)) {
+                    continue;
+                }
+                String padreSubId = primerPadreEnMapa(item.parents, subcarpetaInfo);
+                if (padreSubId == null) {
+                    continue;
+                }
+                String[] info = subcarpetaInfo.get(padreSubId);
+                candidatos.add(new CandidatoArchivoClases(item, info[0], padreSubId, info[1]));
+            }
+        }
+
+        return agruparCandidatosClases(candidatos);
+    }
+
+    /** Descarga un archivo de Google Drive al disco de forma atómica (`.part` → destino). */
+    public static void descargarArchivo(Context c, String fileId, File destino) throws IOException {
+        descargarArchivoConToken(token(c), fileId, destino);
+    }
+
+    static void descargarArchivoConToken(String bearerToken, String fileId, File destino)
+            throws IOException {
+        if (fileId == null || fileId.trim().isEmpty()) {
+            throw new IOException("Falta el identificador del archivo en Google Drive");
+        }
+        File padre = destino.getParentFile();
+        if (padre != null) {
+            padre.mkdirs();
+        }
+        File temporal = new File(padre, destino.getName() + ".part");
+        String url = ARCHIVOS + "/" + codificar(fileId) + "?alt=media";
+        HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            con.setRequestMethod("GET");
+            con.setConnectTimeout(15_000);
+            con.setReadTimeout(120_000);
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                con.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
+            int codigo = con.getResponseCode();
+            if (codigo < 200 || codigo >= 300) {
+                throw new HttpStatusException(codigo, mensaje(con));
+            }
+            try (InputStream in = con.getInputStream();
+                 OutputStream out = new FileOutputStream(temporal)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            }
+            if (destino.exists() && !destino.delete()) {
+                // Sobreescritura de respaldo abajo
+            }
+            if (!temporal.renameTo(destino)) {
+                try (InputStream in = new FileInputStream(temporal);
+                     OutputStream out = new FileOutputStream(destino)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                temporal.delete();
+            }
+        } catch (IOException e) {
+            temporal.delete();
+            throw e;
+        } finally {
+            con.disconnect();
+        }
+    }
+
+    private static String buscarCarpetaPorNombreConToken(
+            String bearerToken, String nombre, String padreId) throws IOException {
+        StringBuilder q = new StringBuilder();
+        q.append("name='").append(escaparConsulta(nombre)).append("'")
+                .append(" and mimeType='").append(CARPETA).append("'")
+                .append(" and trashed=false");
+        if (padreId != null && !padreId.isEmpty()) {
+            q.append(" and '").append(escaparConsulta(padreId)).append("' in parents");
+        }
+        String url = ARCHIVOS + "?q=" + codificar(q.toString())
+                + "&fields=" + codificar("files(id,name)")
+                + "&pageSize=5";
+        JSONObject listado = json(peticionConToken(bearerToken, "GET", url, null, null));
+        JSONArray files = listado.optJSONArray("files");
+        if (files != null && files.length() > 0) {
+            return files.optJSONObject(0).optString("id", "");
+        }
+        return "";
+    }
+
+    private static List<EntradaCrudaDrive> listarHijosDeCarpetasConToken(
+            String bearerToken, List<String> carpetaIds, boolean soloArchivos) throws IOException {
+        List<EntradaCrudaDrive> acumulados = new ArrayList<>();
+        final int tamLote = 15;
+        for (int inicio = 0; inicio < carpetaIds.size(); inicio += tamLote) {
+            int fin = Math.min(inicio + tamLote, carpetaIds.size());
+            StringBuilder q = new StringBuilder("(");
+            for (int i = inicio; i < fin; i++) {
+                if (i > inicio) q.append(" or ");
+                q.append("'").append(escaparConsulta(carpetaIds.get(i))).append("' in parents");
+            }
+            q.append(") and trashed=false");
+            if (soloArchivos) {
+                q.append(" and mimeType != '").append(CARPETA).append("'");
+            }
+            acumulados.addAll(listarPorConsultaConToken(bearerToken, q.toString()));
+        }
+        return acumulados;
+    }
+
+    private static List<EntradaCrudaDrive> listarPorConsultaConToken(
+            String bearerToken, String consulta) throws IOException {
+        List<EntradaCrudaDrive> resultado = new ArrayList<>();
+        String pageToken = "";
+        String fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,parents,appProperties)";
+        int paginas = 0;
+        do {
+            StringBuilder url = new StringBuilder(ARCHIVOS)
+                    .append("?q=").append(codificar(consulta))
+                    .append("&fields=").append(codificar(fields))
+                    .append("&pageSize=200");
+            if (!pageToken.isEmpty()) {
+                url.append("&pageToken=").append(codificar(pageToken));
+            }
+            JSONObject obj = json(peticionConToken(bearerToken, "GET", url.toString(), null, null));
+            JSONArray arr = obj.optJSONArray("files");
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                JSONObject f = arr.optJSONObject(i);
+                if (f == null) continue;
+                String id = f.optString("id", "");
+                String name = f.optString("name", "");
+                if (id.isEmpty() || name.isEmpty()) continue;
+                List<String> parents = new ArrayList<>();
+                JSONArray pArr = f.optJSONArray("parents");
+                for (int p = 0; pArr != null && p < pArr.length(); p++) {
+                    String pid = pArr.optString(p, "");
+                    if (!pid.isEmpty()) parents.add(pid);
+                }
+                JSONObject props = f.optJSONObject("appProperties");
+                String docId = props != null ? props.optString("doc_id", "") : "";
+                long size = 0L;
+                try {
+                    String sizeStr = f.optString("size", "0");
+                    if (!sizeStr.isEmpty()) size = Long.parseLong(sizeStr);
+                } catch (NumberFormatException ignorada) {
+                    size = 0L;
+                }
+                resultado.add(new EntradaCrudaDrive(
+                        id,
+                        name,
+                        f.optString("mimeType", ""),
+                        size,
+                        f.optString("modifiedTime", ""),
+                        f.optString("md5Checksum", ""),
+                        parents,
+                        docId));
+            }
+            pageToken = obj.optString("nextPageToken", "");
+            paginas++;
+        } while (!pageToken.isEmpty() && paginas < 25);
+        return resultado;
+    }
+
+    private static <T> String primerPadreEnMapa(List<String> parents, Map<String, T> mapa) {
+        for (String p : parents) {
+            if (mapa.containsKey(p)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private static boolean esNombreOcultoOInterno(String nombre) {
+        if (nombre == null) return true;
+        String n = nombre.trim();
+        if (n.isEmpty() || n.startsWith(".") || n.startsWith("_")) return true;
+        String lower = n.toLowerCase(Locale.ROOT);
+        return lower.endsWith(SUFIJO_MANIFIESTO)
+                || lower.endsWith(".tmp")
+                || lower.endsWith(".part")
+                || lower.endsWith(".autosave")
+                || lower.endsWith(".bak")
+                || lower.endsWith(".sqlite3")
+                || lower.endsWith(".db");
+    }
+
+    private static List<ArchivoRemotoDrive> agruparCandidatosClases(
+            List<CandidatoArchivoClases> candidatos) {
+        class Grupo {
+            String tituloBase = "";
+            String materia = "";
+            String subcarpeta = "";
+            EntradaCrudaDrive xopp;
+            EntradaCrudaDrive pdf;
+            EntradaCrudaDrive bgpdf;
+            EntradaCrudaDrive imagen;
+        }
+
+        Map<String, Grupo> grupos = new LinkedHashMap<>();
+        for (CandidatoArchivoClases cand : candidatos) {
+            String nombre = cand.entrada.name.trim();
+            String lower = nombre.toLowerCase(Locale.ROOT);
+            String rol;
+            String base;
+            if (lower.endsWith(".xopp.bg.pdf")) {
+                rol = "bgpdf";
+                base = nombre.substring(0, nombre.length() - 12);
+            } else if (lower.endsWith(".xopp")) {
+                rol = "xopp";
+                base = nombre.substring(0, nombre.length() - 5);
+            } else if (lower.endsWith(".pdf")) {
+                rol = "pdf";
+                base = nombre.substring(0, nombre.length() - 4);
+            } else if (lower.endsWith(".png") || lower.endsWith(".jpg")
+                    || lower.endsWith(".jpeg") || lower.endsWith(".webp")
+                    || lower.endsWith(".bmp")) {
+                rol = "imagen";
+                int punto = nombre.lastIndexOf('.');
+                base = punto > 0 ? nombre.substring(0, punto) : nombre;
+            } else {
+                continue;
+            }
+            if (base.trim().isEmpty()) {
+                continue;
+            }
+
+            String clave = cand.carpetaPadreId + "|" + base.trim().toLowerCase(Locale.ROOT);
+            Grupo g = grupos.get(clave);
+            if (g == null) {
+                g = new Grupo();
+                g.tituloBase = base.trim();
+                g.materia = cand.materia;
+                g.subcarpeta = cand.subcarpeta;
+                grupos.put(clave, g);
+            }
+            if ("xopp".equals(rol) && (g.xopp == null
+                    || cand.entrada.modifiedTime.compareTo(g.xopp.modifiedTime) > 0)) {
+                g.xopp = cand.entrada;
+            } else if ("pdf".equals(rol) && (g.pdf == null
+                    || cand.entrada.modifiedTime.compareTo(g.pdf.modifiedTime) > 0)) {
+                g.pdf = cand.entrada;
+            } else if ("bgpdf".equals(rol) && (g.bgpdf == null
+                    || cand.entrada.modifiedTime.compareTo(g.bgpdf.modifiedTime) > 0)) {
+                g.bgpdf = cand.entrada;
+            } else if ("imagen".equals(rol) && (g.imagen == null
+                    || cand.entrada.modifiedTime.compareTo(g.imagen.modifiedTime) > 0)) {
+                g.imagen = cand.entrada;
+            }
+        }
+
+        List<ArchivoRemotoDrive> salida = new ArrayList<>();
+        for (Grupo g : grupos.values()) {
+            EntradaCrudaDrive principal;
+            String tipo;
+            if (g.xopp != null) {
+                principal = g.xopp;
+                tipo = "xopp";
+            } else if (g.pdf != null) {
+                principal = g.pdf;
+                tipo = "pdf";
+            } else if (g.imagen != null) {
+                principal = g.imagen;
+                tipo = "imagen";
+            } else {
+                continue;
+            }
+
+            String rutaRel = CARPETA_CLASES + "/" + g.materia
+                    + (g.subcarpeta.isEmpty() ? "" : "/" + g.subcarpeta)
+                    + "/" + principal.name;
+            String docId = !principal.docId.isEmpty()
+                    ? principal.docId
+                    : (g.pdf != null ? g.pdf.docId : "");
+            String bgId = g.bgpdf != null ? g.bgpdf.id : "";
+            String pdfId = g.pdf != null ? g.pdf.id : "";
+            salida.add(new ArchivoRemotoDrive(
+                    principal.id,
+                    principal.name,
+                    g.tituloBase,
+                    g.materia,
+                    rutaRel,
+                    tipo,
+                    principal.size,
+                    principal.modifiedTime,
+                    principal.md5Checksum,
+                    docId,
+                    bgId,
+                    pdfId));
+        }
+
+        salida.sort((a, b) -> b.modificadoIso.compareTo(a.modificadoIso));
+        return salida;
+    }
+
     // --- utilidades HTTP ---------------------------------------------------
 
     static final class HttpStatusException extends IOException {
@@ -815,6 +1301,7 @@ public final class Drive {
         }
         return out.toByteArray();
     }
+
 
     private static String mensaje(HttpURLConnection con) {
         int codigo;

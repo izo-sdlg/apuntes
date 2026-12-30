@@ -1,5 +1,11 @@
 package com.conexion.apuntes
 
+import com.conexion.apuntes.datos.EstadoSync
+import com.conexion.apuntes.datos.NotaRemotaPc
+import com.conexion.apuntes.datos.OrigenNotaRemota
+import com.conexion.apuntes.datos.RegistroCuaderno
+import com.conexion.apuntes.ui.biblioteca.BibliotecaViewModel
+import com.conexion.apuntes.ui.biblioteca.TipoEstadoCuaderno
 import com.sun.net.httpserver.HttpServer
 import org.json.JSONObject
 import org.junit.After
@@ -236,6 +242,209 @@ class SincronizacionLotesYDriveTest {
         assertEquals("Guía 04 RISC-V", Envio.limpiarNombreBase("Guía 04: RISC-V.xopp"))
         assertEquals("Apunte clase", Envio.limpiarNombreBase("Apunte/clase.xopp.bg.pdf"))
         assertTrue(Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$").matches(Envio.ahoraIsoUtc()))
+    }
+
+    @Test
+    fun driveListarApuntesClasesYDescargarEmparejaXoppPdfBgSinDuplicados() {
+        val contenidoXopp = "binario-xopp-pc-v1".toByteArray(StandardCharsets.UTF_8)
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/drive/v3/files") { ex ->
+            val path = ex.requestURI.path
+            val query = URLDecoder.decode(ex.requestURI.rawQuery.orEmpty(), "UTF-8")
+
+            if (path.endsWith("/file_xopp_1") && query.contains("alt=media")) {
+                ex.sendResponseHeaders(200, contenidoXopp.size.toLong())
+                ex.responseBody.use { it.write(contenidoXopp) }
+                return@createContext
+            }
+
+            val jsonResp = when {
+                query.contains("name='Apuntes'") ->
+                    """{"files":[{"id":"dir_apuntes","name":"Apuntes"}]}"""
+                query.contains("name='Clases'") && query.contains("'dir_apuntes' in parents") ->
+                    """{"files":[{"id":"dir_clases","name":"Clases"}]}"""
+                query.contains("'dir_clases' in parents") ->
+                    """{"files":[
+                        {"id":"dir_calc","name":"Cálculo II","mimeType":"application/vnd.google-apps.folder","parents":["dir_clases"]},
+                        {"id":"dir_arqui","name":"Arquitectura de Computadores","mimeType":"application/vnd.google-apps.folder","parents":["dir_clases"]},
+                        {"id":"dir_dup","name":"_Duplicados","mimeType":"application/vnd.google-apps.folder","parents":["dir_clases"]}
+                    ]}"""
+                query.contains("'dir_calc' in parents") ->
+                    """{"files":[
+                        {"id":"dir_calc_mes","name":"2026-12","mimeType":"application/vnd.google-apps.folder","parents":["dir_calc"]},
+                        {"id":"file_pdf_suelto","name":"Guia04.pdf","mimeType":"application/pdf","size":"4096","modifiedTime":"2026-12-28T10:00:00Z","md5Checksum":"md5pdf1","parents":["dir_arqui"]}
+                    ]}"""
+                query.contains("'dir_calc_mes' in parents") ->
+                    """{"files":[
+                        {"id":"file_xopp_1","name":"Integrales.xopp","mimeType":"application/x-xopp","size":"8192","modifiedTime":"2026-12-29T12:00:00Z","md5Checksum":"md5xopp1","parents":["dir_calc_mes"],"appProperties":{"doc_id":"doc_pc_01"}},
+                        {"id":"file_pdf_1","name":"Integrales.pdf","mimeType":"application/pdf","size":"12000","modifiedTime":"2026-12-29T12:00:05Z","md5Checksum":"md5pdfpair","parents":["dir_calc_mes"]},
+                        {"id":"file_bg_1","name":"Integrales.xopp.bg.pdf","mimeType":"application/pdf","size":"24000","modifiedTime":"2026-12-29T12:00:00Z","md5Checksum":"md5bg1","parents":["dir_calc_mes"]},
+                        {"id":"file_meta_1","name":"Integrales.xopp.conexion.json","mimeType":"application/json","size":"200","modifiedTime":"2026-12-29T12:00:00Z","parents":["dir_calc_mes"]}
+                    ]}"""
+                else -> """{"files":[]}"""
+            }.toByteArray(StandardCharsets.UTF_8)
+
+            ex.sendResponseHeaders(200, jsonResp.size.toLong())
+            ex.responseBody.use { it.write(jsonResp) }
+        }
+        srv.start()
+
+        try {
+            Drive.ARCHIVOS = "http://127.0.0.1:${srv.address.port}/drive/v3/files"
+            val listados = Drive.listarApuntesClasesConToken("tok-lectura")
+
+            // Debe devolver 2 apuntes: Integrales (.xopp emparejado con .pdf + .bg.pdf) y Guia04.pdf
+            assertEquals(2, listados.size)
+            val primero = listados[0]
+            assertEquals("Integrales", primero.titulo)
+            assertEquals("xopp", primero.tipo)
+            assertEquals("Cálculo II", primero.materia)
+            assertEquals("file_xopp_1", primero.fileId)
+            assertEquals("file_bg_1", primero.bgPdfFileId)
+            assertEquals("file_pdf_1", primero.pdfFileId)
+            assertEquals("doc_pc_01", primero.docId)
+            assertEquals("Clases/Cálculo II/2026-12/Integrales.xopp", primero.rutaRelativa)
+
+            val segundo = listados[1]
+            assertEquals("Guia04", segundo.titulo)
+            assertEquals("pdf", segundo.tipo)
+            assertEquals("Arquitectura de Computadores", segundo.materia)
+
+            // Probar descarga atómica del .xopp
+            val destino = File(carpetaTemp.root, "Integrales_descargado.xopp")
+            Drive.descargarArchivoConToken("tok-lectura", primero.fileId, destino)
+            assertTrue(destino.isFile)
+            assertEquals("binario-xopp-pc-v1", destino.readText(Charsets.UTF_8))
+        } finally {
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun resolverEstadoSyncUiYCombinarRemotasSinDuplicadosNiFalsoEnColaDrive() {
+        // 1) Drive aún en cola -> "En cola Drive"
+        val estDriveCola = BibliotecaViewModel.resolverEstadoSyncUi(
+            estadoSyncBd = EstadoSync.EN_COLA,
+            destinosPendientes = setOf(Envio.PC1, Envio.DRIVE),
+            tieneIdEnDrive = false,
+        )
+        assertEquals("En cola Drive" to TipoEstadoCuaderno.QUEUE, estDriveCola)
+
+        // 2) Drive YA entregó, solo falta PC1 (otra red Wi-Fi) -> "Sincronizado" (NO "En cola Drive"!)
+        val estSoloPcPendienteConDrive = BibliotecaViewModel.resolverEstadoSyncUi(
+            estadoSyncBd = EstadoSync.EN_COLA,
+            destinosPendientes = setOf(Envio.PC1),
+            tieneIdEnDrive = true,
+        )
+        assertEquals("Sincronizado" to TipoEstadoCuaderno.OK, estSoloPcPendienteConDrive)
+
+        // 3) Solo falta PC1 y nunca se subió a Drive -> "En cola PC"
+        val estSoloPcSinDrive = BibliotecaViewModel.resolverEstadoSyncUi(
+            estadoSyncBd = EstadoSync.EN_COLA,
+            destinosPendientes = setOf(Envio.PC1),
+            tieneIdEnDrive = false,
+        )
+        assertEquals("En cola PC" to TipoEstadoCuaderno.QUEUE, estSoloPcSinDrive)
+
+        // 4) Cola vacía con registro antiguo EN_COLA que sí tiene ID en Drive -> "Sincronizado"
+        val estColaVaciaConDrive = BibliotecaViewModel.resolverEstadoSyncUi(
+            estadoSyncBd = EstadoSync.EN_COLA,
+            destinosPendientes = emptySet(),
+            tieneIdEnDrive = true,
+        )
+        assertEquals("Sincronizado" to TipoEstadoCuaderno.OK, estColaVaciaConDrive)
+
+        // 5) Deduplicación de notas de Drive + PC contra catálogo local y filtro sin tildes
+        val locales = listOf(
+            RegistroCuaderno(
+                docId = "doc_local_1",
+                titulo = "aña",
+                materiaCorta = "estad",
+                materiaNombre = "Estadística y Probabilidad",
+                fechaIso = "2026-12-30",
+                driveXoppId = "drv_ana",
+            ),
+        )
+        val remotasDrive = listOf(
+            // Ya existe localmente por (materia, titulo) -> debe ocultarse para 0 duplicados
+            NotaRemotaPc(
+                idPc = 0,
+                hostPc = "Google Drive",
+                ruta = "Clases/Estadística y Probabilidad/2026-12/aña.xopp",
+                titulo = "aña",
+                materia = "Estadística y Probabilidad",
+                fecha = "2026-12-30T07:00:00Z",
+                tipo = "xopp",
+                kb = 12,
+                huella = "",
+                etiquetas = emptyList(),
+                extracto = "",
+                origen = OrigenNotaRemota.GOOGLE_DRIVE,
+                driveFileId = "drv_nuevo_id_tras_archivar",
+            ),
+            // Solo existe en PC/Drive -> debe aparecer
+            NotaRemotaPc(
+                idPc = 0,
+                hostPc = "Google Drive",
+                ruta = "Clases/Cálculo II/2026-12/Series de Taylor.xopp",
+                titulo = "Series de Taylor",
+                materia = "Cálculo II",
+                fecha = "2026-12-29T18:00:00Z",
+                tipo = "xopp",
+                kb = 45,
+                huella = "",
+                etiquetas = emptyList(),
+                extracto = "",
+                origen = OrigenNotaRemota.GOOGLE_DRIVE,
+                driveFileId = "drv_taylor",
+            ),
+        )
+        val remotasPc = listOf(
+            // Mismo apunte también reportado por PC Wi-Fi -> no debe duplicarse con Drive
+            NotaRemotaPc(
+                idPc = 7,
+                hostPc = "192.168.1.50:8787",
+                ruta = "Clases/Cálculo II/2026-12/Series de Taylor.xopp",
+                titulo = "Series de Taylor",
+                materia = "Cálculo II",
+                fecha = "2026-12-29",
+                tipo = "xopp",
+                kb = 45,
+                huella = "hash_taylor",
+                etiquetas = emptyList(),
+                extracto = "",
+                origen = OrigenNotaRemota.PC_WIFI,
+            ),
+        )
+
+        val todasVisibles = BibliotecaViewModel.combinarYFiltrarRemotas(
+            locales = locales,
+            remotasDrive = remotasDrive,
+            remotasPc = remotasPc,
+            consulta = "",
+            materiaFiltro = "Todas",
+        )
+        assertEquals(1, todasVisibles.size)
+        assertEquals("Series de Taylor", todasVisibles[0].titulo)
+        assertEquals(OrigenNotaRemota.GOOGLE_DRIVE, todasVisibles[0].origen)
+
+        val filtradasCalculo = BibliotecaViewModel.combinarYFiltrarRemotas(
+            locales = locales,
+            remotasDrive = remotasDrive,
+            remotasPc = remotasPc,
+            consulta = "taylor",
+            materiaFiltro = "Calculo II",
+        )
+        assertEquals(1, filtradasCalculo.size)
+
+        val filtradasArqui = BibliotecaViewModel.combinarYFiltrarRemotas(
+            locales = locales,
+            remotasDrive = remotasDrive,
+            remotasPc = remotasPc,
+            consulta = "",
+            materiaFiltro = "Arquitectura de Computadores",
+        )
+        assertEquals(0, filtradasArqui.size)
     }
 
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {

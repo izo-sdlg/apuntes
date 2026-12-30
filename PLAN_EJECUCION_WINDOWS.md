@@ -91,7 +91,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`⏳ ESPERANDO APROBACIÓN`)
 - **Siguiente tarea pendiente:** `🔒 CIERRE OFICIAL FASE W4` — Esperando aprobación explícita del usuario (Regla R4) para cerrar Fase W4 al 100%, fusionar `windows → main` y desbloquear `Fase W5` (`W5.1`).
-- **Último hito completado:** `W4.5` + Gate `GW4.1`–`GW4.3` — Validación E2E real completada al 100% en **IdeaPad 5 (`archivar = false`) ↔ Google Drive (`G:\`) ↔ PC Escritorio (`archivar = true`)** tras `W4.A3`: scroll táctil de 1 dedo fluido en Biblioteca sin aperturas accidentales, cero duplicados `.pdf`+`.xopp`, aparición/recarga automática en segundos, guardado seguro SHA-256 al cerrar ventana y creación limpia de copias `(conflicto ...)` sin sobreescribir. **`36/36` tests JVM en verde.**
+- **Último hito completado:** `W4.A4` — Reducción del margen superior excesivo del Editor a `72 dp` desfijada / `136 dp` fijada (`MARGEN_SUPERIOR_PT = 0f` + `margenSuperiorReposoPx` escalado por DPI en [LienzoDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt) y [EditorDesktopViewModel.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt)), verificado visualmente en Día y Noche (`10 dp` de respiro limpio bajo las cápsulas, constante ante cualquier zoom y DPI en PC e IdeaPad 5). **`37/37` tests JVM en verde.**
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`W4.5` y Gate `GW4.1`–`GW4.3` completados y verificados en hardware real con `36/36` tests JVM; Fase W4 en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
+- **Última actualización:** `2026-12-29` (`W4.A4` completada y verificada visualmente + `37/37` tests JVM + app PC y portable IdeaPad 5 actualizados; Fase W4 al 100% en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
 
 ---
 
@@ -110,7 +110,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 3 / 3 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 4 / 4 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
@@ -443,6 +443,11 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - **Controlador dedicado de scroll táctil (`ControladorScrollTactilBiblioteca.kt`):** reemplazar el estado suelto `dedoScrollId` en `MainDesktop.kt` (que quedaba trabado al cambiar `Biblioteca ↔ Editor`) con reseteo automático al cambiar de pantalla, recuperación ante punteros huérfanos, hit-testing exacto contra los rectángulos `boundsInWindow()` reales del grid, sidebar y chips horizontales (excluyendo scrollbar, FAB `+` y overlays/modales), `dispatchRawDelta` síncrono en el mismo frame + inercia suave exponencial al soltar.
     - **Interceptor `PointerEventPass.Initial` en `LazyVerticalGrid`, sidebar `LazyColumn` y chips `LazyRow`:** capturar arrastre > `8 dp` directamente sobre las tarjetas/materias para desplazar limpiamente incluso cuando Windows promueve `PT_TOUCH` a `PointerType.Mouse` (sin doble scroll cuando `PT_TOUCH` nativo ya aplicó el delta), y consumir `Move` + `Release` en `Initial` para cancelar 100% `combinedClickable` (`onClick` y `onLongClick`) y el botón `✎`, evitando que se abran tarjetas al deslizar el dedo.
     - **Añadir `VerticalScrollbar` en sidebar** y limitar el chequeo de desfase de viewport Skiko (`resincronizarSuperficieVentana`) estrictamente a la pantalla `EDITOR` para no disparar revalidaciones de ventana cada `1.4 s` en Biblioteca a `125%` DPI.
+- [x] **W4.A4 — Reducir el hueco superior entre las cápsulas del Editor y el borde superior de la hoja (PC e IdeaPad 5)**
+  - **Archivos a modificar:** `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModelTest.kt`
+  - **Qué corregir:**
+    - Eliminar el doble margen dependiente de zoom (`MARGEN_SUPERIOR_PT = 64f` escalado por `pxPorPt` + `maxY = 120f` en `CamaraLienzoDesktop`, que abría un hueco de `~180–270 px` en PC e IdeaPad 5).
+    - Fijar `MARGEN_SUPERIOR_PT = 0f` en `LayoutDocumentoDesktop` y calibrar `CamaraLienzoDesktop.margenSuperiorReposoPx` en `dp` reales según `diseno/ESPECIFICACION_DISENO.md` §2.1: **`72 dp`** (solo `10 dp` de respiro limpio debajo de las cápsulas de `46 dp` en `top = 16 dp`) cuando la barra está desfijada y **`136 dp`** (`10 dp` debajo de la barra fijada `📌`), constante ante cualquier zoom y DPI (`100%`/`125%`), reajustando suavemente el borde superior al fijar/desfijar `📌`.
 
 ### Puerta de Salida — Gate Fase W4 (100% Obligatorio)
 - [x] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.

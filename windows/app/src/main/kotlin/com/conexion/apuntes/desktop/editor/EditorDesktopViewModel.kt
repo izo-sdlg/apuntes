@@ -349,6 +349,7 @@ class EditorDesktopViewModel(
 
         val p = pestanaActiva
         p.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
+        sincronizarMargenSuperiorCamaras(ajustarOffsetSiEnTope = false)
 
         if (!p.camaraInicializada) {
             encajarAnchoActual()
@@ -412,6 +413,7 @@ class EditorDesktopViewModel(
                     barraPosicionYPx = null,
                 )
             }
+            sincronizarMargenSuperiorCamaras(ajustarOffsetSiEnTope = true)
         }
         solicitarRepintado()
     }
@@ -1188,6 +1190,8 @@ class EditorDesktopViewModel(
                 barraPosicionYPx = null,
             )
         }
+        sincronizarMargenSuperiorCamaras(ajustarOffsetSiEnTope = true)
+        solicitarRepintado()
     }
 
     fun mostrarBarraFlotante() {
@@ -1839,9 +1843,12 @@ class EditorDesktopViewModel(
         deseleccionarImagen()
         indicePestanaActiva = indice
         pestanaActiva.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
+        pestanaActiva.camara.margenSuperiorReposoPx = calcularMargenSuperiorReposoPx()
         cacheTeselas.limpiar()
-        if (pestanaActiva.camara.offsetXPx == 0f && pestanaActiva.camara.offsetYPx == 0f) {
+        if (!pestanaActiva.camaraInicializada || (pestanaActiva.camara.offsetXPx == 0f && pestanaActiva.camara.offsetYPx == 0f)) {
             encajarAnchoActual()
+        } else {
+            pestanaActiva.camara.acotarScroll(pestanaActiva.layout, viewportAnchoPx, viewportAltoPx)
         }
         sincronizarUi()
         solicitarRepintado()
@@ -1863,11 +1870,37 @@ class EditorDesktopViewModel(
         solicitarRepintado()
     }
 
+    private fun calcularMargenSuperiorReposoPx(): Float {
+        val margenDp = if (_ui.value.barraFijada) {
+            CamaraLienzoDesktop.MARGEN_SUPERIOR_FIJADA_DP
+        } else {
+            CamaraLienzoDesktop.MARGEN_SUPERIOR_DESFIJADA_DP
+        }
+        return margenDp * escalaDpiActual
+    }
+
+    private fun sincronizarMargenSuperiorCamaras(ajustarOffsetSiEnTope: Boolean) {
+        val nuevoMargen = calcularMargenSuperiorReposoPx()
+        for (tab in pestanasAbiertas) {
+            val anterior = tab.camara.margenSuperiorReposoPx
+            tab.camara.margenSuperiorReposoPx = nuevoMargen
+            if (ajustarOffsetSiEnTope && tab.camaraInicializada) {
+                val topPrimeraPx = (tab.layout.marcos.firstOrNull()?.topPt ?: 0f) * tab.camara.pxPorPt
+                val maxAnterior = anterior - topPrimeraPx
+                if (tab.camara.offsetYPx >= maxAnterior - 12f * escalaDpiActual) {
+                    tab.camara.offsetYPx += (nuevoMargen - anterior)
+                }
+                tab.camara.acotarScroll(tab.layout, viewportAnchoPx, viewportAltoPx)
+            }
+        }
+    }
+
     fun encajarAnchoActual() {
         val p = pestanaActiva
         p.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
-        val margenH = if (modoTablet2en1) 28f else 72f
-        val margenTop = if (_ui.value.barraFijada) 78f else 28f
+        val margenH = (if (modoTablet2en1) 24f else 64f) * escalaDpiActual
+        val margenTop = calcularMargenSuperiorReposoPx()
+        p.camara.margenSuperiorReposoPx = margenTop
         p.camara.encajarAncho(p.layout, viewportAnchoPx, margenH, margenTop)
         p.camaraInicializada = true
         _ui.update { it.copy(zoomPorcentaje = (p.camara.zoom * 100f).toInt()) }

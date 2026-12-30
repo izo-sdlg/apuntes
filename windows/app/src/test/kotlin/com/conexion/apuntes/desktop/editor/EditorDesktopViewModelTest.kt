@@ -291,4 +291,39 @@ class EditorDesktopViewModelTest {
             vm.guardarEstadoAlCerrar()
         }
     }
+
+    @Test
+    fun margenSuperiorHojaEsCompactoYConstantePorDpiYZoomEnBarraDesfijadaYFijada() {
+        val dirApp = tempFolder.newFolder("apuntes_win_w4a4")
+        val vm = EditorDesktopViewModel(directorioDatosApp = dirApp)
+        try {
+            // 1. PC 100% DPI (barra desfijada): página 1 inicia exactamente en 72 dp (10 dp bajo las cápsulas de 62 dp)
+            vm.actualizarViewport(1280f, 820f, 1.0f)
+            val p = vm.pestanaActiva
+            val topInicialPx = p.camara.docPtAPantalla(0f, p.layout.marcos[0].topPt).second
+            assertEquals(72f, topInicialPx, 1f)
+
+            // Hacer zoom 2.5x y desplazarse todo hacia arriba -> el tope superior sigue siendo exactamente 72 px (sin hueco gigante)
+            vm.ajustarZoomRelativo(2.5f)
+            vm.alPanear(0f, +2000f)
+            val topConZoomPx = p.camara.docPtAPantalla(0f, p.layout.marcos[0].topPt).second
+            assertEquals(72f, topConZoomPx, 1f)
+
+            // 2. IdeaPad 5 a 125% DPI: 72 dp = 90 px (desfijada) y 136 dp = 170 px (fijada con pin)
+            vm.actualizarViewport(1920f, 1200f, 1.25f)
+            vm.encajarAnchoActual()
+            assertEquals(72f * 1.25f, p.camara.docPtAPantalla(0f, p.layout.marcos[0].topPt).second, 1f)
+
+            vm.alternarFijarBarra()
+            assertTrue(vm.ui.value.barraFijada)
+            assertEquals(136f * 1.25f, p.camara.docPtAPantalla(0f, p.layout.marcos[0].topPt).second, 1f)
+
+            // Desfijar barra vuelve a recuperar el espacio superior de inmediato
+            vm.alternarFijarBarra()
+            assertFalse(vm.ui.value.barraFijada)
+            assertEquals(72f * 1.25f, p.camara.docPtAPantalla(0f, p.layout.marcos[0].topPt).second, 1f)
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
 }

@@ -76,7 +76,7 @@ class LayoutDocumentoDesktop(
 
     companion object {
         const val SEPARACION_PAGINAS_PT = 22f
-        const val MARGEN_SUPERIOR_PT = 64f
+        const val MARGEN_SUPERIOR_PT = 0f
         const val MARGEN_INFERIOR_PT = 96f
 
         fun construir(documento: Documento): LayoutDocumentoDesktop {
@@ -107,6 +107,7 @@ class CamaraLienzoDesktop(
     var offsetXPx: Float = 0f,
     var offsetYPx: Float = 0f,
     var escalaBasePxPorPt: Float = 1.3333f, // 96 DPI = 1.3333 px/pt
+    var margenSuperiorReposoPx: Float = MARGEN_SUPERIOR_DESFIJADA_DP,
 ) {
     val pxPorPt: Float get() = (escalaBasePxPorPt * zoom).coerceIn(0.15f, 32f)
 
@@ -125,14 +126,15 @@ class CamaraLienzoDesktop(
         layout: LayoutDocumentoDesktop,
         viewportAnchoPx: Float,
         margenHorizontalPx: Float,
-        margenSuperiorPx: Float = 12f,
+        margenSuperiorPx: Float = margenSuperiorReposoPx,
     ) {
         if (viewportAnchoPx <= 64f || layout.anchoMaxPt <= 1f) return
         val anchoDisponible = (viewportAnchoPx - margenHorizontalPx * 2f).coerceAtLeast(160f)
         val pxPorPtDeseado = anchoDisponible / layout.anchoMaxPt
         zoom = (pxPorPtDeseado / escalaBasePxPorPt).coerceIn(ZOOM_MIN, ZOOM_MAX)
         centrarHorizontal(layout, viewportAnchoPx)
-        offsetYPx = margenSuperiorPx
+        val topPrimeraPx = (layout.marcos.firstOrNull()?.topPt ?: 0f) * pxPorPt
+        offsetYPx = margenSuperiorPx - topPrimeraPx
     }
 
     fun centrarHorizontal(layout: LayoutDocumentoDesktop, viewportAnchoPx: Float) {
@@ -170,7 +172,7 @@ class CamaraLienzoDesktop(
         layout: LayoutDocumentoDesktop,
         viewportAnchoPx: Float,
         viewportAltoPx: Float = 820f,
-        margenTopPx: Float = 76f,
+        margenTopPx: Float = margenSuperiorReposoPx,
     ) {
         val marco = layout.marcos.getOrNull(indice) ?: return
         centrarHorizontal(layout, viewportAnchoPx)
@@ -190,8 +192,9 @@ class CamaraLienzoDesktop(
 
     fun rangoScrollVerticalPx(layout: LayoutDocumentoDesktop, viewportAltoPx: Float): Pair<Float, Float> {
         val docH = layout.altoTotalPt * pxPorPt
-        val minY = min(40f, viewportAltoPx - docH - 80f)
-        val maxY = 120f
+        val topPrimeraPx = (layout.marcos.firstOrNull()?.topPt ?: 0f) * pxPorPt
+        val maxY = margenSuperiorReposoPx - topPrimeraPx
+        val minY = min(maxY, viewportAltoPx - docH - 80f)
         return minY to maxY
     }
 
@@ -250,6 +253,10 @@ class CamaraLienzoDesktop(
     companion object {
         const val ZOOM_MIN = 0.15f
         const val ZOOM_MAX = 10.0f
+        /** `16dp` margen cápsula + `46dp` altura cápsula + `10dp` respiro limpio = `72dp` (`ESPECIFICACION_DISENO.md` §2.1). */
+        const val MARGEN_SUPERIOR_DESFIJADA_DP = 72f
+        /** `72dp` inicio barra fijada + `54dp` altura barra + `10dp` respiro limpio = `136dp` (`ESPECIFICACION_DISENO.md` §2.1). */
+        const val MARGEN_SUPERIOR_FIJADA_DP = 136f
     }
 }
 

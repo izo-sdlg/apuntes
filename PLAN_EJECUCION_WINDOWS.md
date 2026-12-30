@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive` (`⏳ ESPERANDO APROBACIÓN`)
-- **Siguiente tarea pendiente:** `🔒 CIERRE OFICIAL FASE W4` — Esperando aprobación explícita del usuario (Regla R4) para cerrar Fase W4 al 100%, fusionar `windows → main` y desbloquear `Fase W5` (`W5.1`).
-- **Último hito completado:** `W4.A5` — Zoom mínimo del Editor ajustado de `15%` a **`120%`** (rango `120%–1000%` en [LienzoDesktop.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/lienzo/LienzoDesktop.kt) y redondeo exacto `roundToInt()` en [EditorDesktopViewModel.kt](windows/app/src/main/kotlin/com/conexion/apuntes/desktop/editor/EditorDesktopViewModel.kt)). **`37/37` tests JVM en verde**, smoke test OK, app PC y portable IdeaPad 5 actualizados.
+- **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W5.1` — Servidor HTTP Local (`ServidorLocalDesktop.kt`, puerto `8787`) 100% retrocompatible con la app Android existente.
+- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W4` — Fase W4 cerrada al 100% (`W4.1`–`W4.5`, `W4.A1`–`W4.A5`, `GW4.1`–`GW4.3`), verificada en PC Escritorio e IdeaPad 5 con **`37/37` tests JVM en verde**, fusionada limpiamente a `main` y Fase W5 desbloqueada.
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`W4.A5` completada y verificada con `37/37` tests JVM + smoke test + app PC y portable IdeaPad 5 actualizados; Fase W4 al 100% en `⏳ ESPERANDO APROBACIÓN` del usuario para cierre oficial).
+- **Última actualización:** `2026-12-29` (`Fase W4` cerrada oficialmente al 100% y fusionada a `main`; `Fase W5` desbloqueada → siguiente ID: `W5.1`).
 
 ---
 
@@ -110,8 +110,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W1** | Base Modular (`nucleo/` compartido + Esqueleto `windows/` «Papel Calmo») | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W1](#fase-w1--base-modular-nucleo-compartido--esqueleto-windows-papel-calmo) |
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
-| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ⏳ ESPERANDO APROBACIÓN | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -380,7 +380,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W4 — PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive
 
-- **Estado:** `⏳ ESPERANDO APROBACIÓN`
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Sumar anotación y exportación PDF vectorial (`AppendMode.APPEND`), construir la Biblioteca «Papel Calmo» en Windows sobre SQLite + FTS5 local y activar la sincronización segura con Google Drive para escritorio entre PC, IdeaPad 5 y Android.
 
 ### Tareas Base (Fase W4)
@@ -457,13 +457,13 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 - [x] `GW4.1` PDFs anotados y exportados conservan texto seleccionable y nitidez vectorial 100%.
 - [x] `GW4.2` Biblioteca «Papel Calmo» indexa, busca (sin tildes), crea, importa y gestiona materias 1:1.
 - [x] `GW4.3` Sincronización IdeaPad 5 ↔ Google Drive ↔ PC Escritorio verificada sin corrupción, sin duplicados y con protección anti-conflicto probada.
-- [ ] 🔒 **CIERRE OFICIAL FASE W4 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W4 → `✅ COMPLETADA (100%)` y Fase W5 → `🟡 EN PROGRESO`).*
+- [x] 🔒 **CIERRE OFICIAL FASE W4 APROBADO POR EL USUARIO** *(Cerrada 100%, fusionada a `main`, Fase W5 desbloqueada).*
 
 ---
 
 ## Fase W5 — Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python)
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W4)*
+- **Estado:** `🟡 EN PROGRESO`
 - **Objetivo:** Absorber el 100% de la funcionalidad de `conexion/` (`servidor.py`, `ingesta.py`, `portapapeles.py`, `escritorio.py`) dentro de la app Windows con retrocompatibilidad total hacia la app Android existente.
 
 ### Tareas Base (Fase W5)

@@ -409,11 +409,10 @@ private fun CapsulaHerramientas48dp(
             activo = estado.herramientaActiva == HerramientaEditor.HIGHLIGHTER,
             onClick = { onSeleccionarHerramienta(HerramientaEditor.HIGHLIGHTER) },
         )
-        // 3. Borrador (micro-punto 6dp accent en bottom=5dp, end=6dp si deleteStroke; CERO texto)
+        // 3. Borrador
         BotonHerramienta36(
             icono = IconosPapelCalmo.Eraser,
             activo = estado.herramientaActiva == HerramientaEditor.ERASER,
-            mostrarMicroPunto = estado.modoBorrador == ModoBorrador.DELETE_STROKE,
             onClick = { onSeleccionarHerramienta(HerramientaEditor.ERASER) },
         )
         // 4. Selección / Lazo
@@ -528,7 +527,6 @@ private fun BotonHerramienta36(
     icono: ImageVector,
     activo: Boolean,
     tamanoIcono: androidx.compose.ui.unit.Dp = 19.dp,
-    mostrarMicroPunto: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
@@ -552,16 +550,6 @@ private fun BotonHerramienta36(
             tint = if (activo) c.accent else c.ink,
             tamano = tamanoIcono,
         )
-        if (mostrarMicroPunto) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(bottom = 5.dp, end = 6.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(c.accent),
-            )
-        }
     }
 }
 

@@ -91,7 +91,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
 - **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (sincronización Google Drive `Apuntes-tableta/` + lectura `Apuntes/Clases/` en cualquier red y/o `:8787` en misma red, actualizar 2 veces sin duplicados).
-- **Último hito completado:** `W5.A2` — Corregidos en Android (`tableta/`) el parpadeo de Biblioteca por timeout HTTP de PC, el badge atascado en `En cola Drive` (ahora distingue `Sincronizado` / `En cola Drive` / `En cola PC`, auto-vacía la cola al reconectar Drive y notifica a Biblioteca al terminar), y añadida lectura/descarga de apuntes de PC desde Google Drive (`Apuntes/Clases/<Materia>/<mes>/`, alcance `drive`, emparejando `.xopp`+`.pdf`+`.xopp.bg.pdf` sin duplicados). Verificado R5 (`testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `lintVitalRelease` en `tableta/` + `test` en `windows/` en verde).
+- **Último hito completado:** `W5.A3` — Retirado el micro-círculo superpuesto en el botón de Borrador en `BarraFlotanteApple.kt` e instalado el APK actualizado directamente en la Honor Pad 9 vía ADB (`adb install -r`), junto con las correcciones de `W5.A2` (cero parpadeo, estado real `Sincronizado`/`En cola Drive`/`En cola PC` y lectura/descarga de `Apuntes/Clases/` desde Google Drive). Verificado R5 (`49/49` tests Android + `assembleDebug`/`assembleRelease`/`lintVitalRelease` + `46/46` tests Windows en verde).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-30` (`W5.A2` completada: Biblioteca Android sin parpadeo, estado real `Sincronizado` vs `En cola Drive`/`En cola PC` y lectura/descarga desde Google Drive `Apuntes/Clases/` → siguiente ID: `W5.4`).
+- **Última actualización:** `2026-12-30` (`W5.A3` completada: botón Borrador limpio sin micro-círculo y APK instalado vía ADB en Honor Pad 9 → siguiente ID: `W5.4`).
 
 ---
 
@@ -111,7 +111,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 2 / 2 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 3 / 3 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -504,6 +504,9 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - **Estado real de sincronización:** distinguir destino pendiente por `doc_id` (`En cola Drive` solo si falta Drive; `Sincronizado` cuando Drive ya entregó aunque el canal local `:8787` esté fuera de red; `En cola PC` si solo falta PC sin Drive), auto-vaciar la cola al reconectar Drive y notificar a Biblioteca cuando termina el envío en segundo plano.
     - **Ver y descargar apuntes de PC desde Google Drive (`Apuntes/Clases/`):** ampliar permiso OAuth de Drive a `drive` (con aviso de reconexión único), listar `Apuntes/Clases/<Materia>/<mes>/` emparejando `.xopp`+`.pdf`+`.xopp.bg.pdf` sin duplicados ni choques con cuadernos locales, y permitir descargar/importar para anotar (incluyendo `.xopp.bg.pdf`) desde cualquier red.
   - **Verificación obligatoria (Regla R5):** `testDebugUnitTest`, `assembleDebug`, `assembleRelease` y `lintVitalRelease` en `tableta/`, más `test` en `windows/`.
+- [x] **W5.A3 — Retirar el micro-círculo superpuesto en el botón de Borrador en la barra de herramientas Android (`BarraFlotanteApple.kt`) e instalar APK actualizado vía ADB en Honor Pad 9**
+  - **Archivos a modificar:** `tableta/app/src/main/java/com/conexion/apuntes/ui/editor/BarraFlotanteApple.kt`.
+  - **Qué hacer:** Quitar `mostrarMicroPunto` del botón `IconosPapelCalmo.Eraser`, compilar (`testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `lintVitalRelease`) e instalar el APK actualizado directamente en la Honor Pad 9 (`adb install -r`).
 
 ### Puerta de Salida — Gate Fase W5 (100% Obligatorio)
 - [ ] `GW5.1` App Android actual se conecta/sincroniza (vía Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red) sin errores ni duplicados.

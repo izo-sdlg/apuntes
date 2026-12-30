@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W5.2` — Portapapeles Compartido Windows (`PortapapelesWindows.kt` — Texto + capturas `Win+Shift+S` vía `WM_CLIPBOARDUPDATE` / `CF_DIB` en `apuntes_winink.cpp`).
-- **Último hito completado:** `W5.1` — Servidor HTTP Local `ServidorLocalDesktop.kt` (`:8787`, 100% retrocompatible con `conexion/servidor.py` y la app Android) + `ServidorLocalDesktopTest.kt` (`43/43` tests JVM en verde; archivos: `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktop.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/red/ServidorLocalDesktopTest.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt`, `windows/app/build.gradle.kts`).
+- **Siguiente tarea pendiente:** `W5.3` — Archivador de Bandejas (`ArchivadorBandejas.kt`, `Entrada/` y `Apuntes-tableta/` con regla `archivar = true/false`, reemplazo en sitio por `doc_id` y 0 duplicados).
+- **Último hito completado:** `W5.2` — Portapapeles Compartido Windows (`PortapapelesWindows.kt` + `WM_CLIPBOARDUPDATE` / `CF_DIB` / `CF_DIBV5` / `PNG` en `apuntes_winink.cpp` + toggle pausar/reanudar en tarjeta `PC + Drive` y modal Transferencia; `46/46` tests JVM en verde; archivos: `windows/native/apuntes_winink.cpp`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/entrada/PuenteWinInk.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/PortapapelesWindows.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/red/PortapapelesWindowsTest.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/BibliotecaDesktopViewModel.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/PantallaBibliotecaDesktop.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/MainDesktop.kt`).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-29` (`W5.1` completada y verificada con `43/43` tests JVM en verde → siguiente ID: `W5.2`).
+- **Última actualización:** `2026-12-30` (`W5.2` completada y verificada con `46/46` tests JVM en verde → siguiente ID: `W5.3`).
 
 ---
 
@@ -111,7 +111,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 1 / 4 (25%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 2 / 4 (50%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -475,7 +475,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Endpoints 100% retrocompatibles con Android: `GET /api/materias`, `GET /api/buscar`, `POST /api/subir` (con `X-Doc-Id`, `X-Rol`, `X-Modificado` + micro-manifiesto `.conexion.json`), `GET /api/notas/sync`, `GET /archivo/<id>`, `GET /archivo/xopp/<doc_id>`, `GET/POST /api/portapapeles`, `GET /api/portapapeles/imagen`.
   - **Verificación:** Suite de tests HTTP JVM validando todos los endpoints y autenticación.
 
-- [ ] **W5.2 — Portapapeles Compartido Windows (`PortapapelesWindows.kt` — Texto + `Win+Shift+S`)**
+- [x] **W5.2 — Portapapeles Compartido Windows (`PortapapelesWindows.kt` — Texto + `Win+Shift+S`)**
   - **Archivos a crear/modificar:** `windows/native/apuntes_winink.cpp` (extensión `WM_CLIPBOARDUPDATE` + lectura `CF_DIB`), `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/red/PortapapelesWindows.kt`
   - **Qué implementar:**
     - Monitor de portapapeles de Windows en tiempo real para texto y capturas de pantalla (`Win+Shift+S`, `CF_DIB` convertida a PNG en memoria, límite `8 MB`, sin escribir en disco) + toggle pausar/reanudar desde la barra inferior/Transferencia.

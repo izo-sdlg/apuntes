@@ -250,6 +250,8 @@ fun main(args: Array<String>) {
         val bibliotecaVm = remember {
             BibliotecaDesktopViewModel(
                 directorioDatosApp = dirDatosApp,
+                puenteWinInk = puenteWinInk,
+                iniciarServiciosRedAlCrear = (smokeMs == null),
                 onArchivoRemotoActualizado = { archivo, sha ->
                     SwingUtilities.invokeLater {
                         editorVm.manejarCambioRemotoDrive(archivo, sha)

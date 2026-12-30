@@ -280,6 +280,7 @@ fun PantallaBibliotecaDesktop(
                                 }
                             },
                             onColapsarSidebar = { sidebarVisible = false },
+                            onAlternarPausaPortapapeles = vm::alternarPausaPortapapeles,
                             onAbrirInfoDrive = { modalActivo = ModalBibliotecaDesktop.InfoDrive },
                         )
                     }
@@ -633,6 +634,9 @@ fun PantallaBibliotecaDesktop(
                         hazeState = hazeState,
                         estado = estado,
                         rutaBdLocal = vm.baseDatos.archivoBd.absolutePath,
+                        onAlternarPausaPortapapeles = vm::alternarPausaPortapapeles,
+                        onCopiarDireccion = vm::copiarDireccionServidor,
+                        onCopiarClave = vm::copiarClaveServidor,
                         onAbrirCarpetaDrive = {
                             vm.abrirCarpetaEnExplorador(File(estado.rutaClases))
                             modalActivo = null
@@ -668,6 +672,7 @@ private fun SidebarBibliotecaDesktop(
     onSolicitarEditarMateria: (MateriaDesktopUi) -> Unit,
     onSolicitarEliminarMateria: (MateriaDesktopUi) -> Unit,
     onColapsarSidebar: () -> Unit,
+    onAlternarPausaPortapapeles: () -> Unit,
     onAbrirInfoDrive: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
@@ -840,7 +845,7 @@ private fun SidebarBibliotecaDesktop(
 
             Spacer(Modifier.height(12.dp))
 
-            // Tarjeta fija inferior «PC + Drive» (1:1 con especificación Papel Calmo)
+            // Tarjeta fija inferior «PC + Drive» (1:1 con especificación Papel Calmo + toggle rápido portapapeles)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -855,7 +860,7 @@ private fun SidebarBibliotecaDesktop(
                         onClick = onAbrirInfoDrive,
                     )
                     .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -873,23 +878,92 @@ private fun SidebarBibliotecaDesktop(
                             maxLines = 1,
                         )
                     }
+                    val badgeTxt = when {
+                        estado.servidorActivo -> "Online"
+                        estado.driveDetectado -> "Drive OK"
+                        else -> "Local"
+                    }
+                    val badgeColor = when {
+                        estado.servidorActivo || estado.driveDetectado -> c.verdeOk
+                        else -> c.muted
+                    }
                     TextoCalmo(
-                        texto = if (estado.driveDetectado) "Drive OK" else "Local",
-                        estilo = TipografiaPapelCalmo.badge10(
-                            if (estado.driveDetectado) c.verdeOk else c.muted,
-                        ),
+                        texto = badgeTxt,
+                        estilo = TipografiaPapelCalmo.badge10(badgeColor, FontWeight.SemiBold),
                     )
                 }
-                val rolTexto = if (estado.archivar) "Archivador" else "Solo lectura"
+
+                val papelEst = estado.portapapelesEstado
+                val subtituloRed = when {
+                    estado.servidorActivo && papelEst.activo -> {
+                        if (papelEst.pausado) "Portapapeles en pausa · :${estado.puertoServidor}"
+                        else "Portapapeles activo · :${estado.puertoServidor}"
+                    }
+                    estado.servidorActivo -> "Wi-Fi activo · :${estado.puertoServidor}"
+                    estado.driveDetectado -> "Vigilando Drive · ${if (estado.archivar) "Archivador" else "Solo lectura"}"
+                    else -> "Sin Drive · Carpeta local"
+                }
                 TextoCalmo(
-                    texto = if (estado.driveDetectado) {
-                        "Vigilando Drive · $rolTexto"
-                    } else {
-                        "Sin Drive · Carpeta local"
-                    },
+                    texto = subtituloRed,
                     estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
                     maxLines = 1,
                 )
+
+                if (papelEst.activo) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (papelEst.pausado) c.naranjaCola else c.verdeOk),
+                            )
+                            val detalleClip = when {
+                                papelEst.pausado -> "En pausa"
+                                papelEst.nImagen > 0 && papelEst.nTexto == 0 -> "Captura ${papelEst.imagenAnchoPx}×${papelEst.imagenAltoPx}"
+                                papelEst.resumenTexto.isNotBlank() -> papelEst.resumenTexto
+                                else -> "Listo (texto + captura)"
+                            }
+                            TextoCalmo(
+                                texto = detalleClip,
+                                estilo = TipografiaPapelCalmo.badge10(c.muted),
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (papelEst.pausado) c.accentSoft else c.paperAlt)
+                                .border(
+                                    1.dp,
+                                    if (papelEst.pausado) c.accent.copy(alpha = 0.35f) else c.border,
+                                    CircleShape,
+                                )
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onAlternarPausaPortapapeles)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            TextoCalmo(
+                                texto = if (papelEst.pausado) "Reanudar" else "Pausar",
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    if (papelEst.pausado) c.accent else c.ink,
+                                    FontWeight.Medium,
+                                ),
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -2436,12 +2510,19 @@ private fun ModalInfoDriveDesktop(
     hazeState: HazeState,
     estado: EstadoBibliotecaDesktopUi,
     rutaBdLocal: String,
+    onAlternarPausaPortapapeles: () -> Unit,
+    onCopiarDireccion: () -> Unit,
+    onCopiarClave: () -> Unit,
     onAbrirCarpetaDrive: () -> Unit,
     onReescanear: () -> Unit,
     onCerrar: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
-    ContenedorModalGlass(hazeState = hazeState, titulo = "Sincronización PC + Drive", onCerrar = onCerrar) {
+    var mostrarClave by remember { mutableStateOf(false) }
+    val papel = estado.portapapelesEstado
+
+    ContenedorModalGlass(hazeState = hazeState, titulo = "Transferencia, PC + Drive y Portapapeles", onCerrar = onCerrar) {
+        // 1. Google Drive
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2449,14 +2530,14 @@ private fun ModalInfoDriveDesktop(
                 .background(c.paperAlt)
                 .border(1.dp, c.border, RoundedCornerShape(12.dp))
                 .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextoCalmo("ESTADO GOOGLE DRIVE", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                TextoCalmo("GOOGLE DRIVE", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
                 TextoCalmo(
                     texto = if (estado.driveDetectado) "Conectado" else "Modo local",
                     estilo = TipografiaPapelCalmo.badge10(
@@ -2465,21 +2546,183 @@ private fun ModalInfoDriveDesktop(
                     ),
                 )
             }
-            TextoCalmo(estado.rutaClases, TipografiaPapelCalmo.subtitulo11(c.ink))
+            TextoCalmo(estado.rutaClases, TipografiaPapelCalmo.subtitulo11(c.ink), maxLines = 2)
             TextoCalmo(
-                texto = "Rol del equipo: ${if (estado.archivar) "Archivador (archivar = true)" else "Lector/Editor (archivar = false)"}",
-                estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                texto = "Rol: ${if (estado.archivar) "Archivador (archivar = true)" else "Lector/Editor (archivar = false)"} · SHA-256 anti-conflicto",
+                estilo = TipografiaPapelCalmo.badge10(c.muted),
             )
             TextoCalmo(
-                texto = "Índice SQLite local (fuera de Drive): $rutaBdLocal",
+                texto = "SQLite local: $rutaBdLocal",
                 estilo = TipografiaPapelCalmo.badge10(c.muted),
+                maxLines = 1,
             )
         }
 
-        TextoCalmo(
-            texto = "Guardado atómico vía staging + verificación SHA-256 activo: nunca se sobreescriben cambios de otro dispositivo.",
-            estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
-        )
+        // 2. Servidor Local Wi-Fi (:8787)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.paperAlt)
+                .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo("SERVIDOR LOCAL WI-FI", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                TextoCalmo(
+                    texto = when {
+                        estado.servidorActivo -> "Escuchando :${estado.puertoServidor}"
+                        estado.errorServidor != null -> "Puerto ocupado"
+                        else -> "Inactivo"
+                    },
+                    estilo = TipografiaPapelCalmo.badge10(
+                        if (estado.servidorActivo) c.verdeOk else c.naranjaCola,
+                        FontWeight.SemiBold,
+                    ),
+                )
+            }
+            val dirTexto = if (estado.ipLocal.isNotBlank()) "${estado.ipLocal}:${estado.puertoServidor}" else "localhost:${estado.puertoServidor}"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo("Dirección: $dirTexto", TipografiaPapelCalmo.subtitulo11(c.ink))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onCopiarDireccion)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    TextoCalmo("Copiar IP", TipografiaPapelCalmo.badge10(c.accent, FontWeight.Medium))
+                }
+            }
+            if (estado.claveServidor.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val claveVisible = if (mostrarClave) estado.claveServidor else "•••••-•••••"
+                    TextoCalmo("Clave: $claveVisible", TipografiaPapelCalmo.subtitulo11(c.ink))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(c.rowHover)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable { mostrarClave = !mostrarClave }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            TextoCalmo(if (mostrarClave) "Ocultar" else "Ver", TipografiaPapelCalmo.badge10(c.muted, FontWeight.Medium))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(c.accentSoft)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onCopiarClave)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            TextoCalmo("Copiar clave", TipografiaPapelCalmo.badge10(c.accent, FontWeight.Medium))
+                        }
+                    }
+                }
+            }
+            if (!estado.servidorActivo && !estado.errorServidor.isNullOrBlank()) {
+                TextoCalmo(
+                    texto = "No se pudo abrir el puerto ${estado.puertoServidor}: ${estado.errorServidor}",
+                    estilo = TipografiaPapelCalmo.badge10(c.naranjaCola),
+                )
+            }
+        }
+
+        // 3. Portapapeles Compartido (Texto + Win+Shift+S)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(c.paperAlt)
+                .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo("PORTAPAPELES COMPARTIDO", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val etqPapel = when {
+                        !estado.portapapelesHabilitado || !papel.activo -> "Desactivado"
+                        papel.pausado -> "En pausa"
+                        else -> "Activo"
+                    }
+                    val colPapel = when {
+                        !estado.portapapelesHabilitado || !papel.activo -> c.muted
+                        papel.pausado -> c.naranjaCola
+                        else -> c.verdeOk
+                    }
+                    TextoCalmo(etqPapel, TipografiaPapelCalmo.badge10(colPapel, FontWeight.SemiBold))
+                    if (papel.activo) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (papel.pausado) c.accent else c.rowHover)
+                                .border(1.dp, if (papel.pausado) c.accent else c.border, CircleShape)
+                                .pointerHoverIcon(PointerIcon.Hand)
+                                .clickable(onClick = onAlternarPausaPortapapeles)
+                                .padding(horizontal = 11.dp, vertical = 4.dp),
+                        ) {
+                            TextoCalmo(
+                                texto = if (papel.pausado) "Reanudar" else "Pausar",
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    if (papel.pausado) Color.White else c.ink,
+                                    FontWeight.Medium,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (papel.nTexto > 0) {
+                val orig = if (papel.origenTexto == "pc") "PC" else "Tableta"
+                TextoCalmo(
+                    texto = "Texto ($orig): ${papel.resumenTexto}",
+                    estilo = TipografiaPapelCalmo.subtitulo11(c.ink),
+                    maxLines = 1,
+                )
+            }
+            if (papel.nImagen > 0) {
+                TextoCalmo(
+                    texto = "Captura Win+Shift+S: PNG ${papel.imagenAnchoPx}×${papel.imagenAltoPx} px · ${papel.imagenKb} KB",
+                    estilo = TipografiaPapelCalmo.subtitulo11(c.ink),
+                    maxLines = 1,
+                )
+            }
+            if (!papel.tieneContenido) {
+                TextoCalmo(
+                    texto = "Copia texto o haz una captura (Win+Shift+S) para compartirla con tu tableta.",
+                    estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                )
+            }
+            TextoCalmo(
+                texto = "100% en memoria (máx. 8 MB), sin archivos en disco. Pausa antes de copiar contraseñas.",
+                estilo = TipografiaPapelCalmo.badge10(c.muted),
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),

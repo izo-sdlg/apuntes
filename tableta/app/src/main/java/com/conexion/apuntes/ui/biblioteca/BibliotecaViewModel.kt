@@ -118,6 +118,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     private var jobConsultaLocal: Job? = null
     private var jobRefrescoRemoto: Job? = null
+    private var jobPreviewsDrive: Job? = null
     private val secuenciaLocal = AtomicLong(0L)
     private val secuenciaRemoto = AtomicLong(0L)
 
@@ -139,6 +140,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         Envio.quitarObservadorCola(observadorCola)
         jobConsultaLocal?.cancel()
         jobRefrescoRemoto?.cancel()
+        jobPreviewsDrive?.cancel()
         super.onCleared()
     }
 
@@ -204,6 +206,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 if (notasDrive != null) {
                     cacheNotasDrive = notasDrive
                     publicarEstadoLocalConCaches()
+                    lanzarDescargaPreviewsDrive(notasDrive)
                 }
 
                 // 2b. Servidor local PC (:8787) solo si hay alguna PC configurada
@@ -616,6 +619,29 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    /** Descarga y cachea en segundo plano las miniaturas reales de las tarjetas `En Drive`. */
+    private fun lanzarDescargaPreviewsDrive(notasDrive: List<NotaRemotaPc>) {
+        val pendientes = notasDrive.filter { repositorio.rutaPreviewDriveCacheada(it).isBlank() }
+        if (pendientes.isEmpty()) return
+        jobPreviewsDrive?.cancel()
+        jobPreviewsDrive = viewModelScope.launch(Dispatchers.IO) {
+            var nuevas = 0
+            for (nota in pendientes) {
+                if (!isActive) return@launch
+                val ruta = repositorio.asegurarPreviewDrive(nota)
+                if (!ruta.isNullOrBlank()) {
+                    nuevas++
+                    if (nuevas % 2 == 0) {
+                        publicarEstadoLocalConCaches()
+                    }
+                }
+            }
+            if (isActive && nuevas > 0) {
+                publicarEstadoLocalConCaches()
+            }
+        }
+    }
+
     private fun lanzarConsultaLocal(inmediata: Boolean) {
         val miSeq = secuenciaLocal.incrementAndGet()
         jobConsultaLocal?.cancel()
@@ -860,7 +886,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             miniatura = miniatura,
             actualizado = n.fecha.take(10),
             modificadoMs = 0L,
-            rutaPreview = "",
+            rutaPreview = if (esDrive) repositorio.rutaPreviewDriveCacheada(n) else "",
             esRemoto = true,
             notaRemota = n,
         )

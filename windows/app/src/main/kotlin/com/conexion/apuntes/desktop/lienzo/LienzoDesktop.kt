@@ -20,6 +20,7 @@ import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.PathEffect
 import org.jetbrains.skia.RRect
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -395,7 +396,8 @@ fun LienzoDesktop(
                                 (marco.leftPt + tRightPt) * pxPorPt + camara.offsetXPx,
                                 (marco.topPt + tBottomPt) * pxPorPt + camara.offsetYPx,
                             )
-                            skia.drawImageRect(tileImg, dst)
+                            val srcTile = Rect.makeWH(tileImg.width.toFloat(), tileImg.height.toFloat())
+                            skia.drawImageRect(tileImg, srcTile, dst, SamplingMode.LINEAR, null, true)
                         } else {
                             // Solicitar tesela en background y renderizar al vuelo (cero parpadeo en Undo/Redo/Zoom)
                             cacheTeselas.solicitarAsync(
@@ -418,7 +420,7 @@ fun LienzoDesktop(
                                     (tRightPt / pagina.width) * previewPdfRapido.width,
                                     (tBottomPt / pagina.height) * previewPdfRapido.height,
                                 )
-                                skia.drawImageRect(previewPdfRapido, src, dst)
+                                skia.drawImageRect(previewPdfRapido, src, dst, SamplingMode.LINEAR, null, true)
                             }
                             skia.save()
                             skia.translate(pLeftPx, pTopPx)

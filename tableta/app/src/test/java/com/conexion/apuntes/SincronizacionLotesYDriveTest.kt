@@ -247,10 +247,16 @@ class SincronizacionLotesYDriveTest {
     @Test
     fun driveListarApuntesClasesYDescargarEmparejaXoppPdfBgSinDuplicados() {
         val contenidoXopp = "binario-xopp-pc-v1".toByteArray(StandardCharsets.UTF_8)
+        val contenidoThumb = "png-miniatura-drive".toByteArray(StandardCharsets.UTF_8)
         val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/thumbs/") { ex ->
+            ex.sendResponseHeaders(200, contenidoThumb.size.toLong())
+            ex.responseBody.use { it.write(contenidoThumb) }
+        }
         srv.createContext("/drive/v3/files") { ex ->
             val path = ex.requestURI.path
             val query = URLDecoder.decode(ex.requestURI.rawQuery.orEmpty(), "UTF-8")
+            val thumbBase = "http://127.0.0.1:${srv.address.port}/thumbs"
 
             if (path.endsWith("/file_xopp_1") && query.contains("alt=media")) {
                 ex.sendResponseHeaders(200, contenidoXopp.size.toLong())
@@ -272,12 +278,12 @@ class SincronizacionLotesYDriveTest {
                 query.contains("'dir_calc' in parents") ->
                     """{"files":[
                         {"id":"dir_calc_mes","name":"2026-12","mimeType":"application/vnd.google-apps.folder","parents":["dir_calc"]},
-                        {"id":"file_pdf_suelto","name":"Guia04.pdf","mimeType":"application/pdf","size":"4096","modifiedTime":"2026-12-28T10:00:00Z","md5Checksum":"md5pdf1","parents":["dir_arqui"]}
+                        {"id":"file_pdf_suelto","name":"Guia04.pdf","mimeType":"application/pdf","size":"4096","modifiedTime":"2026-12-28T10:00:00Z","md5Checksum":"md5pdf1","parents":["dir_arqui"],"thumbnailLink":"$thumbBase/guia04=s220"}
                     ]}"""
                 query.contains("'dir_calc_mes' in parents") ->
                     """{"files":[
                         {"id":"file_xopp_1","name":"Integrales.xopp","mimeType":"application/x-xopp","size":"8192","modifiedTime":"2026-12-29T12:00:00Z","md5Checksum":"md5xopp1","parents":["dir_calc_mes"],"appProperties":{"doc_id":"doc_pc_01"}},
-                        {"id":"file_pdf_1","name":"Integrales.pdf","mimeType":"application/pdf","size":"12000","modifiedTime":"2026-12-29T12:00:05Z","md5Checksum":"md5pdfpair","parents":["dir_calc_mes"]},
+                        {"id":"file_pdf_1","name":"Integrales.pdf","mimeType":"application/pdf","size":"12000","modifiedTime":"2026-12-29T12:00:05Z","md5Checksum":"md5pdfpair","parents":["dir_calc_mes"],"thumbnailLink":"$thumbBase/integrales=s220"},
                         {"id":"file_bg_1","name":"Integrales.xopp.bg.pdf","mimeType":"application/pdf","size":"24000","modifiedTime":"2026-12-29T12:00:00Z","md5Checksum":"md5bg1","parents":["dir_calc_mes"]},
                         {"id":"file_meta_1","name":"Integrales.xopp.conexion.json","mimeType":"application/json","size":"200","modifiedTime":"2026-12-29T12:00:00Z","parents":["dir_calc_mes"]}
                     ]}"""
@@ -304,17 +310,23 @@ class SincronizacionLotesYDriveTest {
             assertEquals("file_pdf_1", primero.pdfFileId)
             assertEquals("doc_pc_01", primero.docId)
             assertEquals("Clases/Cálculo II/2026-12/Integrales.xopp", primero.rutaRelativa)
+            assertTrue(primero.thumbnailLink.endsWith("/integrales=s220"))
 
             val segundo = listados[1]
             assertEquals("Guia04", segundo.titulo)
             assertEquals("pdf", segundo.tipo)
             assertEquals("Arquitectura de Computadores", segundo.materia)
+            assertTrue(segundo.thumbnailLink.endsWith("/guia04=s220"))
 
-            // Probar descarga atómica del .xopp
+            // Probar descarga atómica del .xopp y de miniatura oficial de Drive
             val destino = File(carpetaTemp.root, "Integrales_descargado.xopp")
             Drive.descargarArchivoConToken("tok-lectura", primero.fileId, destino)
             assertTrue(destino.isFile)
             assertEquals("binario-xopp-pc-v1", destino.readText(Charsets.UTF_8))
+
+            val thumbDestino = File(carpetaTemp.root, "guia04_thumb.png")
+            assertTrue(Drive.descargarThumbnailConToken("tok-lectura", segundo.thumbnailLink, thumbDestino))
+            assertEquals("png-miniatura-drive", thumbDestino.readText(Charsets.UTF_8))
         } finally {
             srv.stop(0)
         }

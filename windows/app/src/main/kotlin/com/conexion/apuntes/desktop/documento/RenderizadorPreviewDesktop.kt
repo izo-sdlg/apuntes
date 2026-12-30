@@ -8,6 +8,7 @@ import com.conexion.apuntes.documento.RectanguloPt
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import java.io.File
 import kotlin.math.max
@@ -62,7 +63,8 @@ object RenderizadorPreviewDesktop {
                     )
                     if (imgPdf != null) {
                         try {
-                            canvas.drawImageRect(imgPdf, Rect.makeLTRB(0f, 0f, wPx.toFloat(), hPx.toFloat()))
+                            val srcPdf = Rect.makeWH(imgPdf.width.toFloat(), imgPdf.height.toFloat())
+                            canvas.drawImageRect(imgPdf, srcPdf, Rect.makeLTRB(0f, 0f, wPx.toFloat(), hPx.toFloat()), SamplingMode.MITCHELL, null, true)
                             pdfPintado = true
                         } finally {
                             imgPdf.close()

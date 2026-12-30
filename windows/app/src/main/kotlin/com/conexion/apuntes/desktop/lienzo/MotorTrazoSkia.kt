@@ -17,6 +17,7 @@ import org.jetbrains.skia.PaintStrokeJoin
 import org.jetbrains.skia.Path
 import org.jetbrains.skia.PathEffect
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Typeface
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -569,7 +570,8 @@ object MotorTrazoSkia {
         val skImg = obtenerImagenCacheada(imagen.id, imagen.pngBytes) ?: return
         val dst = Rect.makeLTRB(imagen.left, imagen.top, imagen.right, imagen.bottom)
         if (dst.width <= 0f || dst.height <= 0f) return
-        canvas.drawImageRect(skImg, dst)
+        val src = Rect.makeWH(skImg.width.toFloat(), skImg.height.toFloat())
+        canvas.drawImageRect(skImg, src, dst, SamplingMode.MITCHELL, null, true)
     }
 
     private fun dibujarTexImage(canvas: Canvas, tex: ElementoPagina.TexImage) {
@@ -577,7 +579,8 @@ object MotorTrazoSkia {
         val skImg = obtenerImagenCacheada(tex.id, tex.previewBytes) ?: return
         val dst = Rect.makeLTRB(tex.left, tex.top, tex.right, tex.bottom)
         if (dst.width <= 0f || dst.height <= 0f) return
-        canvas.drawImageRect(skImg, dst)
+        val src = Rect.makeWH(skImg.width.toFloat(), skImg.height.toFloat())
+        canvas.drawImageRect(skImg, src, dst, SamplingMode.MITCHELL, null, true)
     }
 
     private fun dibujarTexto(canvas: Canvas, texto: ElementoPagina.Texto, recolorearOscura: Boolean) {

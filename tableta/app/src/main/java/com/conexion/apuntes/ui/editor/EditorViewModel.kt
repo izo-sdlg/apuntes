@@ -1699,7 +1699,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         const val PREF_AUTO_AGREGAR_PAGINA_FINAL = "editor_auto_agregar_pagina_final"
         const val UMBRAL_AUTO_PAGINA_FINAL = 0.70f
-        private const val MAX_LADO_IMAGEN_PX = 2048
+        private const val MAX_LADO_IMAGEN_PX = 2400
         private const val UMBRAL_COMPACTACION_SESION_LARGA = 200
         private const val INACTIVIDAD_COMPACTACION_MS = 3_500L
 
@@ -1738,11 +1738,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (optsBounds.outWidth <= 0 || optsBounds.outHeight <= 0) return null
 
                 var sample = 1
-                var maxDim = max(optsBounds.outWidth, optsBounds.outHeight)
-                while (maxDim / sample > MAX_LADO_IMAGEN_PX) {
+                val maxDim = max(optsBounds.outWidth, optsBounds.outHeight)
+                // Solo submuestrear si sigue quedando >= MAX_LADO_IMAGEN_PX (nunca partir a la mitad
+                // imágenes de 2401–4799 px antes del reescalado suave filtrado).
+                while (maxDim / (sample * 2) >= MAX_LADO_IMAGEN_PX) {
                     sample *= 2
                 }
-                val optsDecode = BitmapFactory.Options().apply { inSampleSize = sample }
+                val optsDecode = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inScaled = false
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
                 var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsDecode) }
                     ?: return null
 

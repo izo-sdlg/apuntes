@@ -68,6 +68,7 @@ data class NotaRemotaPc(
     val driveBgPdfFileId: String = "",
     val drivePdfFileId: String = "",
     val docIdRemoto: String = "",
+    val driveThumbnailLink: String = "",
 )
 
 data class ResultadoRemotoPc(
@@ -101,6 +102,9 @@ class RepositorioApuntes(private val context: Context) {
 
     private val carpetaCacheRemoto: File
         get() = File(app.filesDir, "cache_remoto").apply { mkdirs() }
+
+    private val carpetaCachePreviewsDrive: File
+        get() = File(app.filesDir, "cache_previews_drive").apply { mkdirs() }
 
     // --- Consultas locales ---
 
@@ -908,6 +912,7 @@ class RepositorioApuntes(private val context: Context) {
                     driveBgPdfFileId = a.bgPdfFileId,
                     drivePdfFileId = a.pdfFileId,
                     docIdRemoto = a.docId,
+                    driveThumbnailLink = a.thumbnailLink,
                 )
             }
             try {
@@ -920,6 +925,106 @@ class RepositorioApuntes(private val context: Context) {
                 android.util.Log.w("ApuntesDrive", "Error listando Apuntes/Clases: ${e.message}")
             } catch (_: Throwable) {
             }
+            null
+        }
+    }
+
+    /** Devuelve la ruta de miniatura cacheada localmente para una nota de Drive, o `""` si aún no existe. */
+    fun rutaPreviewDriveCacheada(nota: NotaRemotaPc): String {
+        if (nota.origen != OrigenNotaRemota.GOOGLE_DRIVE || nota.driveFileId.isBlank()) return ""
+        val f = archivoPreviewDrive(nota)
+        return if (f.isFile && f.length() > 0L) f.absolutePath else ""
+    }
+
+    /**
+     * Garantiza una miniatura real local (PNG/JPEG) para una nota de Google Drive:
+     * - Si Google Drive expone `thumbnailLink` (PDFs, imágenes o `.xopp` con `.pdf` emparejado),
+     *   descarga la miniatura oficial (`=s480`, ~15–25 KB).
+     * - Si es `.xopp` sin `thumbnailLink` (y pesa <= 8 MB), descarga temporalmente el `.xopp`
+     *   y extrae su `<preview>` PNG embebido (o renderiza la página 1 con [RenderizadorPreview]).
+     */
+    fun asegurarPreviewDrive(nota: NotaRemotaPc): String? {
+        if (nota.origen != OrigenNotaRemota.GOOGLE_DRIVE || nota.driveFileId.isBlank()) return null
+        val destino = archivoPreviewDrive(nota)
+        if (destino.isFile && destino.length() > 0L) return destino.absolutePath
+
+        // 1. Miniatura oficial de Google Drive (rápida y ligera para PDF, imagen o .xopp+.pdf)
+        if (nota.driveThumbnailLink.isNotBlank()) {
+            if (Drive.descargarThumbnail(app, nota.driveThumbnailLink, destino)) {
+                return destino.absolutePath
+            }
+        }
+
+        // 2. Cuaderno .xopp puro sin thumbnailLink: extraer <preview> PNG del .xopp (<= 8 MB)
+        if (nota.tipo.equals("xopp", ignoreCase = true) && nota.kb <= 8 * 1024) {
+            val tempXopp = File(carpetaCacheRemoto, "prev_${nota.driveFileId.take(16)}.xopp")
+            try {
+                Drive.descargarArchivo(app, nota.driveFileId, tempXopp)
+                if (!tempXopp.isFile || tempXopp.length() == 0L) return null
+                val previewDirecto = extraerPreviewPngDeXopp(tempXopp)
+                val bytesPng = if (previewDirecto != null && previewDirecto.isNotEmpty()) {
+                    previewDirecto
+                } else {
+                    val doc = CodecXopp.leerArchivo(
+                        archivo = tempXopp,
+                        docId = nota.docIdRemoto.ifBlank { nota.driveFileId },
+                        tituloPorDefecto = nota.titulo,
+                        materiaCorta = nota.materia,
+                    )
+                    doc.previewPng ?: RenderizadorPreview.renderizarDocumentoPng(doc, tempXopp, null)
+                }
+                if (bytesPng != null && bytesPng.isNotEmpty()) {
+                    val tmpOut = File(destino.parentFile, "${destino.name}.part")
+                    FileOutputStream(tmpOut).use { it.write(bytesPng) }
+                    if (destino.exists()) destino.delete()
+                    if (!tmpOut.renameTo(destino)) {
+                        tmpOut.copyTo(destino, overwrite = true)
+                        tmpOut.delete()
+                    }
+                    if (destino.isFile && destino.length() > 0L) {
+                        return destino.absolutePath
+                    }
+                }
+            } catch (_: Throwable) {
+                // Sin miniatura disponible: conservar respaldo vectorial sin fallar.
+            } finally {
+                tempXopp.delete()
+            }
+        }
+        return null
+    }
+
+    private fun archivoPreviewDrive(nota: NotaRemotaPc): File {
+        val idLimpio = nota.driveFileId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val verBase = nota.huella.ifBlank { nota.fecha }.replace(Regex("[^a-zA-Z0-9_-]"), "").take(20)
+        return File(carpetaCachePreviewsDrive, "${idLimpio}_${verBase.ifBlank { "v1" }}.png")
+    }
+
+    private fun extraerPreviewPngDeXopp(archivoXopp: File): ByteArray? {
+        return try {
+            val textoInicio = java.util.zip.GZIPInputStream(FileInputStream(archivoXopp)).use { gz ->
+                val buf = ByteArray(256 * 1024)
+                val baos = ByteArrayOutputStream()
+                var total = 0
+                while (total < 1024 * 1024) {
+                    val n = gz.read(buf, 0, min(buf.size, 1024 * 1024 - total))
+                    if (n <= 0) break
+                    baos.write(buf, 0, n)
+                    total += n
+                    val parcial = baos.toString("UTF-8")
+                    if (parcial.contains("</preview>") || parcial.contains("<page ")) {
+                        return@use parcial
+                    }
+                }
+                baos.toString("UTF-8")
+            }
+            val ini = textoInicio.indexOf("<preview>")
+            if (ini < 0) return null
+            val fin = textoInicio.indexOf("</preview>", ini + 9)
+            if (fin < 0) return null
+            val b64 = textoInicio.substring(ini + 9, fin).trim()
+            if (b64.isEmpty()) null else android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        } catch (_: Throwable) {
             null
         }
     }

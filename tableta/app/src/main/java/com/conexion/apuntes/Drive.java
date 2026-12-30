@@ -753,6 +753,7 @@ public final class Drive {
         public final String docId;
         public final String bgPdfFileId;
         public final String pdfFileId;
+        public final String thumbnailLink;
 
         public ArchivoRemotoDrive(
                 String fileId,
@@ -766,7 +767,8 @@ public final class Drive {
                 String md5,
                 String docId,
                 String bgPdfFileId,
-                String pdfFileId
+                String pdfFileId,
+                String thumbnailLink
         ) {
             this.fileId = fileId;
             this.nombre = nombre;
@@ -780,6 +782,7 @@ public final class Drive {
             this.docId = docId;
             this.bgPdfFileId = bgPdfFileId;
             this.pdfFileId = pdfFileId;
+            this.thumbnailLink = thumbnailLink == null ? "" : thumbnailLink;
         }
     }
 
@@ -792,6 +795,7 @@ public final class Drive {
         final String md5Checksum;
         final List<String> parents;
         final String docId;
+        final String thumbnailLink;
 
         EntradaCrudaDrive(
                 String id,
@@ -801,7 +805,8 @@ public final class Drive {
                 String modifiedTime,
                 String md5Checksum,
                 List<String> parents,
-                String docId
+                String docId,
+                String thumbnailLink
         ) {
             this.id = id;
             this.name = name;
@@ -811,6 +816,7 @@ public final class Drive {
             this.md5Checksum = md5Checksum;
             this.parents = parents;
             this.docId = docId;
+            this.thumbnailLink = thumbnailLink == null ? "" : thumbnailLink;
         }
 
         boolean esCarpeta() {
@@ -939,6 +945,102 @@ public final class Drive {
         descargarArchivoConToken(token(c), fileId, destino);
     }
 
+    /**
+     * Descarga la miniatura oficial (`thumbnailLink`) generada por Google Drive (mejorando tamaño
+     * `=s220` → `=s480` para tarjetas nítidas 3:2) y la guarda atómicamente en [destino].
+     */
+    public static boolean descargarThumbnail(Context c, String thumbnailLink, File destino) {
+        if (thumbnailLink == null || thumbnailLink.trim().isEmpty()) {
+            return false;
+        }
+        String bearer = "";
+        try {
+            bearer = token(c);
+        } catch (IOException ignorada) {
+            // Intentar descarga directa si la URL ya viene firmada por Google.
+        }
+        return descargarThumbnailConToken(bearer, thumbnailLink, destino);
+    }
+
+    static boolean descargarThumbnailConToken(String bearerToken, String thumbnailLink, File destino) {
+        if (thumbnailLink == null || thumbnailLink.trim().isEmpty()) {
+            return false;
+        }
+        String urlMejorada = thumbnailLink.trim().replaceAll("=s\\d+$", "=s480");
+        if (descargarUrlBinaria(urlMejorada, bearerToken, destino)) {
+            return true;
+        }
+        if (bearerToken != null && !bearerToken.isEmpty()) {
+            if (descargarUrlBinaria(urlMejorada, "", destino)) {
+                return true;
+            }
+        }
+        if (!urlMejorada.equals(thumbnailLink.trim())) {
+            return descargarUrlBinaria(thumbnailLink.trim(), bearerToken, destino)
+                    || descargarUrlBinaria(thumbnailLink.trim(), "", destino);
+        }
+        return false;
+    }
+
+    private static boolean descargarUrlBinaria(String url, String bearerToken, File destino) {
+        File padre = destino.getParentFile();
+        if (padre != null) {
+            padre.mkdirs();
+        }
+        File temporal = new File(padre, destino.getName() + ".part");
+        HttpURLConnection con = null;
+        try {
+            con = (HttpURLConnection) new URL(url).openConnection();
+            con.setRequestMethod("GET");
+            con.setConnectTimeout(8_000);
+            con.setReadTimeout(15_000);
+            con.setInstanceFollowRedirects(true);
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                con.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
+            int codigo = con.getResponseCode();
+            if (codigo < 200 || codigo >= 300) {
+                return false;
+            }
+            long total = 0L;
+            try (InputStream in = con.getInputStream();
+                 OutputStream out = new FileOutputStream(temporal)) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    total += n;
+                }
+            }
+            if (total <= 0L) {
+                temporal.delete();
+                return false;
+            }
+            if (destino.exists()) {
+                destino.delete();
+            }
+            if (!temporal.renameTo(destino)) {
+                try (InputStream in = new FileInputStream(temporal);
+                     OutputStream out = new FileOutputStream(destino)) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                temporal.delete();
+            }
+            return destino.isFile() && destino.length() > 0L;
+        } catch (IOException ignorada) {
+            temporal.delete();
+            return false;
+        } finally {
+            if (con != null) {
+                con.disconnect();
+            }
+        }
+    }
+
     static void descargarArchivoConToken(String bearerToken, String fileId, File destino)
             throws IOException {
         if (fileId == null || fileId.trim().isEmpty()) {
@@ -1040,7 +1142,7 @@ public final class Drive {
             String bearerToken, String consulta) throws IOException {
         List<EntradaCrudaDrive> resultado = new ArrayList<>();
         String pageToken = "";
-        String fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,parents,appProperties)";
+        String fields = "nextPageToken,files(id,name,mimeType,size,modifiedTime,md5Checksum,parents,appProperties,thumbnailLink)";
         int paginas = 0;
         do {
             StringBuilder url = new StringBuilder(ARCHIVOS)
@@ -1081,7 +1183,8 @@ public final class Drive {
                         f.optString("modifiedTime", ""),
                         f.optString("md5Checksum", ""),
                         parents,
-                        docId));
+                        docId,
+                        f.optString("thumbnailLink", "")));
             }
             pageToken = obj.optString("nextPageToken", "");
             paginas++;
@@ -1201,6 +1304,9 @@ public final class Drive {
                     : (g.pdf != null ? g.pdf.docId : "");
             String bgId = g.bgpdf != null ? g.bgpdf.id : "";
             String pdfId = g.pdf != null ? g.pdf.id : "";
+            String thumbLink = !principal.thumbnailLink.isEmpty()
+                    ? principal.thumbnailLink
+                    : (g.pdf != null ? g.pdf.thumbnailLink : "");
             salida.add(new ArchivoRemotoDrive(
                     principal.id,
                     principal.name,
@@ -1213,7 +1319,8 @@ public final class Drive {
                     principal.md5Checksum,
                     docId,
                     bgId,
-                    pdfId));
+                    pdfId,
+                    thumbLink));
         }
 
         salida.sort((a, b) -> b.modificadoIso.compareTo(a.modificadoIso));

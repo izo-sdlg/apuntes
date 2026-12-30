@@ -46,14 +46,6 @@ internal object WinInkNativo {
         indiceFiltroInicial: Int,
         modoTemaDialogo: Int,
     ): String?
-
-    external fun iniciarMonitorPortapapeles(): Boolean
-    external fun detenerMonitorPortapapeles()
-    external fun obtenerSecuenciaPortapapeles(): Int
-    external fun esperarCambioPortapapeles(secuenciaConocida: Int, timeoutMs: Int): Int
-    external fun leerTextoPortapapeles(maxCaracteres: Int): String?
-    external fun escribirTextoPortapapeles(texto: String): Boolean
-    external fun leerImagenCrudaPortapapeles(maxBytesCrudos: Int): ByteArray?
 }
 
 /**
@@ -445,79 +437,6 @@ class PuenteWinInk(
                 modoTemaDialogo = modoTema,
             )
             ruta?.takeIf { it.isNotBlank() }?.let { File(it) }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    // --- Portapapeles nativo Win32 (`WM_CLIPBOARDUPDATE` + `CF_UNICODETEXT` + `CF_DIB` / `PNG`) ---
-
-    fun iniciarMonitorPortapapeles(): Boolean {
-        if (!disponible) return false
-        return try {
-            WinInkNativo.iniciarMonitorPortapapeles()
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    fun detenerMonitorPortapapeles() {
-        if (!disponible) return
-        try {
-            WinInkNativo.detenerMonitorPortapapeles()
-        } catch (_: Throwable) {
-        }
-    }
-
-    fun obtenerSecuenciaPortapapeles(): Int {
-        if (!disponible) return 0
-        return try {
-            WinInkNativo.obtenerSecuenciaPortapapeles()
-        } catch (_: Throwable) {
-            0
-        }
-    }
-
-    fun esperarCambioPortapapeles(secuenciaConocida: Int, timeoutMs: Int): Int {
-        if (!disponible) {
-            if (timeoutMs > 0) {
-                try {
-                    Thread.sleep(timeoutMs.toLong())
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            }
-            return secuenciaConocida
-        }
-        return try {
-            WinInkNativo.esperarCambioPortapapeles(secuenciaConocida, timeoutMs)
-        } catch (_: Throwable) {
-            secuenciaConocida
-        }
-    }
-
-    fun leerTextoPortapapeles(maxCaracteres: Int = 524_288): String? {
-        if (!disponible) return null
-        return try {
-            WinInkNativo.leerTextoPortapapeles(maxCaracteres)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    fun escribirTextoPortapapeles(texto: String): Boolean {
-        if (!disponible) return false
-        return try {
-            WinInkNativo.escribirTextoPortapapeles(texto)
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    fun leerImagenCrudaPortapapeles(maxBytesCrudos: Int = 64 * 1024 * 1024): ByteArray? {
-        if (!disponible) return null
-        return try {
-            WinInkNativo.leerImagenCrudaPortapapeles(maxBytesCrudos)
         } catch (_: Throwable) {
             null
         }

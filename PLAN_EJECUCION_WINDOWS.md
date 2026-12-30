@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (Honor Pad 9 contra el servidor embebido `:8787` de Windows: subir `.xopp + .pdf`, actualizar 2 veces sin duplicados, buscar notas desde Android y probar portapapeles bidireccional).
-- **Último hito completado:** `W5.3` — Archivador de Bandejas `ArchivadorBandejas.kt` (`Entrada/` y `Apuntes-tableta/`, regla `archivar = true/false`, reemplazo en sitio por `doc_id` con 0 duplicados y protección de filas unificadas `.xopp` + `.pdf` en `VigilanteDrive`; `50/50` tests JVM en verde; archivos: `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/ArchivadorBandejas.kt`, `windows/app/src/test/kotlin/com/conexion/apuntes/desktop/datos/ArchivadorBandejasTest.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/BaseDatosDesktop.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/datos/VigilanteDrive.kt`, `windows/app/src/main/kotlin/com/conexion/apuntes/desktop/biblioteca/BibliotecaDesktopViewModel.kt`).
+- **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (sincronización Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red, actualizar 2 veces sin duplicados).
+- **Último hito completado:** `W5.A1` — Retirado el portapapeles compartido de Apuntes Windows (`PortapapelesWindows.kt` y `WM_CLIPBOARDUPDATE`/`CF_DIB` eliminados, `/api/portapapeles*` responde `404` retrocompatible, tarjeta/modal `PC + Drive` enfocado 100% en sincronización Drive `Clases/` + `Apuntes-tableta/` + `:8787` opcional; `46/46` tests JVM en verde; `Apuntes.exe` en PC Escritorio actualizado).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-30` (`W5.3` completada y verificada con `50/50` tests JVM en verde → siguiente ID: `W5.4`).
+- **Última actualización:** `2026-12-30` (`W5.A1` completada: portapapeles compartido retirado, enfoque 100% en sincronización, `46/46` tests JVM en verde → siguiente ID: `W5.4`).
 
 ---
 
@@ -111,7 +111,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python) | 3 / 4 (75%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 1 / 1 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
 | **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
@@ -491,11 +491,16 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué probar:** Apuntar la Honor Pad 9 actual al nuevo servidor embebido de la app Windows (sin cambiar nada en Android): subir cuaderno `.xopp + .pdf`, actualizarlo 2 veces sin duplicados, buscar notas desde Android y probar portapapeles bidireccional.
 
 ### Modificaciones Adicionales del Usuario (Fase W5)
-> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W5.A1`, etc.)*
+- [x] **W5.A1 — Retirar el portapapeles compartido de Apuntes Windows y enfocar Fase W5 exclusivamente en sincronización (Google Drive + Archivador `Apuntes-tableta/`/`Entrada/` + `:8787` opcional)**
+  - **Archivos a modificar/eliminar:** eliminar `PortapapelesWindows.kt` y `PortapapelesWindowsTest.kt`; limpiar `windows/native/apuntes_winink.cpp` (y recompilar `apuntes_winink.dll`), `PuenteWinInk.kt`, `ServidorLocalDesktop.kt`, `ServidorLocalDesktopTest.kt`, `BibliotecaDesktopViewModel.kt`, `PantallaBibliotecaDesktop.kt`, `MainDesktop.kt`.
+  - **Qué hacer:**
+    - Retirar el monitor `WM_CLIPBOARDUPDATE`/`CF_DIB` y toda UI de portapapeles compartido (manteniendo el pegado local `Ctrl+V` de imágenes dentro del Editor).
+    - Mantener `/api/portapapeles` y `/api/portapapeles/imagen` devolviendo `404` limpio (100% retrocompatible con Android y `visor.html` cuando el portapapeles está desactivado).
+    - Dejar la tarjeta y el modal **`PC + Drive`** enfocados en sincronización Google Drive (`Clases/` + buzón `Apuntes-tableta/` con `ArchivadorBandejas`, sin requerir misma red) + servidor local `:8787` opcional cuando compartan red.
 
 ### Puerta de Salida — Gate Fase W5 (100% Obligatorio)
-- [ ] `GW5.1` App Android actual se conecta, sube, busca y sincroniza contra `ServidorLocalDesktop` sin errores ni duplicados.
-- [ ] `GW5.2` Portapapeles compartido bidireccional (texto + capturas `Win+Shift+S`) verificado.
+- [ ] `GW5.1` App Android actual se conecta/sincroniza (vía Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red) sin errores ni duplicados.
+- [ ] `GW5.2` Portapapeles compartido retirado limpiamente en Windows (`/api/portapapeles*` responde `404`, sin monitor ni UI de portapapeles; actualizado por `W5.A1`).
 - [ ] `GW5.3` Regla de archivador único (`archivar = true` en PC, `false` en IdeaPad 5) validada.
 - [ ] 🔒 **CIERRE OFICIAL FASE W5 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W5 → `✅ COMPLETADA (100%)` y Fase W6 → `🟡 EN PROGRESO`).*
 

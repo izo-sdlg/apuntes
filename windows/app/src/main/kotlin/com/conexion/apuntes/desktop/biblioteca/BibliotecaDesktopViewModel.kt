@@ -14,9 +14,6 @@ import com.conexion.apuntes.desktop.datos.NotaIndexada
 import com.conexion.apuntes.desktop.datos.VigilanteDrive
 import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.desktop.documento.RenderizadorPreviewDesktop
-import com.conexion.apuntes.desktop.entrada.PuenteWinInk
-import com.conexion.apuntes.desktop.red.EstadoPortapapelesUi
-import com.conexion.apuntes.desktop.red.PortapapelesWindows
 import com.conexion.apuntes.desktop.red.ServidorLocalDesktop
 import com.conexion.apuntes.desktop.tema.ColoresMaterias
 import com.conexion.apuntes.documento.CodecXopp
@@ -101,14 +98,13 @@ data class EstadoBibliotecaDesktopUi(
     val driveDetectado: Boolean = false,
     val rutaRaiz: String = "",
     val rutaClases: String = "",
+    val rutaBuzonTableta: String? = null,
     val archivar: Boolean = true,
     val puertoServidor: Int = 8787,
     val servidorActivo: Boolean = false,
     val ipLocal: String = "",
     val claveServidor: String = "",
     val errorServidor: String? = null,
-    val portapapelesHabilitado: Boolean = true,
-    val portapapelesEstado: EstadoPortapapelesUi = EstadoPortapapelesUi(),
     val escaneando: Boolean = false,
     val totalNotas: Int = 0,
     val mensajeEstado: String? = null,
@@ -134,7 +130,6 @@ class BibliotecaDesktopViewModel(
     debounceDriveMs: Long = VigilanteDrive.DEBOUNCE_DEFECTO_MS,
     intervaloReconciliacionDriveMs: Long = 3_500L,
     iniciarVigilanteAlCrear: Boolean = true,
-    puenteWinInk: PuenteWinInk? = null,
     iniciarServiciosRedAlCrear: Boolean = false,
     private val onArchivoRemotoActualizado: (File, String) -> Unit = { _, _ -> },
 ) : Closeable {
@@ -150,8 +145,6 @@ class BibliotecaDesktopViewModel(
     val baseDatos: BaseDatosDesktop
     val vigilanteDrive: VigilanteDrive
     val archivadorBandejas: ArchivadorBandejas
-    var portapapelesWindows: PortapapelesWindows? = null
-        private set
     var servidorLocal: ServidorLocalDesktop? = null
         private set
 
@@ -198,19 +191,9 @@ class BibliotecaDesktopViewModel(
             if (config.archivar) {
                 archivadorBandejas.iniciar()
             }
-            if (config.portapapelesActivo && puenteWinInk != null) {
-                val papel = PortapapelesWindows(
-                    puenteWinInk = puenteWinInk,
-                    limiteBytesTexto = config.portapapelesLimiteKb * 1024,
-                    onCambioEstado = { actualizarEstadoRedUi() },
-                )
-                papel.iniciar()
-                portapapelesWindows = papel
-            }
             val srv = ServidorLocalDesktop(
                 proveedorConfig = { config },
                 baseDatos = baseDatos,
-                portapapeles = portapapelesWindows,
                 puertoSolicitado = config.puerto,
                 onArchivoSubido = {
                     archivadorBandejas.solicitarArchivadoPronto()
@@ -227,14 +210,13 @@ class BibliotecaDesktopViewModel(
                 driveDetectado = config.driveDetectado,
                 rutaRaiz = config.raiz.absolutePath,
                 rutaClases = config.apuntes.absolutePath,
+                rutaBuzonTableta = config.buzonTableta?.takeIf { d -> d.isDirectory }?.absolutePath,
                 archivar = config.archivar,
                 puertoServidor = if (srvActual != null && srvActual.puertoActivo > 0) srvActual.puertoActivo else config.puerto,
                 servidorActivo = srvActual?.activo == true,
                 ipLocal = ip,
                 claveServidor = config.clave,
                 errorServidor = srvActual?.ultimoErrorInicio,
-                portapapelesHabilitado = config.portapapelesActivo,
-                portapapelesEstado = portapapelesWindows?.estado?.value ?: EstadoPortapapelesUi(),
                 escaneando = iniciarVigilanteAlCrear,
             )
         }
@@ -247,55 +229,24 @@ class BibliotecaDesktopViewModel(
         }
     }
 
-    private fun actualizarEstadoRedUi() {
-        val srv = servidorLocal
-        val estPapel = portapapelesWindows?.estado?.value ?: EstadoPortapapelesUi()
-        _ui.update {
-            it.copy(
-                servidorActivo = srv?.activo == true,
-                puertoServidor = if (srv != null && srv.puertoActivo > 0) srv.puertoActivo else config.puerto,
-                errorServidor = srv?.ultimoErrorInicio,
-                portapapelesEstado = estPapel,
-            )
-        }
-    }
-
-    /** Alterna pausa/reanudación del portapapeles compartido (seguro antes de copiar contraseñas). */
-    fun alternarPausaPortapapeles() {
-        val papel = portapapelesWindows ?: return
-        val quedoActivo = papel.alternarPausa()
-        actualizarEstadoRedUi()
-        _ui.update {
-            it.copy(
-                mensajeEstado = if (quedoActivo) {
-                    "Portapapeles compartido reanudado"
-                } else {
-                    "Portapapeles en pausa (las copias no saldrán por Wi-Fi)"
-                },
-            )
-        }
-    }
-
-    /** Copia la dirección `ip:puerto` al portapapeles local sin difundirla por Wi-Fi. */
+    /** Copia la dirección `ip:puerto` al portapapeles de Windows para configurar la tableta. */
     fun copiarDireccionServidor() {
         val est = _ui.value
         val host = est.ipLocal.ifBlank { ServidorLocalDesktop.ipLocal() }
         val texto = "$host:${est.puertoServidor}"
-        copiarLocalSinCompartir(texto)
+        copiarAlPortapapelesLocal(texto)
         _ui.update { it.copy(mensajeEstado = "Dirección copiada: $texto") }
     }
 
-    /** Copia la clave de conexión al portapapeles local sin difundirla por Wi-Fi. */
+    /** Copia la clave de conexión al portapapeles de Windows para configurar la tableta. */
     fun copiarClaveServidor() {
         val clave = config.clave
         if (clave.isBlank()) return
-        copiarLocalSinCompartir(clave)
-        _ui.update { it.copy(mensajeEstado = "Clave copiada localmente (no compartida por Wi-Fi)") }
+        copiarAlPortapapelesLocal(clave)
+        _ui.update { it.copy(mensajeEstado = "Clave copiada al portapapeles") }
     }
 
-    private fun copiarLocalSinCompartir(texto: String) {
-        val papel = portapapelesWindows
-        if (papel != null && papel.copiarTextoLocalSinCompartir(texto)) return
+    private fun copiarAlPortapapelesLocal(texto: String) {
         try {
             Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(texto), null)
         } catch (_: Throwable) {
@@ -994,8 +945,6 @@ class BibliotecaDesktopViewModel(
         servidorLocal?.close()
         servidorLocal = null
         archivadorBandejas.close()
-        portapapelesWindows?.close()
-        portapapelesWindows = null
         vigilanteDrive.close()
         executorIo.shutdownNow()
         baseDatos.close()

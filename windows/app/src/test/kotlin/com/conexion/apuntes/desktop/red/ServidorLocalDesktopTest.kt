@@ -20,9 +20,6 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 class ServidorLocalDesktopTest {
 
@@ -121,55 +118,52 @@ class ServidorLocalDesktopTest {
         File(webDir, "visor.css").writeText("body { margin: 0; }", StandardCharsets.UTF_8)
 
         bd.use {
-            PortapapelesMemoriaServidor().use { papel ->
-                ServidorLocalDesktop(
-                    config = cfg,
-                    baseDatos = bd,
-                    portapapeles = papel,
-                    host = "127.0.0.1",
-                    puertoSolicitado = 0,
-                    directorioWeb = webDir,
-                ).use { srv ->
-                    assertTrue(srv.iniciar())
-                    val p = srv.puertoActivo
-                    assertTrue(p > 0)
+            ServidorLocalDesktop(
+                config = cfg,
+                baseDatos = bd,
+                host = "127.0.0.1",
+                puertoSolicitado = 0,
+                directorioWeb = webDir,
+            ).use { srv ->
+                assertTrue(srv.iniciar())
+                val p = srv.puertoActivo
+                assertTrue(p > 0)
 
-                    // Sin clave -> 401 en todos los endpoints
-                    assertEquals(401, http(p, "/api/estado").codigo)
-                    assertEquals(401, http(p, "/api/materias").codigo)
-                    assertEquals(401, http(p, "/api/buscar").codigo)
-                    assertEquals(401, http(p, "/api/notas/sync").codigo)
-                    assertEquals(401, http(p, "/api/portapapeles").codigo)
-                    assertEquals(401, http(p, "/api/portapapeles/imagen").codigo)
-                    assertEquals(401, http(p, "/archivo/1").codigo)
-                    assertEquals(401, http(p, "/archivo/xopp/doc_1").codigo)
-                    assertEquals(401, http(p, "/api/subir", metodo = "POST", cuerpo = "abc".toByteArray()).codigo)
+                // Sin clave -> 401 en todos los endpoints
+                assertEquals(401, http(p, "/api/estado").codigo)
+                assertEquals(401, http(p, "/api/materias").codigo)
+                assertEquals(401, http(p, "/api/buscar").codigo)
+                assertEquals(401, http(p, "/api/notas/sync").codigo)
+                assertEquals(401, http(p, "/api/portapapeles").codigo)
+                assertEquals(401, http(p, "/api/portapapeles/imagen").codigo)
+                assertEquals(401, http(p, "/archivo/1").codigo)
+                assertEquals(401, http(p, "/archivo/xopp/doc_1").codigo)
+                assertEquals(401, http(p, "/api/subir", metodo = "POST", cuerpo = "abc".toByteArray()).codigo)
 
-                    // Clave incorrecta -> 401
-                    assertEquals(401, http(p, "/api/estado", cabeceras = mapOf("X-Clave" to "mala")).codigo)
-                    assertEquals(401, http(p, "/api/estado?k=mala").codigo)
-                    assertEquals(401, http(p, "/api/estado", cabeceras = mapOf("Cookie" to "conexion_k=k7m9p-3x5q8extra")).codigo)
+                // Clave incorrecta -> 401
+                assertEquals(401, http(p, "/api/estado", cabeceras = mapOf("X-Clave" to "mala")).codigo)
+                assertEquals(401, http(p, "/api/estado?k=mala").codigo)
+                assertEquals(401, http(p, "/api/estado", cabeceras = mapOf("Cookie" to "conexion_k=k7m9p-3x5q8extra")).codigo)
 
-                    // 1. Cabecera X-Clave (Android) -> 200
-                    val rHeader = http(p, "/api/estado", cabeceras = mapOf("X-Clave" to "k7m9p-3x5q8"))
-                    assertEquals(200, rHeader.codigo)
-                    assertTrue(rHeader.texto.contains("\"total\":0"))
+                // 1. Cabecera X-Clave (Android) -> 200
+                val rHeader = http(p, "/api/estado", cabeceras = mapOf("X-Clave" to "k7m9p-3x5q8"))
+                assertEquals(200, rHeader.codigo)
+                assertTrue(rHeader.texto.contains("\"total\":0"))
 
-                    // 2. Query ?k= -> 200 + Set-Cookie en /
-                    val rRoot = http(p, "/?k=k7m9p-3x5q8")
-                    assertEquals(200, rRoot.codigo)
-                    assertTrue(rRoot.texto.contains("Visor OK"))
-                    assertTrue(rRoot.cabecera("Set-Cookie").orEmpty().contains("conexion_k=k7m9p-3x5q8"))
+                // 2. Query ?k= -> 200 + Set-Cookie en /
+                val rRoot = http(p, "/?k=k7m9p-3x5q8")
+                assertEquals(200, rRoot.codigo)
+                assertTrue(rRoot.texto.contains("Visor OK"))
+                assertTrue(rRoot.cabecera("Set-Cookie").orEmpty().contains("conexion_k=k7m9p-3x5q8"))
 
-                    // 3. Cookie exacta -> 200
-                    val rCookie = http(
-                        p,
-                        "/visor.css",
-                        cabeceras = mapOf("Cookie" to "otro=1; conexion_k=k7m9p-3x5q8"),
-                    )
-                    assertEquals(200, rCookie.codigo)
-                    assertTrue(rCookie.texto.contains("margin"))
-                }
+                // 3. Cookie exacta -> 200
+                val rCookie = http(
+                    p,
+                    "/visor.css",
+                    cabeceras = mapOf("Cookie" to "otro=1; conexion_k=k7m9p-3x5q8"),
+                )
+                assertEquals(200, rCookie.codigo)
+                assertTrue(rCookie.texto.contains("margin"))
             }
         }
     }
@@ -514,138 +508,20 @@ class ServidorLocalDesktopTest {
     }
 
     @Test
-    fun portapapelesBidireccionalLongPollingEImagenPngEnMemoria() {
-        val (cfg, bd, _) = crearEntorno(clave = "clave-papel")
-        val recibidoEnPc = AtomicReference<String>()
-
-        bd.use {
-            PortapapelesMemoriaServidor(
-                limiteBytesTexto = 1024,
-                limiteBytesImagen = 8 * 1024 * 1024,
-                onTextoRecibidoRemoto = { recibidoEnPc.set(it) },
-            ).use { papel ->
-                ServidorLocalDesktop(
-                    config = cfg,
-                    baseDatos = bd,
-                    portapapeles = papel,
-                    host = "127.0.0.1",
-                    puertoSolicitado = 0,
-                ).use { srv ->
-                    assertTrue(srv.iniciar())
-                    val p = srv.puertoActivo
-                    val auth = mapOf("X-Clave" to cfg.clave)
-
-                    // 1. Vacío sin espera y timeout corto -> 204 No Content (texto e imagen)
-                    assertEquals(204, http(p, "/api/portapapeles?desde=0", cabeceras = auth).codigo)
-                    assertEquals(204, http(p, "/api/portapapeles?desde=0&espera=0.15", cabeceras = auth).codigo)
-                    assertEquals(204, http(p, "/api/portapapeles/imagen", cabeceras = auth).codigo)
-
-                    // 2. Long-polling concurrente: se despierta al instante cuando PC publica texto
-                    val respLongPoll = AtomicReference<RespuestaHttp>()
-                    val listo = CountDownLatch(1)
-                    val hiloPoll = Thread {
-                        respLongPoll.set(http(p, "/api/portapapeles?desde=0&espera=5", cabeceras = auth))
-                        listo.countDown()
-                    }.apply { start() }
-
-                    Thread.sleep(120L)
-                    assertTrue(papel.publicarTexto("Integral ∫ x² dx\r\n= x³/3", origen = "pc"))
-                    assertTrue("El long-poll debe responder de inmediato", listo.await(3, TimeUnit.SECONDS))
-                    hiloPoll.join(1000)
-
-                    val rPoll = respLongPoll.get()
-                    assertNotNull(rPoll)
-                    assertEquals(200, rPoll.codigo)
-                    assertTrue(rPoll.texto.contains("\"n\":1"))
-                    assertTrue(rPoll.texto.contains("\"origen\":\"pc\""))
-                    assertTrue(rPoll.texto.contains("Integral ∫ x² dx\\n= x³/3"))
-
-                    // 3. POST /api/portapapeles desde Android -> actualiza estado e invoca callback
-                    val rPost = http(
-                        p,
-                        "/api/portapapeles",
-                        metodo = "POST",
-                        cabeceras = auth + ("Content-Type" to "text/plain; charset=utf-8"),
-                        cuerpo = "Texto enviado desde Honor Pad 9".toByteArray(StandardCharsets.UTF_8),
-                    )
-                    assertEquals(200, rPost.codigo)
-                    assertTrue(rPost.texto.contains("\"ok\":true"))
-                    assertTrue(rPost.texto.contains("\"nuevo\":true"))
-                    assertTrue(rPost.texto.contains("\"n\":2"))
-                    assertEquals("Texto enviado desde Honor Pad 9", recibidoEnPc.get())
-
-                    // Reenviar exactamente el mismo texto -> nuevo=false
-                    val rDup = http(
-                        p,
-                        "/api/portapapeles",
-                        metodo = "POST",
-                        cabeceras = auth,
-                        cuerpo = "Texto enviado desde Honor Pad 9".toByteArray(StandardCharsets.UTF_8),
-                    )
-                    assertEquals(200, rDup.codigo)
-                    assertTrue(rDup.texto.contains("\"nuevo\":false"))
-
-                    // Texto vacío -> 400; texto > límite -> 413
-                    assertEquals(400, http(p, "/api/portapapeles", metodo = "POST", cabeceras = auth, cuerpo = "   ".toByteArray()).codigo)
-                    assertEquals(413, http(p, "/api/portapapeles", metodo = "POST", cabeceras = auth, cuerpo = ByteArray(2048) { 'A'.code.toByte() }).codigo)
-
-                    // 4. Imagen PNG (`Win+Shift+S`) servida desde memoria en /api/portapapeles/imagen
-                    val pngFake = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
-                    assertTrue(papel.publicarImagen(pngFake, anchoPx = 640, altoPx = 480, origen = "pc"))
-
-                    val rImg = http(p, "/api/portapapeles/imagen", cabeceras = auth)
-                    assertEquals(200, rImg.codigo)
-                    assertEquals("image/png", rImg.cabecera("Content-Type"))
-                    assertEquals("no-store", rImg.cabecera("Cache-Control"))
-                    assertEquals("1", rImg.cabecera("X-Portapapeles-N"))
-                    assertEquals("640", rImg.cabecera("X-Imagen-Ancho"))
-                    assertEquals("480", rImg.cabecera("X-Imagen-Alto"))
-                    assertArrayEquals(pngFake, rImg.cuerpo)
-
-                    // Long-poll de imagen con ?desde=1&espera=5
-                    val respImgPoll = AtomicReference<RespuestaHttp>()
-                    val listoImg = CountDownLatch(1)
-                    val hiloImg = Thread {
-                        respImgPoll.set(http(p, "/api/portapapeles/imagen?desde=1&espera=5", cabeceras = auth))
-                        listoImg.countDown()
-                    }.apply { start() }
-                    Thread.sleep(100L)
-                    val png2 = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 9, 8, 7)
-                    assertTrue(papel.publicarImagen(png2, anchoPx = 320, altoPx = 200, origen = "pc"))
-                    assertTrue(listoImg.await(3, TimeUnit.SECONDS))
-                    hiloImg.join(1000)
-                    assertEquals(200, respImgPoll.get().codigo)
-                    assertEquals("2", respImgPoll.get().cabecera("X-Portapapeles-N"))
-                    assertArrayEquals(png2, respImgPoll.get().cuerpo)
-
-                    // 5. Pausa (ej. para contraseñas): bloquea recepción POST e imagen GET
-                    papel.establecerPausado(true)
-                    val rPausaPost = http(p, "/api/portapapeles", metodo = "POST", cabeceras = auth, cuerpo = "secreto".toByteArray())
-                    assertEquals(200, rPausaPost.codigo)
-                    assertTrue(rPausaPost.texto.contains("\"ok\":false"))
-                    assertTrue(rPausaPost.texto.contains("\"pausado\":true"))
-                    assertEquals(204, http(p, "/api/portapapeles/imagen", cabeceras = auth).codigo)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun puertoExclusivoEnWindowsFallaLimpiamenteSiYaEstaOcupadoYPortapapelesNuloResponde404() {
+    fun puertoExclusivoEnWindowsFallaLimpiamenteYPortapapelesRetiradoResponde404() {
         val (cfg, bd, _) = crearEntorno(clave = "")
 
         bd.use {
             ServidorLocalDesktop(
                 config = cfg,
                 baseDatos = bd,
-                portapapeles = null,
                 host = "127.0.0.1",
                 puertoSolicitado = 0,
             ).use { srv1 ->
                 assertTrue(srv1.iniciar())
                 val puerto = srv1.puertoActivo
 
-                // Sin clave configurada -> acceso local abierto; sin portapapeles -> 404
+                // Sin clave configurada -> acceso local abierto; portapapeles retirado (W5.A1) -> 404 limpio
                 assertEquals(200, http(puerto, "/api/estado").codigo)
                 assertEquals(404, http(puerto, "/api/portapapeles").codigo)
                 assertEquals(404, http(puerto, "/api/portapapeles/imagen").codigo)

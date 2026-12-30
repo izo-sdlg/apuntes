@@ -31,243 +31,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.math.roundToLong
 
-/** Estado instantáneo de texto del portapapeles compartido (100% en memoria, nunca en disco). */
-data class InstantaneaTextoPortapapeles(
-    val n: Int,
-    val texto: String,
-    val origen: String,
-    val pausado: Boolean,
-)
-
-/** Estado instantáneo de imagen PNG del portapapeles compartido (`Win+Shift+S`, máx. 8 MB en memoria). */
-data class InstantaneaImagenPortapapeles(
-    val n: Int,
-    val pngBytes: ByteArray,
-    val anchoPx: Int = 0,
-    val altoPx: Int = 0,
-    val origen: String = "pc",
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is InstantaneaImagenPortapapeles) return false
-        return n == other.n &&
-            anchoPx == other.anchoPx &&
-            altoPx == other.altoPx &&
-            origen == other.origen &&
-            pngBytes.contentEquals(other.pngBytes)
-    }
-
-    override fun hashCode(): Int {
-        var result = n
-        result = 31 * result + pngBytes.contentHashCode()
-        result = 31 * result + anchoPx
-        result = 31 * result + altoPx
-        result = 31 * result + origen.hashCode()
-        return result
-    }
-}
-
 /**
- * Contrato de portapapeles consumido por [ServidorLocalDesktop] (`/api/portapapeles` y
- * `/api/portapapeles/imagen`). En `W5.2`, `PortapapelesWindows` implementa esta interfaz sobre
- * `WM_CLIPBOARDUPDATE` y `CF_DIB`; en pruebas JVM y modo sin hook nativo puede usarse
- * [PortapapelesMemoriaServidor].
- */
-interface PuentePortapapelesServidor {
-    val pausado: Boolean
-    val limiteBytesTexto: Int
-    val limiteBytesImagen: Int
-
-    fun actualTexto(): InstantaneaTextoPortapapeles
-    fun esperarTexto(desde: Int, esperaMs: Long): InstantaneaTextoPortapapeles?
-    fun recibirTexto(texto: String, origen: String = "tableta"): Boolean
-
-    fun actualImagen(): InstantaneaImagenPortapapeles?
-    fun esperarImagen(desde: Int, esperaMs: Long): InstantaneaImagenPortapapeles?
-    fun recibirImagen(
-        pngBytes: ByteArray,
-        anchoPx: Int = 0,
-        altoPx: Int = 0,
-        origen: String = "tableta",
-    ): Boolean = false
-
-    fun despertarEsperas() {}
-}
-
-/**
- * Implementación 100% en memoria y thread-safe de [PuentePortapapelesServidor] con soporte de
- * long-polling (`ReentrantLock` + `Condition`) para texto e imágenes PNG (sin escribir jamás a disco).
- */
-class PortapapelesMemoriaServidor(
-    override val limiteBytesTexto: Int = LIMITE_TEXTO_DEFECTO_BYTES,
-    override val limiteBytesImagen: Int = LIMITE_IMAGEN_DEFECTO_BYTES,
-    private val onTextoRecibidoRemoto: ((String) -> Unit)? = null,
-) : PuentePortapapelesServidor, Closeable {
-
-    private val lock = ReentrantLock()
-    private val condicion = lock.newCondition()
-
-    @Volatile
-    private var _pausado: Boolean = false
-    override val pausado: Boolean get() = _pausado
-
-    private var cerrado: Boolean = false
-    private var nTexto: Int = 0
-    private var textoActual: String = ""
-    private var origenTexto: String = ""
-
-    private var nImagen: Int = 0
-    private var imagenActual: InstantaneaImagenPortapapeles? = null
-    private var huellaImagenActual: String = ""
-
-    fun establecerPausado(valor: Boolean) = lock.withLock {
-        _pausado = valor
-        condicion.signalAll()
-    }
-
-    fun alternarPausa(): Boolean = lock.withLock {
-        _pausado = !_pausado
-        condicion.signalAll()
-        !_pausado
-    }
-
-    override fun actualTexto(): InstantaneaTextoPortapapeles = lock.withLock {
-        InstantaneaTextoPortapapeles(
-            n = nTexto,
-            texto = textoActual,
-            origen = origenTexto,
-            pausado = _pausado,
-        )
-    }
-
-    override fun esperarTexto(desde: Int, esperaMs: Long): InstantaneaTextoPortapapeles? {
-        if (esperaMs <= 0L) return null
-        val plazoNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(esperaMs)
-        return lock.withLock {
-            while (!cerrado && nTexto <= desde) {
-                val restanteNs = plazoNs - System.nanoTime()
-                if (restanteNs <= 0L) return null
-                try {
-                    condicion.awaitNanos(minOf(restanteNs, TimeUnit.SECONDS.toNanos(1L)))
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return null
-                }
-            }
-            if (cerrado || nTexto <= desde) {
-                null
-            } else {
-                InstantaneaTextoPortapapeles(nTexto, textoActual, origenTexto, _pausado)
-            }
-        }
-    }
-
-    fun publicarTexto(textoBruto: String, origen: String = "pc"): Boolean {
-        val texto = textoBruto.replace("\r\n", "\n")
-        if (texto.isBlank()) return false
-        if (texto.toByteArray(StandardCharsets.UTF_8).size > limiteBytesTexto) return false
-        return lock.withLock {
-            if (texto == textoActual) return false
-            nTexto++
-            textoActual = texto
-            origenTexto = origen
-            condicion.signalAll()
-            true
-        }
-    }
-
-    override fun recibirTexto(texto: String, origen: String): Boolean {
-        if (_pausado) return false
-        val nuevo = publicarTexto(texto, origen)
-        if (nuevo) {
-            try {
-                onTextoRecibidoRemoto?.invoke(texto.replace("\r\n", "\n"))
-            } catch (_: Throwable) {
-            }
-        }
-        return nuevo
-    }
-
-    override fun actualImagen(): InstantaneaImagenPortapapeles? = lock.withLock {
-        imagenActual
-    }
-
-    override fun esperarImagen(desde: Int, esperaMs: Long): InstantaneaImagenPortapapeles? {
-        if (esperaMs <= 0L) return null
-        val plazoNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(esperaMs)
-        return lock.withLock {
-            while (!cerrado && (imagenActual == null || nImagen <= desde)) {
-                val restanteNs = plazoNs - System.nanoTime()
-                if (restanteNs <= 0L) return null
-                try {
-                    condicion.awaitNanos(minOf(restanteNs, TimeUnit.SECONDS.toNanos(1L)))
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return null
-                }
-            }
-            if (cerrado || nImagen <= desde) null else imagenActual
-        }
-    }
-
-    fun publicarImagen(
-        pngBytes: ByteArray,
-        anchoPx: Int = 0,
-        altoPx: Int = 0,
-        origen: String = "pc",
-    ): Boolean {
-        if (pngBytes.isEmpty() || pngBytes.size > limiteBytesImagen) return false
-        val huella = sha256Bytes(pngBytes)
-        return lock.withLock {
-            if (huella == huellaImagenActual) return false
-            nImagen++
-            huellaImagenActual = huella
-            imagenActual = InstantaneaImagenPortapapeles(
-                n = nImagen,
-                pngBytes = pngBytes.copyOf(),
-                anchoPx = anchoPx,
-                altoPx = altoPx,
-                origen = origen,
-            )
-            condicion.signalAll()
-            true
-        }
-    }
-
-    override fun recibirImagen(
-        pngBytes: ByteArray,
-        anchoPx: Int,
-        altoPx: Int,
-        origen: String,
-    ): Boolean {
-        if (_pausado) return false
-        return publicarImagen(pngBytes, anchoPx, altoPx, origen)
-    }
-
-    override fun despertarEsperas() = lock.withLock {
-        condicion.signalAll()
-    }
-
-    override fun close() = lock.withLock {
-        cerrado = true
-        condicion.signalAll()
-    }
-
-    companion object {
-        const val LIMITE_TEXTO_DEFECTO_BYTES = 100 * 1024
-        const val LIMITE_IMAGEN_DEFECTO_BYTES = 8 * 1024 * 1024
-    }
-}
-
-/**
- * Servidor HTTP local embebido de Apuntes Windows (`W5.1`, puerto `8787` por defecto):
+ * Servidor HTTP local embebido de Apuntes Windows (`W5.1` / `W5.A1`, puerto `8787` por defecto):
  *
  * 100% retrocompatible con `conexion/servidor.py` y la app Android existente en `tableta/`:
  * - Autenticación por clave de `conexion.toml`: cabecera `X-Clave`, query `?k=...` o cookie
@@ -280,14 +49,12 @@ class PortapapelesMemoriaServidor(
  *   `X-Rol`, `X-Modificado`, escritura temporal `.part` + micro-manifiesto `.conexion.json` atómico.
  * - `GET /archivo/<id>` — descarga / streaming con soporte HTTP `Range` (`206 Partial Content`) y `?descargar`.
  * - `GET /archivo/xopp/<doc_id>` — descarga directa del `.xopp` por `doc_id` con `Range` y `X-Sha256`.
- * - `GET /api/portapapeles?desde=N&espera=25` y `POST /api/portapapeles` — long-polling bidireccional de texto.
- * - `GET /api/portapapeles/imagen` — entrega en memoria (PNG, máx. 8 MB) de capturas `Win+Shift+S`.
+ * - `GET/POST /api/portapapeles` y `GET /api/portapapeles/imagen` — devuelven `404` limpio (portapapeles retirado en `W5.A1`).
  * - `POST /api/nota/<id>` y estáticos opcionales `/` + `/visor.css` — compatibilidad con `web/visor.html`.
  */
 class ServidorLocalDesktop(
     private val proveedorConfig: () -> ConfigConexionDesktop,
     private val baseDatos: BaseDatosDesktop,
-    private val portapapeles: PuentePortapapelesServidor? = null,
     private val host: String = "0.0.0.0",
     private val puertoSolicitado: Int = proveedorConfig().puerto,
     private val directorioWeb: File? = localizarDirectorioWebPorDefecto(),
@@ -297,7 +64,6 @@ class ServidorLocalDesktop(
     constructor(
         config: ConfigConexionDesktop,
         baseDatos: BaseDatosDesktop,
-        portapapeles: PuentePortapapelesServidor? = null,
         host: String = "0.0.0.0",
         puertoSolicitado: Int = config.puerto,
         directorioWeb: File? = localizarDirectorioWebPorDefecto(),
@@ -305,7 +71,6 @@ class ServidorLocalDesktop(
     ) : this(
         proveedorConfig = { config },
         baseDatos = baseDatos,
-        portapapeles = portapapeles,
         host = host,
         puertoSolicitado = puertoSolicitado,
         directorioWeb = directorioWeb,
@@ -359,13 +124,9 @@ class ServidorLocalDesktop(
         }
     }
 
-    /** Detiene limpiamente el servidor HTTP y despierta cualquier petición long-poll en espera. */
+    /** Detiene limpiamente el servidor HTTP. */
     fun detener() {
         if (!enMarcha.compareAndSet(true, false)) return
-        try {
-            portapapeles?.despertarEsperas()
-        } catch (_: Throwable) {
-        }
         try {
             servidor?.stop(0)
         } catch (_: Throwable) {
@@ -437,8 +198,8 @@ class ServidorLocalDesktop(
             ruta == "/api/materias" -> manejarApiMaterias(exchange, cfg)
             ruta == "/api/buscar" -> manejarApiBuscar(exchange, cfg, consulta)
             ruta == "/api/notas/sync" -> manejarApiNotasSync(exchange, cfg)
-            ruta == "/api/portapapeles" -> manejarGetPortapapeles(exchange, consulta)
-            ruta == "/api/portapapeles/imagen" -> manejarGetPortapapelesImagen(exchange, consulta)
+            ruta == "/api/portapapeles" || ruta == "/api/portapapeles/imagen" ->
+                enviarTexto(exchange, HTTP_NOT_FOUND, "El portapapeles esta desactivado")
             rawPath.startsWith("/archivo/xopp/") -> manejarDescargarXoppPorDocId(exchange, cfg, rawPath, consulta)
             rawPath.startsWith("/archivo/") -> manejarDescargarArchivoPorId(exchange, cfg, rawPath, consulta)
             else -> enviarTexto(exchange, HTTP_NOT_FOUND, "No encontrado")
@@ -453,7 +214,8 @@ class ServidorLocalDesktop(
     ) {
         when {
             ruta == "/api/subir" -> manejarPostSubir(exchange, cfg)
-            ruta == "/api/portapapeles" -> manejarPostPortapapeles(exchange)
+            ruta == "/api/portapapeles" ->
+                enviarTexto(exchange, HTTP_NOT_FOUND, "El portapapeles esta desactivado")
             rawPath.startsWith("/api/nota/") -> manejarPostActualizarNota(exchange, rawPath)
             else -> enviarTexto(exchange, HTTP_NOT_FOUND, "No encontrado")
         }
@@ -924,135 +686,6 @@ class ServidorLocalDesktop(
     }
 
     // =========================================================================
-    // PORTAPAPELES COMPARTIDO: GET/POST /api/portapapeles + GET /api/portapapeles/imagen
-    // =========================================================================
-
-    private fun manejarGetPortapapeles(
-        exchange: HttpExchange,
-        consulta: Map<String, List<String>>,
-    ) {
-        val papel = portapapeles
-        if (papel == null) {
-            enviarTexto(exchange, HTTP_NOT_FOUND, "El portapapeles esta desactivado")
-            return
-        }
-
-        val desde = consulta["desde"]?.firstOrNull()?.toDoubleOrNull()?.toInt() ?: 0
-        val esperaSeg = (consulta["espera"]?.firstOrNull()?.toDoubleOrNull() ?: 0.0)
-            .coerceIn(0.0, ESPERA_LARGA_SEG)
-
-        var snap = papel.actualTexto()
-        if (snap.n <= desde) {
-            if (esperaSeg <= 0.0) {
-                enviarSinContenido(exchange)
-                return
-            }
-            val nuevo = papel.esperarTexto(desde, (esperaSeg * 1000.0).roundToLong())
-            if (nuevo == null) {
-                enviarSinContenido(exchange)
-                return
-            }
-            snap = nuevo
-        }
-
-        val img = papel.actualImagen()
-        val json = JsonEscritor.objeto(
-            "n" to snap.n,
-            "texto" to snap.texto,
-            "origen" to snap.origen,
-            "pausado" to snap.pausado,
-            "tiene_imagen" to (img != null && img.pngBytes.isNotEmpty() && !snap.pausado),
-            "imagen_n" to (img?.n ?: 0),
-        )
-        enviarJson(exchange, HTTP_OK, json)
-    }
-
-    private fun manejarPostPortapapeles(exchange: HttpExchange) {
-        val papel = portapapeles
-        if (papel == null) {
-            enviarTexto(exchange, HTTP_NOT_FOUND, "El portapapeles esta desactivado")
-            return
-        }
-
-        val contentLength = exchange.requestHeaders.getFirst("Content-Length")?.trim()?.toLongOrNull()
-        if (contentLength != null && contentLength > papel.limiteBytesTexto.toLong()) {
-            enviarTexto(exchange, HTTP_PAYLOAD_TOO_LARGE, "Demasiado texto")
-            return
-        }
-
-        val crudo = leerCuerpoAcotado(exchange.requestBody, papel.limiteBytesTexto)
-        if (crudo == null) {
-            enviarTexto(exchange, HTTP_PAYLOAD_TOO_LARGE, "Demasiado texto")
-            return
-        }
-
-        val texto = String(crudo, StandardCharsets.UTF_8)
-        if (texto.isBlank()) {
-            enviarTexto(exchange, HTTP_BAD_REQUEST, "Nada que copiar")
-            return
-        }
-        if (papel.pausado) {
-            enviarJson(exchange, HTTP_OK, JsonEscritor.objeto("ok" to false, "pausado" to true))
-            return
-        }
-
-        val nuevo = papel.recibirTexto(texto, "tableta")
-        val nActual = papel.actualTexto().n
-        enviarJson(
-            exchange,
-            HTTP_OK,
-            JsonEscritor.objeto(
-                "ok" to true,
-                "nuevo" to nuevo,
-                "n" to nActual,
-            ),
-        )
-    }
-
-    private fun manejarGetPortapapelesImagen(
-        exchange: HttpExchange,
-        consulta: Map<String, List<String>>,
-    ) {
-        val papel = portapapeles
-        if (papel == null) {
-            enviarTexto(exchange, HTTP_NOT_FOUND, "El portapapeles esta desactivado")
-            return
-        }
-        if (papel.pausado) {
-            enviarSinContenido(exchange)
-            return
-        }
-
-        val desde = consulta["desde"]?.firstOrNull()?.toDoubleOrNull()?.toInt() ?: 0
-        val esperaSeg = (consulta["espera"]?.firstOrNull()?.toDoubleOrNull() ?: 0.0)
-            .coerceIn(0.0, ESPERA_LARGA_SEG)
-
-        var img = papel.actualImagen()
-        if (img == null || img.pngBytes.isEmpty() || img.n <= desde) {
-            if (esperaSeg <= 0.0) {
-                enviarSinContenido(exchange)
-                return
-            }
-            img = papel.esperarImagen(desde, (esperaSeg * 1000.0).roundToLong())
-            if (img == null || img.pngBytes.isEmpty() || papel.pausado) {
-                enviarSinContenido(exchange)
-                return
-            }
-        }
-
-        val bytes = img.pngBytes
-        val cabeceras = exchange.responseHeaders
-        cabeceras.set("Content-Type", "image/png")
-        cabeceras.set("Cache-Control", "no-store")
-        cabeceras.set("X-Portapapeles-N", img.n.toString())
-        cabeceras.set("X-Portapapeles-Origen", img.origen)
-        if (img.anchoPx > 0) cabeceras.set("X-Imagen-Ancho", img.anchoPx.toString())
-        if (img.altoPx > 0) cabeceras.set("X-Imagen-Alto", img.altoPx.toString())
-        exchange.sendResponseHeaders(HTTP_OK, bytes.size.toLong())
-        exchange.responseBody.use { it.write(bytes) }
-    }
-
-    // =========================================================================
     // ACTUALIZACIÓN DE METADATOS (POST /api/nota/<id>) Y ESTÁTICOS WEB
     // =========================================================================
 
@@ -1141,19 +774,13 @@ class ServidorLocalDesktop(
         exchange.responseBody.use { it.write(bytes) }
     }
 
-    private fun enviarSinContenido(exchange: HttpExchange) {
-        exchange.sendResponseHeaders(HTTP_NO_CONTENT, -1L)
-    }
-
     companion object {
         const val PUERTO_DEFECTO = 8787
         const val LIMITE_SUBIDA_BYTES = 512L * 1024L * 1024L // 512 MB por archivo
         const val SUFIJO_MANIFIESTO = ".conexion.json"
-        const val ESPERA_LARGA_SEG = 25.0
         private const val TAMANO_BLOQUE_IO = 64 * 1024
 
         private const val HTTP_OK = 200
-        private const val HTTP_NO_CONTENT = 204
         private const val HTTP_PARTIAL_CONTENT = 206
         private const val HTTP_BAD_REQUEST = 400
         private const val HTTP_UNAUTHORIZED = 401
@@ -1400,11 +1027,6 @@ class ServidorLocalDesktop(
             return null
         }
     }
-}
-
-private fun sha256Bytes(datos: ByteArray): String {
-    val dig = MessageDigest.getInstance("SHA-256").digest(datos)
-    return dig.joinToString("") { "%02x".format(it) }
 }
 
 /** Serializador JSON RFC 8259 mínimo (0 dependencias externas, UTF-8 estricto). */

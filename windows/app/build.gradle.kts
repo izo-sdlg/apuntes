@@ -42,14 +42,48 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.conexion.apuntes.desktop.MainDesktopKt"
+        jvmArgs(
+            "-Xms64m",
+            "-Xmx1024m",
+            "-Dfile.encoding=UTF-8",
+            "-Dsun.stdout.encoding=UTF-8",
+            "-Dsun.stderr.encoding=UTF-8",
+        )
 
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            targetFormats(TargetFormat.Msi)
             packageName = "Apuntes"
             packageVersion = "1.0.0"
             description = "Apuntes Papel Calmo para Windows (PC + 2-en-1)"
             vendor = "Apuntes"
-            modules("java.desktop", "java.logging", "java.sql", "java.xml", "jdk.httpserver", "jdk.unsupported")
+            copyright = "Apuntes Papel Calmo"
+
+            // JRE minimo via jlink (0 dependencias de Java en la maquina destino)
+            includeAllModules = false
+            modules(
+                "java.desktop",
+                "java.logging",
+                "java.sql",
+                "java.xml",
+                "jdk.httpserver",
+                "jdk.unsupported",
+            )
+
+            fileAssociation(
+                mimeType = "application/x-xopp",
+                extension = "xopp",
+                description = "Cuaderno Apuntes (Xournal++)",
+            )
+
+            windows {
+                iconFile.set(project.file("iconos/Apuntes.ico"))
+                menu = true
+                menuGroup = "Apuntes"
+                shortcut = true
+                perUserInstall = true
+                dirChooser = true
+                upgradeUuid = "9B7E4F12-6C38-4A51-A31D-4F8C2E9D10A5"
+            }
         }
     }
 }

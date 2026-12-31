@@ -410,6 +410,10 @@ class EditorDesktopViewModel(
     private var objetoToqueProvisional: Triple<Int, Float, Float>? = null
     private var toqueNeutroPuntaQuieta: Boolean = false
 
+    // Última posición física del puntero sobre el papel (para pegar con Ctrl+V justo donde apunta el cursor)
+    @Volatile
+    private var ultimoPunteroSobrePapelPx: Pair<Float, Float>? = null
+
     private var lazoPuntosPt = ArrayList<Float>(128)
     private var selRectIniXPt: Float = 0f
     private var selRectIniYPt: Float = 0f
@@ -1196,6 +1200,10 @@ class EditorDesktopViewModel(
 
     override fun alActualizarHover(visible: Boolean, xPx: Float, yPx: Float, borradorRapido: Boolean) {
         val st = _ui.value
+        val sobreUi = estaSobreUiFlotante(xPx, yPx)
+        if (visible && !sobreUi) {
+            ultimoPunteroSobrePapelPx = xPx to yPx
+        }
         val esBorrador = borradorRapido || st.herramienta == HerramientaEditorDesktop.BORRADOR
         val ocultarCursorAnillo = !esBorrador && st.herramienta == HerramientaEditorDesktop.NINGUNA
         val diametroPt = when {
@@ -1205,7 +1213,7 @@ class EditorDesktopViewModel(
         }
         val radioPx = (diametroPt * 0.5f * pestanaActiva.camara.pxPorPt).coerceIn(3f, 64f)
         cursorLienzo = EstadoCursorLienzo(
-            visible = visible && !ocultarCursorAnillo && !estaSobreUiFlotante(xPx, yPx),
+            visible = visible && !ocultarCursorAnillo && !sobreUi,
             xPx = xPx,
             yPx = yPx,
             radioPx = radioPx,
@@ -1873,16 +1881,58 @@ class EditorDesktopViewModel(
 
     fun duplicarSeleccionActiva() {
         if (!copiarSeleccionActiva()) return
-        pegarPortapapelesVectorial(offsetPt = 20f)
+        pegarPortapapelesVectorial(offsetPt = 20f, enPuntero = false)
     }
 
-    fun pegarPortapapelesVectorial(offsetPt: Float = 20f): Boolean {
+    /**
+     * Pega los elementos del portapapeles vectorial. Cuando [enPuntero] es `true` y existe una
+     * posición reciente del puntero sobre alguna página del documento, centra la copia exactamente
+     * donde está el puntero (incluso si se cambió de página); en caso contrario aplica [offsetPt].
+     */
+    fun pegarPortapapelesVectorial(offsetPt: Float = 20f, enPuntero: Boolean = true): Boolean {
         if (portapapelesVectorial.isEmpty()) return false
         val p = pestanaActiva
-        val pagIdx = p.paginaActual
+        var pagIdx = p.paginaActual
+        var dxPt = offsetPt
+        var dyPt = offsetPt
+
+        val punteroPx = if (enPuntero) ultimoPunteroSobrePapelPx else null
+        if (punteroPx != null) {
+            val (docX, docY) = p.camara.pantallaADocPt(punteroPx.first, punteroPx.second)
+            val loc = p.layout.localizarPagina(docX, docY, margenToleranciaPt = 16f)
+            if (loc != null) {
+                val pagDestino = p.documento.paginas.getOrNull(loc.first)
+                if (pagDestino != null) {
+                    var cajaOrig: RectanguloPt? = null
+                    portapapelesVectorial.forEach { cajaOrig = unirRectsNulable(cajaOrig, it.boundingBox()) }
+                    val cOrig = cajaOrig
+                    if (cOrig != null && !cOrig.estaVacio) {
+                        val cxOrig = (cOrig.left + cOrig.right) * 0.5f
+                        val cyOrig = (cOrig.top + cOrig.bottom) * 0.5f
+                        val halfW = cOrig.ancho * 0.5f
+                        val halfH = cOrig.alto * 0.5f
+                        val targetCx = if (pagDestino.width > cOrig.ancho + 8f) {
+                            loc.second.coerceIn(halfW + 4f, pagDestino.width - halfW - 4f)
+                        } else {
+                            pagDestino.width * 0.5f
+                        }
+                        val targetCy = if (pagDestino.height > cOrig.alto + 8f) {
+                            loc.third.coerceIn(halfH + 4f, pagDestino.height - halfH - 4f)
+                        } else {
+                            pagDestino.height * 0.5f
+                        }
+                        pagIdx = loc.first
+                        dxPt = targetCx - cxOrig
+                        dyPt = targetCy - cyOrig
+                    }
+                }
+            }
+        }
+
         val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return false
+        p.paginaActual = pagIdx
         val capaIdx = p.capaActiva.coerceIn(0, max(0, pagina.capas.lastIndex))
-        val clonados = MotorSeleccion.duplicarConNuevosIds(portapapelesVectorial, offsetPt, offsetPt)
+        val clonados = MotorSeleccion.duplicarConNuevosIds(portapapelesVectorial, dxPt, dyPt)
         val capa = pagina.capas[capaIdx]
         val antes = capa.elementos.map { it.copiarProfundo() }
         val despues = ArrayList<ElementoPagina>(antes.size + clonados.size).apply {
@@ -1911,14 +1961,14 @@ class EditorDesktopViewModel(
         return true
     }
 
-    /** `Ctrl+V`: si hay elementos copiados en el editor (o herramienta Selección activa), los pega; si no, pega imagen del sistema. */
+    /** `Ctrl+V`: si hay elementos copiados en el editor (o herramienta Selección activa), los pega donde está el puntero; si no, pega imagen del sistema. */
     fun pegarVectorialOImagen(): Boolean {
         if (portapapelesVectorial.isNotEmpty() &&
             (_ui.value.herramienta == HerramientaEditorDesktop.SELECCION || seleccionActiva != null || !tieneImagenEnPortapapelesSistema())
         ) {
-            return pegarPortapapelesVectorial()
+            return pegarPortapapelesVectorial(enPuntero = true)
         }
-        return if (pegarImagenDesdePortapapeles()) true else pegarPortapapelesVectorial()
+        return if (pegarImagenDesdePortapapeles(enPuntero = true)) true else pegarPortapapelesVectorial(enPuntero = true)
     }
 
     private fun tieneImagenEnPortapapelesSistema(): Boolean = try {
@@ -2581,16 +2631,39 @@ class EditorDesktopViewModel(
 
     // --- Imágenes (Archivo o Portapapeles Ctrl+V) ---
 
-    fun insertarImagenBytes(pngBytes: ByteArray, anchoImgPx: Int, altoImgPx: Int) {
+    fun insertarImagenBytes(
+        pngBytes: ByteArray,
+        anchoImgPx: Int,
+        altoImgPx: Int,
+        enPuntero: Boolean = false,
+    ) {
         val p = pestanaActiva
-        val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
+        val punteroLoc = if (enPuntero) {
+            ultimoPunteroSobrePapelPx?.let { (px, py) ->
+                val (docX, docY) = p.camara.pantallaADocPt(px, py)
+                p.layout.localizarPagina(docX, docY, margenToleranciaPt = 16f)
+            }
+        } else null
+        val pagIdx = punteroLoc?.first ?: p.paginaActual
+        val pag = p.documento.paginas.getOrNull(pagIdx) ?: return
+        p.paginaActual = pagIdx
+        val capaIdx = p.capaActiva.coerceIn(0, max(0, pag.capas.lastIndex))
+
         val maxW = pag.width * 0.65f
         val maxH = pag.height * 0.55f
         val ratio = min(maxW / max(1, anchoImgPx), maxH / max(1, altoImgPx)).coerceAtMost(1.0f)
         val wPt = max(36f, anchoImgPx * ratio)
         val hPt = max(36f, altoImgPx * ratio)
-        val left = ((pag.width - wPt) * 0.5f).coerceAtLeast(16f)
-        val top = ((pag.height - hPt) * 0.35f).coerceAtLeast(24f)
+        val left = if (punteroLoc != null) {
+            (punteroLoc.second - wPt * 0.5f).coerceIn(8f, (pag.width - wPt - 8f).coerceAtLeast(8f))
+        } else {
+            ((pag.width - wPt) * 0.5f).coerceAtLeast(16f)
+        }
+        val top = if (punteroLoc != null) {
+            (punteroLoc.third - hPt * 0.5f).coerceIn(8f, (pag.height - hPt - 8f).coerceAtLeast(8f))
+        } else {
+            ((pag.height - hPt) * 0.35f).coerceAtLeast(24f)
+        }
 
         val el = ElementoPagina.Imagen(
             left = left,
@@ -2599,8 +2672,8 @@ class EditorDesktopViewModel(
             bottom = top + hPt,
             pngBytes = pngBytes,
         )
-        ejecutarComando(ComandoDocumento.AgregarElemento(p.paginaActual, p.capaActiva, el))
-        seleccionarImagen(p.paginaActual, p.capaActiva, el)
+        ejecutarComando(ComandoDocumento.AgregarElemento(pagIdx, capaIdx, el))
+        seleccionarImagen(pagIdx, capaIdx, el)
         sincronizarUi("Imagen insertada — arrastra para mover o redimensionar")
     }
 
@@ -2620,7 +2693,7 @@ class EditorDesktopViewModel(
         }
     }
 
-    fun pegarImagenDesdePortapapeles(): Boolean {
+    fun pegarImagenDesdePortapapeles(enPuntero: Boolean = false): Boolean {
         return try {
             val cb = Toolkit.getDefaultToolkit().systemClipboard
             if (!cb.isDataFlavorAvailable(DataFlavor.imageFlavor)) {
@@ -2639,7 +2712,7 @@ class EditorDesktopViewModel(
                 ImageIO.write(bi, "png", baos)
                 baos.toByteArray()
             }
-            insertarImagenBytes(pngBytes, w, h)
+            insertarImagenBytes(pngBytes, w, h, enPuntero = enPuntero)
             true
         } catch (t: Throwable) {
             sincronizarUi("Error al pegar imagen: ${t.message}")

@@ -240,6 +240,28 @@ class MotoresAvanzadosWindowsTest {
             assertEquals(PopoverEditorDesktop.FORMAS, vm.ui.value.popoverAbierto)
             vm.seleccionarHerramienta(HerramientaEditorDesktop.FORMAS)
             assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
+
+            // 5. W6.A2: Copiar y pegar (Ctrl+V) centra el elemento pegado en la posición actual del puntero
+            vm.seleccionarModoForma(ModoForma.RECTANGULO)
+            val r0 = ptAPx(60f, 60f); val r1 = ptAPx(140f, 120f) // centro original (100, 90)
+            assertTrue(vm.alIniciarTrazo(r0.first, r0.second, 0.5f, false))
+            vm.alMoverTrazo(r1.first, r1.second, 0.5f)
+            vm.alFinalizarTrazo()
+            vm.seleccionarModoSeleccion(ModoSeleccion.OBJETO)
+            val selPt = ptAPx(60f, 90f)
+            assertTrue(vm.alIniciarTrazo(selPt.first, selPt.second, 0.5f, false))
+            vm.alFinalizarTrazo()
+            assertNotNull(vm.seleccionActiva)
+            assertTrue(vm.copiarSeleccionActiva())
+
+            // Mover puntero a (350, 420) pt en la hoja y pegar -> debe centrarse exactamente ahí
+            val destinoPx = ptAPx(350f, 420f)
+            vm.alActualizarHover(visible = true, xPx = destinoPx.first, yPx = destinoPx.second, borradorRapido = false)
+            assertTrue(vm.pegarPortapapelesVectorial(enPuntero = true))
+            val pegado = p.documento.paginas[0].capas[0].elementos.last() as ElementoPagina.Trazo
+            val cajaPeg = pegado.boundingBox()
+            assertEquals("El centro X pegado debe coincidir con el puntero", 350f, (cajaPeg.left + cajaPeg.right) * 0.5f, 3f)
+            assertEquals("El centro Y pegado debe coincidir con el puntero", 420f, (cajaPeg.top + cajaPeg.bottom) * 0.5f, 3f)
         } finally {
             vm.guardarEstadoAlCerrar()
         }

@@ -91,7 +91,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
 - **Siguiente tarea pendiente:** `W6.3` (validación física final del usuario en los 3 dispositivos: IdeaPad 5 `archivar = false` ↔ PC Escritorio `archivar = true` ↔ Honor Pad 9) + Gate `GW6.1`–`GW6.5` y `🔒 CIERRE OFICIAL` *(el código de `W6.1`, `W6.2`, retiro limpio de Tkinter en `W6.3` y `W6.4` ya está completado y verificado)*.
-- **Último hito completado:** `W6.A1` (correcciones del Bloque B: Z-order exacto en borrador Blanco+Preciso vía `IndiceEspacialPagina.reemplazarPorMultiples`, aristas poligonales 100 % rectas sin abombamiento Catmull-Rom en Rectángulo/Triángulo/Ejes X-Y/Flechas, Auto-formas reforzadas para cuadrados/rectángulos/triángulos, gesto «Punta quieta» habilitado en Mano/Spline/Texto/Objeto/neutro, y deselección limpia de Texto y herramientas activas; `42/42` tests `nucleo/`, `50/50` tests `windows/`, R5 completo en `tableta/`, MSI + Portable ZIP + instalación local reempaquetados).
+- **Último hito completado:** `W6.A2` (pegado en posición del puntero en Windows `Ctrl+V`; límite mínimo de zoom `120 %` + aristas poligonales rectas + sincronización bidireccional automática Drive → Tablet en Android `tableta/` cumpliendo **R5**; APK instalado vía ADB en Honor Pad 9; `Apuntes.exe` local, `Apuntes-1.0.0.msi` y `Apuntes-1.0.0-Windows-Portable.zip` reempaquetados, auditados con `0` datos privados y publicados como Release en `izo-sdlg/descargas-personales`).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-31` (`W6.A1` completada, verificada y reempaquetada → pendiente validación física final del usuario en `W6.3` y Gate `GW6.1`–`GW6.5`).
+- **Última actualización:** `2026-12-31` (`W6.A2` completada, instalada en Honor Pad 9 y publicada en `izo-sdlg/descargas-personales` → pendiente validación final del usuario en IdeaPad 5 + 3 dispositivos en `W6.3` y Gate `GW6.1`–`GW6.5`).
 
 ---
 
@@ -112,7 +112,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 1 / 1 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 2 / 2 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -561,6 +561,12 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Habilitar el gesto **Punta quieta** (mantener presionado para invocar la barra flotante) también en **Mano**, **Spline**, **Texto**, **Selección Objeto** y estado neutro (tanto lápiz WinInk como mouse).
     - Añadir estado neutro `HerramientaEditorDesktop.NINGUNA`: salir de **Texto** al pulsar *Cancelar*/*Listo* (`Esc`), deseleccionar herramientas sin popover (`Mano`, `Espacio vertical`, `Texto`, `Láser`) con un segundo clic y permitir deseleccionar herramientas con popover (`Bolígrafo`, `Resaltador`, `Borrador`, `Selección`, `Formas`) al clicar de nuevo con su popover abierto.
     - Recompilar tests (`nucleo/`, `windows/`, verificación R5 completa en `tableta/`) y reempaquetar MSI, Portable ZIP e instalación local (`%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`).
+- [x] **W6.A2 — Pegado en posición del puntero (Windows), zoom mínimo 120 % + sync bidireccional Drive → Tablet (Android R5), instalación ADB y Release portable en `descargas-personales`**
+  - **Archivos a modificar:** `windows/` (`EditorDesktopViewModel.kt`, `MotoresAvanzadosWindowsTest.kt`), `tableta/` (`VistaLienzo.kt`, `MotorTrazo.kt`, `RepositorioApuntes.kt`, `BibliotecaViewModel.kt`, `MotorLienzoTest.kt`, `SincronizacionLotesYDriveTest.kt`).
+  - **Qué hacer:**
+    - En Windows: registrar la última posición del puntero sobre el lienzo y centrar en esa posición los elementos pegados (`Ctrl+V` vectorial o imagen), manteniendo el offset fijo solo en *Duplicar* (`Ctrl+D`) o si el puntero no está sobre una página.
+    - En Android (`tableta/`, cumpliendo **R5** sin tocar `PLAN_EJECUCION.md`): igualar `EstadoCamaraLienzo.ZOOM_MIN = 1.20f` al límite mínimo `120 %` de Windows, replicar el guard de esquinas agudas (`cos < 0.55f`) en `MotorTrazo.kt` y añadir sincronización automática Drive → Tablet (`RepositorioApuntes.sincronizarActualizacionesDesdeDrive`) para descargar cambios más recientes guardados desde PC sobre cuadernos locales ya existentes (respetando cambios pendientes en cola).
+    - Compilar y verificar tests (`nucleo/`, `windows/`, R5 completo en `tableta/`), instalar APK actualizado en Honor Pad 9 vía ADB, reempaquetar Windows + auditoría de seguridad y publicar el Release portable en `izo-sdlg/descargas-personales`.
 
 ### Puerta de Salida — Gate Fase W6 (100% Obligatorio)
 - [ ] `GW6.1` **IdeaPad 5 2-en-1:** cambio automático `Modo Tablet 2-en-1 ↔ Escritorio`, rechazo de palma perfecto, presión/inclinación, navegación táctil con dedos y 2 botones laterales verificados.

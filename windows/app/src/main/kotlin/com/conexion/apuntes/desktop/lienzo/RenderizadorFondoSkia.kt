@@ -6,6 +6,8 @@ import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.RectanguloPt
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.ColorFilter
+import org.jetbrains.skia.ColorMatrix
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.Rect
@@ -88,10 +90,30 @@ object RenderizadorFondoSkia {
             colorGuardadoArgb
         }
 
-    fun debeRecolorearTintaOscura(fondo: FondoPagina, modoNoche: Boolean): Boolean = when (fondo) {
+    fun debeRecolorearTintaOscura(
+        fondo: FondoPagina,
+        modoNoche: Boolean,
+        recolorearPdfNoche: Boolean = false,
+    ): Boolean = when (fondo) {
         is FondoPagina.Solido -> (modoNoche && esColorBlancoPorDefecto(fondo.colorArgb)) || esColorOscuro(fondo.colorArgb)
+        is FondoPagina.Pdf -> modoNoche && recolorearPdfNoche
         else -> false
     }
+
+    /**
+     * Filtro matricial Skia de recoloración inteligente para PDFs en **Noche Mate**:
+     * invierte luminosidad preservando tonos (`invert(1) + hue-rotate(180°)`) y mapea blanco puro
+     * `#FFFFFF` -> papel Noche Mate `#1B1C20` y texto negro `#000000` -> tinta suave `#E7E8EC`,
+     * sin alterar jamás el archivo PDF ni las anotaciones guardadas/exportadas.
+     */
+    fun crearFiltroRecoloracionPdfNoche(): ColorFilter = ColorFilter.makeMatrix(
+        ColorMatrix(
+            0.4592f, -1.1440f, -0.1152f, 0f, 0.906f,
+            -0.3408f, -0.3440f, -0.1152f, 0f, 0.910f,
+            -0.3408f, -1.1440f, 0.6848f, 0f, 0.925f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
 
     fun dibujarFondoSolido(
         canvas: Canvas,

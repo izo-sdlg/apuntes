@@ -13,6 +13,7 @@ data class PreferenciasDesktop(
     val modoNoche: Boolean = false,
     val barraFijada: Boolean = false,
     val umbralPuntaQuietaMs: Long = 460L,
+    val recolorearPdfNoche: Boolean = true,
     val ultimaCarpetaXopp: String? = null,
     val ultimaCarpetaImagen: String? = null,
     val ultimaCarpetaPdf: String? = null,
@@ -31,6 +32,7 @@ data class PreferenciasDesktop(
                     barraFijada = props.getProperty("barra_fijada", "false").toBoolean(),
                     umbralPuntaQuietaMs = props.getProperty("umbral_punta_quieta_ms", "460")
                         .toLongOrNull()?.coerceIn(250L, 1200L) ?: 460L,
+                    recolorearPdfNoche = props.getProperty("recolorear_pdf_noche", "true").toBoolean(),
                     ultimaCarpetaXopp = props.getProperty("ultima_carpeta_xopp")?.takeIf { it.isNotBlank() },
                     ultimaCarpetaImagen = props.getProperty("ultima_carpeta_imagen")?.takeIf { it.isNotBlank() },
                     ultimaCarpetaPdf = props.getProperty("ultima_carpeta_pdf")?.takeIf { it.isNotBlank() },
@@ -49,6 +51,7 @@ data class PreferenciasDesktop(
                     setProperty("modo_noche", prefs.modoNoche.toString())
                     setProperty("barra_fijada", prefs.barraFijada.toString())
                     setProperty("umbral_punta_quieta_ms", prefs.umbralPuntaQuietaMs.toString())
+                    setProperty("recolorear_pdf_noche", prefs.recolorearPdfNoche.toString())
                     prefs.ultimaCarpetaXopp?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_xopp", it) }
                     prefs.ultimaCarpetaImagen?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_imagen", it) }
                     prefs.ultimaCarpetaPdf?.takeIf { it.isNotBlank() }?.let { setProperty("ultima_carpeta_pdf", it) }

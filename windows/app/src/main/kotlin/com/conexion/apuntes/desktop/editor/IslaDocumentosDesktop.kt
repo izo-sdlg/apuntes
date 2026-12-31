@@ -95,6 +95,12 @@ fun IslasSuperioresDesktop(
     onSeleccionarCapa: (Int) -> Unit,
     onAgregarCapa: () -> Unit,
     onAlternarVisibilidadCapa: (Int) -> Unit,
+    onRenombrarCapa: (Int, String) -> Unit,
+    onEliminarCapa: (Int) -> Unit,
+    onFusionarCapaAbajo: (Int) -> Unit,
+    onAlternarOcultarFondo: () -> Unit,
+    onAlternarRecolorearPdfNoche: () -> Unit,
+    onEditandoNombreCapaCambio: (Boolean) -> Unit,
     onCambiarModo: (PreferenciaModoDispositivo) -> Unit,
     onAlternarTema: () -> Unit,
     modifier: Modifier = Modifier,
@@ -425,7 +431,7 @@ fun IslasSuperioresDesktop(
             }
         }
 
-        // Popover Capas (`width = 236dp`, `radius = 20dp`)
+        // Popover Capas (`width = 276dp`, `radius = 20dp`): renombrar, visibilidad, fusionar abajo, borrar, fondo y PDF modo noche
         AnimatedVisibility(
             visible = ui.popoverAbierto == PopoverEditorDesktop.CAPAS,
             enter = menuIn(transformOrigin = TransformOrigin(1f, 0f)),
@@ -434,12 +440,18 @@ fun IslasSuperioresDesktop(
                 .align(Alignment.TopEnd)
                 .padding(top = 68.dp, end = 16.dp),
         ) {
+            var capaRenombrandoIdx by remember { mutableStateOf<Int?>(null) }
+            var textoCapa by remember { mutableStateOf("") }
+
             DisposableEffect(Unit) {
-                onDispose { onRegistrarZonaUi("pop_capas", null) }
+                onDispose {
+                    onEditandoNombreCapaCambio(false)
+                    onRegistrarZonaUi("pop_capas", null)
+                }
             }
             Column(
                 modifier = Modifier
-                    .width(236.dp)
+                    .width(276.dp)
                     .onGloballyPositioned { onRegistrarZonaUi("pop_capas", it.boundsInWindow()) }
                     .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(20.dp))
                     .padding(12.dp),
@@ -461,35 +473,209 @@ fun IslasSuperioresDesktop(
                         TextoCalmo("+ Nueva", TipografiaPapelCalmo.badge10(c.accent, FontWeight.SemiBold))
                     }
                 }
-                ui.capasPaginaActual.forEachIndexed { idx, (nombre, visible) ->
+                // Mostrar de arriba hacia abajo (orden visual de apilamiento como Xournal++ / maqueta)
+                ui.capasPaginaActual.indices.reversed().forEach { idx ->
+                    val (nombre, visible) = ui.capasPaginaActual[idx]
                     val activa = idx == ui.capaActiva
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (activa) c.accentSoft else c.rowHover)
                             .clickable { onSeleccionarCapa(idx) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextoCalmo(
+                                texto = nombre,
+                                estilo = TipografiaPapelCalmo.subtitulo11(
+                                    if (activa) c.accent else c.ink,
+                                    if (activa) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (capaRenombrandoIdx == idx) {
+                                            capaRenombrandoIdx = null
+                                            onEditandoNombreCapaCambio(false)
+                                        } else {
+                                            capaRenombrandoIdx = idx
+                                            textoCapa = nombre
+                                            onEditandoNombreCapaCambio(true)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                IconoCalmo(icono = IconosPapelCalmo.Edit, tint = c.muted, tamano = 13.dp)
+                            }
+                            if (idx > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(c.card)
+                                        .clickable { onFusionarCapaAbajo(idx) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    TextoCalmo("↓", TipografiaPapelCalmo.badge10(c.ink, FontWeight.SemiBold))
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (visible) c.verdeFondo else c.card)
+                                    .clickable { onAlternarVisibilidadCapa(idx) }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                TextoCalmo(
+                                    texto = if (visible) "Ver" else "Oculta",
+                                    estilo = TipografiaPapelCalmo.badge10(if (visible) c.verdeOk else c.muted),
+                                )
+                            }
+                            if (ui.capasPaginaActual.size > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(c.peligroSuave)
+                                        .clickable { onEliminarCapa(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    IconoCalmo(icono = IconosPapelCalmo.Close, tint = c.peligro, tamano = 11.dp)
+                                }
+                            }
+                        }
+
+                        if (capaRenombrandoIdx == idx) {
+                            val focusReq = remember(idx) { FocusRequester() }
+                            LaunchedEffect(idx) {
+                                try {
+                                    focusReq.requestFocus()
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(c.card)
+                                    .border(1.dp, c.accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                BasicTextField(
+                                    value = textoCapa,
+                                    onValueChange = { textoCapa = it },
+                                    singleLine = true,
+                                    textStyle = TipografiaPapelCalmo.subtitulo11(c.ink),
+                                    cursorBrush = SolidColor(c.accent),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .focusRequester(focusReq)
+                                        .onPreviewKeyEvent { kev ->
+                                            if (kev.type == KeyEventType.KeyDown) {
+                                                when (kev.key) {
+                                                    Key.Enter, Key.NumPadEnter -> {
+                                                        onRenombrarCapa(idx, textoCapa)
+                                                        capaRenombrandoIdx = null
+                                                        onEditandoNombreCapaCambio(false)
+                                                        true
+                                                    }
+                                                    Key.Escape -> {
+                                                        capaRenombrandoIdx = null
+                                                        onEditandoNombreCapaCambio(false)
+                                                        true
+                                                    }
+                                                    else -> false
+                                                }
+                                            } else false
+                                        },
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(c.accent)
+                                        .clickable {
+                                            onRenombrarCapa(idx, textoCapa)
+                                            capaRenombrandoIdx = null
+                                            onEditandoNombreCapaCambio(false)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    TextoCalmo("OK", TipografiaPapelCalmo.badge10(Color.White, FontWeight.SemiBold))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+
+                // Fila Fondo (ocultar / mostrar plantilla o PDF de fondo)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.rowHover)
+                        .clickable(onClick = onAlternarOcultarFondo)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val etiquetaFondo = if (ui.esDocumentoPdfActivo) "Fondo (PDF)" else "Fondo (${ui.plantillaEstiloActual.nombreUi})"
+                    TextoCalmo(etiquetaFondo, TipografiaPapelCalmo.subtitulo11(c.muted), maxLines = 1)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (!ui.ocultarFondo) c.verdeFondo else c.card)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        TextoCalmo(
+                            texto = if (!ui.ocultarFondo) "Ver" else "Oculto",
+                            estilo = TipografiaPapelCalmo.badge10(if (!ui.ocultarFondo) c.verdeOk else c.muted),
+                        )
+                    }
+                }
+
+                // Recoloración Modo Noche en PDFs (sin alterar el archivo PDF guardado ni exportado)
+                if (ui.esDocumentoPdfActivo && esOscuro) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (ui.recolorearPdfNoche) c.accentSoft else c.rowHover)
+                            .clickable(onClick = onAlternarRecolorearPdfNoche)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         TextoCalmo(
-                            texto = nombre,
-                            estilo = TipografiaPapelCalmo.subtitulo11(
-                                if (activa) c.accent else c.ink,
-                                if (activa) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
+                            "Modo noche en PDF",
+                            TipografiaPapelCalmo.subtitulo11(if (ui.recolorearPdfNoche) c.accent else c.ink, FontWeight.Medium),
                         )
                         Box(
                             modifier = Modifier
+                                .size(width = 32.dp, height = 18.dp)
                                 .clip(CircleShape)
-                                .background(if (visible) c.verdeFondo else c.card)
-                                .clickable { onAlternarVisibilidadCapa(idx) }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .background(if (ui.recolorearPdfNoche) c.accent else c.border)
+                                .padding(2.dp),
+                            contentAlignment = if (ui.recolorearPdfNoche) Alignment.CenterEnd else Alignment.CenterStart,
                         ) {
-                            TextoCalmo(
-                                texto = if (visible) "Visible" else "Oculta",
-                                estilo = TipografiaPapelCalmo.badge10(if (visible) c.verdeOk else c.muted),
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
                             )
                         }
                     }

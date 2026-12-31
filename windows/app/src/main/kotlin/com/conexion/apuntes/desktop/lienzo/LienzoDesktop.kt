@@ -9,19 +9,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
 import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
+import com.conexion.apuntes.desktop.editor.EditorDesktopViewModel
 import com.conexion.apuntes.desktop.editor.EstadoImagenSeleccionada
+import com.conexion.apuntes.desktop.editor.OverlaysAvanzadosLienzo
 import com.conexion.apuntes.desktop.tema.LocalPapelCalmo
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.RectanguloPt
 import com.conexion.apuntes.motor.IndiceEspacialDocumento
+import com.conexion.apuntes.motor.ModoSeleccion
+import org.jetbrains.skia.Font
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontStyle
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
+import org.jetbrains.skia.PaintStrokeCap
+import org.jetbrains.skia.Path
 import org.jetbrains.skia.PathEffect
 import org.jetbrains.skia.RRect
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import java.io.File
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -287,6 +296,7 @@ fun LienzoDesktop(
     obtenerTrazoHumedo: () -> TrazoHumedoActivo?,
     obtenerCursor: () -> EstadoCursorLienzo,
     obtenerImagenSeleccionada: () -> EstadoImagenSeleccionada? = { null },
+    obtenerOverlaysAvanzados: () -> OverlaysAvanzadosLienzo = { OverlaysAvanzadosLienzo() },
     motorInstrumentos: MotorInstrumentosDesktop? = null,
     archivoBgPdf: File? = null,
     archivoXoppReferencia: File? = null,
@@ -308,6 +318,10 @@ fun LienzoDesktop(
         val trazoHumedo = obtenerTrazoHumedo()
         val cursor = obtenerCursor()
         val imgSel = obtenerImagenSeleccionada()
+        val overlays = obtenerOverlaysAvanzados()
+        val ocultarFondo = overlays.ocultarFondo
+        val recolorearPdfNoche = overlays.recolorearPdfNoche
+        val aplicarFiltroPdfNoche = modoNoche && recolorearPdfNoche && !ocultarFondo
 
         val skia = drawContext.canvas.nativeCanvas
         val vpW = size.width
@@ -349,7 +363,12 @@ fun LienzoDesktop(
             // Fondo base inmediato mientras cargan teselas
             val colorPapelVisual = when (val f = pagina.fondo) {
                 is FondoPagina.Solido -> RenderizadorFondoSkia.resolverColorPapelVisual(f.colorArgb, modoNoche)
-                is FondoPagina.Pdf -> if (modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB else 0xFFFFFFFF.toInt()
+                is FondoPagina.Pdf -> when {
+                    ocultarFondo -> if (modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
+                    aplicarFiltroPdfNoche -> RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB
+                    modoNoche -> RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
+                    else -> 0xFFFFFFFF.toInt()
+                }
                 else -> if (modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
             }
             Paint().use { pPapel ->
@@ -358,16 +377,25 @@ fun LienzoDesktop(
                 skia.drawRect(pageRectPx, pPapel)
             }
 
-            val fondoPdfPagina = pagina.fondo as? FondoPagina.Pdf
+            val fondoPdfPagina = if (ocultarFondo) null else pagina.fondo as? FondoPagina.Pdf
             val pdfFilePagina = if (fondoPdfPagina != null) {
                 RenderizadorPdfDesktop.resolverPdfParaFondo(fondoPdfPagina, archivoBgPdf, archivoXoppReferencia)
             } else {
                 null
             }
             val previewPdfRapido = if (fondoPdfPagina != null && pdfFilePagina != null) {
-                RenderizadorPdfDesktop.obtenerPreviewRapidoCacheado(pdfFilePagina, fondoPdfPagina.pageNo, modoNoche)
+                RenderizadorPdfDesktop.obtenerPreviewRapidoCacheado(
+                    pdfFilePagina,
+                    fondoPdfPagina.pageNo,
+                    if (aplicarFiltroPdfNoche) false else modoNoche,
+                )
             } else {
                 null
+            }
+            val recolorearTintaPagina = if (ocultarFondo) {
+                modoNoche
+            } else {
+                RenderizadorFondoSkia.debeRecolorearTintaOscura(pagina.fondo, modoNoche, recolorearPdfNoche)
             }
 
             // Teselas visibles de la página
@@ -382,7 +410,15 @@ fun LienzoDesktop(
                 )
                 for (ty in rango[1]..rango[3]) {
                     for (tx in rango[0]..rango[2]) {
-                        val clave = ClaveTeselaSkia(marco.paginaIndice, zoomBucket, tx, ty, modoNoche)
+                        val clave = ClaveTeselaSkia(
+                            paginaIndice = marco.paginaIndice,
+                            zoomBucket = zoomBucket,
+                            tileX = tx,
+                            tileY = ty,
+                            modoNoche = modoNoche,
+                            recolorearPdfNoche = recolorearPdfNoche,
+                            ocultarFondo = ocultarFondo,
+                        )
                         val tileImg = cacheTeselas.obtener(clave)
                         val tLeftPt = tx * tamanoTilePt
                         val tTopPt = ty * tamanoTilePt
@@ -420,25 +456,33 @@ fun LienzoDesktop(
                                     (tRightPt / pagina.width) * previewPdfRapido.width,
                                     (tBottomPt / pagina.height) * previewPdfRapido.height,
                                 )
-                                skia.drawImageRect(previewPdfRapido, src, dst, SamplingMode.LINEAR, null, true)
+                                if (aplicarFiltroPdfNoche) {
+                                    Paint().use { pFiltro ->
+                                        pFiltro.colorFilter = RenderizadorFondoSkia.crearFiltroRecoloracionPdfNoche()
+                                        skia.drawImageRect(previewPdfRapido, src, dst, SamplingMode.LINEAR, pFiltro, true)
+                                    }
+                                } else {
+                                    skia.drawImageRect(previewPdfRapido, src, dst, SamplingMode.LINEAR, null, true)
+                                }
                             }
                             skia.save()
                             skia.translate(pLeftPx, pTopPx)
                             skia.scale(pxPorPt, pxPorPt)
                             val region = RectanguloPt(tLeftPt, tTopPt, tRightPt, tBottomPt)
                             skia.clipRect(Rect.makeLTRB(tLeftPt, tTopPt, tRightPt, tBottomPt))
-                            (pagina.fondo as? FondoPagina.Solido)?.let { fSol ->
-                                RenderizadorFondoSkia.dibujarFondoSolido(
-                                    canvas = skia,
-                                    pagina = pagina,
-                                    fondo = fSol,
-                                    regionPt = region,
-                                    pxPorPt = pxPorPt,
-                                    modoNoche = modoNoche,
-                                    pintarRellenoPapel = false,
-                                )
+                            if (!ocultarFondo) {
+                                (pagina.fondo as? FondoPagina.Solido)?.let { fSol ->
+                                    RenderizadorFondoSkia.dibujarFondoSolido(
+                                        canvas = skia,
+                                        pagina = pagina,
+                                        fondo = fSol,
+                                        regionPt = region,
+                                        pxPorPt = pxPorPt,
+                                        modoNoche = modoNoche,
+                                        pintarRellenoPapel = false,
+                                    )
+                                }
                             }
-                            val recolorear = RenderizadorFondoSkia.debeRecolorearTintaOscura(pagina.fondo, modoNoche)
                             val capasVisibles = BooleanArray(pagina.capas.size) { idx -> pagina.capas[idx].visible }
                             val regExp = RectanguloPt(region.left - 8f, region.top - 8f, region.right + 8f, region.bottom + 8f)
                             val visibles = indiceEspacial.obtenerPagina(marco.paginaIndice)
@@ -451,7 +495,7 @@ fun LienzoDesktop(
                                         elemento = el,
                                         pxPorPt = pxPorPt,
                                         modoNoche = modoNoche,
-                                        recolorearTintaOscura = recolorear,
+                                        recolorearTintaOscura = recolorearTintaPagina,
                                         colorPapelVisualArgb = colorPapelVisual,
                                     )
                                 }
@@ -467,16 +511,193 @@ fun LienzoDesktop(
                 skia.save()
                 skia.translate(pLeftPx, pTopPx)
                 skia.scale(pxPorPt, pxPorPt)
-                val recolorear = RenderizadorFondoSkia.debeRecolorearTintaOscura(pagina.fondo, modoNoche)
                 MotorTrazoSkia.dibujarTrazoHumedo(
                     canvas = skia,
                     humedo = trazoHumedo,
                     pxPorPt = pxPorPt,
                     modoNoche = modoNoche,
-                    recolorearTintaOscura = recolorear,
+                    recolorearTintaOscura = recolorearTintaPagina,
                     colorPapelVisualArgb = colorPapelVisual,
                 )
                 skia.restore()
+            }
+
+            // Vista previa GPU de Formas geométricas y nodos de Spline (`W6.1`)
+            val formaViva = overlays.formaViva
+            if (formaViva != null && formaViva.paginaIndice == marco.paginaIndice) {
+                skia.save()
+                skia.translate(pLeftPx, pTopPx)
+                skia.scale(pxPorPt, pxPorPt)
+                for (tr in formaViva.trazos) {
+                    MotorTrazoSkia.dibujarTrazo(
+                        canvas = skia,
+                        trazo = tr,
+                        pxPorPt = pxPorPt,
+                        modoNoche = modoNoche,
+                        recolorearTintaOscura = recolorearTintaPagina,
+                        colorPapelVisualArgb = colorPapelVisual,
+                    )
+                }
+                if (formaViva.nodosSplinePt.isNotEmpty()) {
+                    val accentArgb = if (modoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val fillNodo = if (modoNoche) 0xFF212328.toInt() else 0xFFFCFBF8.toInt()
+                    val rNodo = (4.5f / pxPorPt).coerceIn(2.2f, 8f)
+                    Paint().use { pFill ->
+                        pFill.isAntiAlias = true
+                        pFill.mode = PaintMode.FILL
+                        pFill.color = fillNodo
+                        Paint().use { pStroke ->
+                            pStroke.isAntiAlias = true
+                            pStroke.mode = PaintMode.STROKE
+                            pStroke.strokeWidth = (1.6f / pxPorPt).coerceIn(0.8f, 3f)
+                            pStroke.color = accentArgb
+                            for ((nx, ny) in formaViva.nodosSplinePt) {
+                                skia.drawCircle(nx, ny, rNodo, pFill)
+                                skia.drawCircle(nx, ny, rNodo, pStroke)
+                            }
+                        }
+                    }
+                }
+                skia.restore()
+            }
+
+            // Guía interactiva de Espacio Vertical (`W6.1`)
+            val vspace = overlays.espacioVertical
+            if (vspace != null && vspace.paginaIndice == marco.paginaIndice) {
+                val yCortePx = pTopPx + vspace.yCortePt * pxPorPt
+                val yActualPx = pTopPx + vspace.yActualPt * pxPorPt
+                val accentArgb = if (modoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                val bandaArgb = if (modoNoche) 0x265AA9FF else 0x1A007AFF
+                Paint().use { pBand ->
+                    pBand.mode = PaintMode.FILL
+                    pBand.color = bandaArgb
+                    skia.drawRect(Rect.makeLTRB(pLeftPx, min(yCortePx, yActualPx), pRightPx, max(yCortePx, yActualPx)), pBand)
+                }
+                Paint().use { pDash ->
+                    pDash.isAntiAlias = true
+                    pDash.mode = PaintMode.STROKE
+                    pDash.strokeWidth = 1.6.dp.toPx()
+                    pDash.color = accentArgb
+                    pDash.pathEffect = PathEffect.makeDash(floatArrayOf(7.dp.toPx(), 4.dp.toPx()), 0f)
+                    skia.drawLine(pLeftPx, yCortePx, pRightPx, yCortePx, pDash)
+                }
+                Paint().use { pSolid ->
+                    pSolid.isAntiAlias = true
+                    pSolid.mode = PaintMode.STROKE
+                    pSolid.strokeWidth = 2.dp.toPx()
+                    pSolid.color = accentArgb
+                    skia.drawLine(pLeftPx, yActualPx, pRightPx, yActualPx, pSolid)
+                }
+                // Píldora en vivo con desplazamiento en cm
+                val signo = if (vspace.deltaCm >= 0f) "+" else "−"
+                val textoCm = String.format(Locale.US, "%s%.1f cm", signo, kotlin.math.abs(vspace.deltaCm))
+                val cxPill = (pLeftPx + pRightPx) * 0.5f
+                val cyPill = yActualPx - 18.dp.toPx()
+                val pillW = 68.dp.toPx()
+                val pillH = 22.dp.toPx()
+                Paint().use { pPill ->
+                    pPill.isAntiAlias = true
+                    pPill.color = accentArgb
+                    skia.drawRRect(RRect.makeLTRB(cxPill - pillW * 0.5f, cyPill - pillH * 0.5f, cxPill + pillW * 0.5f, cyPill + pillH * 0.5f, pillH * 0.5f), pPill)
+                }
+                val tf = FontMgr.default.matchFamilyStyle("Segoe UI", FontStyle.BOLD)
+                    ?: FontMgr.default.matchFamilyStyle(null, FontStyle.BOLD)
+                Font(tf, 11.dp.toPx()).use { fnt ->
+                    Paint().use { pTxt ->
+                        pTxt.isAntiAlias = true
+                        pTxt.color = 0xFFFFFFFF.toInt()
+                        val wTxt = fnt.measureTextWidth(textoCm)
+                        skia.drawString(textoCm, cxPill - wTxt * 0.5f, cyPill + 4.dp.toPx(), fnt, pTxt)
+                    }
+                }
+            }
+
+            // Gesto de captura Lazo / Rectángulo en vivo (`W6.1`)
+            val gestoSel = overlays.gestoSeleccion
+            if (gestoSel != null && gestoSel.paginaIndice == marco.paginaIndice) {
+                val accentArgb = if (modoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                val fillArgb = if (modoNoche) 0x245AA9FF else 0x18007AFF
+                if (gestoSel.modo == ModoSeleccion.LAZO && gestoSel.poligonoPt.size >= 4) {
+                    Path().use { path ->
+                        val pts = gestoSel.poligonoPt
+                        path.moveTo(pLeftPx + pts[0] * pxPorPt, pTopPx + pts[1] * pxPorPt)
+                        var i = 2
+                        while (i + 1 < pts.size) {
+                            path.lineTo(pLeftPx + pts[i] * pxPorPt, pTopPx + pts[i + 1] * pxPorPt)
+                            i += 2
+                        }
+                        path.closePath()
+                        Paint().use { pf ->
+                            pf.isAntiAlias = true
+                            pf.mode = PaintMode.FILL
+                            pf.color = fillArgb
+                            skia.drawPath(path, pf)
+                        }
+                        Paint().use { ps ->
+                            ps.isAntiAlias = true
+                            ps.mode = PaintMode.STROKE
+                            ps.strokeWidth = 1.6.dp.toPx()
+                            ps.color = accentArgb
+                            ps.pathEffect = PathEffect.makeDash(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                            skia.drawPath(path, ps)
+                        }
+                    }
+                } else if (gestoSel.modo == ModoSeleccion.RECTANGULO && gestoSel.rectPt != null) {
+                    val r = gestoSel.rectPt
+                    val rectPx = Rect.makeLTRB(
+                        pLeftPx + r.left * pxPorPt,
+                        pTopPx + r.top * pxPorPt,
+                        pLeftPx + r.right * pxPorPt,
+                        pTopPx + r.bottom * pxPorPt,
+                    )
+                    Paint().use { pf ->
+                        pf.mode = PaintMode.FILL
+                        pf.color = fillArgb
+                        skia.drawRect(rectPx, pf)
+                    }
+                    Paint().use { ps ->
+                        ps.isAntiAlias = true
+                        ps.mode = PaintMode.STROKE
+                        ps.strokeWidth = 1.6.dp.toPx()
+                        ps.color = accentArgb
+                        ps.pathEffect = PathEffect.makeDash(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                        skia.drawRect(rectPx, ps)
+                    }
+                }
+            }
+
+            // Puntero láser efímero GPU (`fadeOut = 550 ms`)
+            val ptsLaserPag = overlays.puntosLaser.filter { it.paginaIndice == marco.paginaIndice }
+            if (ptsLaserPag.isNotEmpty()) {
+                val ahora = overlays.ahoraLaserMs
+                val dur = EditorDesktopViewModel.DURACION_LASER_MS.toFloat()
+                Paint().use { pGlow ->
+                    pGlow.isAntiAlias = true
+                    pGlow.mode = PaintMode.STROKE
+                    pGlow.strokeCap = PaintStrokeCap.ROUND
+                    Paint().use { pCore ->
+                        pCore.isAntiAlias = true
+                        pCore.mode = PaintMode.STROKE
+                        pCore.strokeCap = PaintStrokeCap.ROUND
+                        for (i in 1 until ptsLaserPag.size) {
+                            val a = ptsLaserPag[i - 1]
+                            val b = ptsLaserPag[i]
+                            val edad = (ahora - b.tiempoMs).coerceAtLeast(0L)
+                            val vida = (1f - edad / dur).coerceIn(0f, 1f)
+                            if (vida <= 0.01f || (b.tiempoMs - a.tiempoMs) > 120L) continue
+                            val ax = pLeftPx + a.xPt * pxPorPt
+                            val ay = pTopPx + a.yPt * pxPorPt
+                            val bx = pLeftPx + b.xPt * pxPorPt
+                            val by = pTopPx + b.yPt * pxPorPt
+                            pGlow.strokeWidth = (9.dp.toPx() * vida).coerceAtLeast(2f)
+                            pGlow.color = (((vida * 130f).toInt().coerceIn(0, 255)) shl 24) or 0xFF2D3A
+                            skia.drawLine(ax, ay, bx, by, pGlow)
+                            pCore.strokeWidth = (3.dp.toPx() * vida).coerceAtLeast(1f)
+                            pCore.color = (((vida * 245f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                            skia.drawLine(ax, ay, bx, by, pCore)
+                        }
+                    }
+                }
             }
 
             skia.restore()
@@ -488,6 +709,61 @@ fun LienzoDesktop(
                 pBorde.strokeWidth = 1f
                 pBorde.color = if (modoNoche) 0x1FFFFFFF else 0x181D1F24
                 skia.drawRRect(pageRRect, pBorde)
+            }
+
+            // Caja de transformación «Papel Calmo» de Selección Avanzada (4 esquinas + manija superior ↻)
+            val selAct = overlays.seleccionActiva
+            if (selAct != null && selAct.paginaIndice == marco.paginaIndice && !selAct.estaVacia) {
+                val caja = selAct.cajaPt
+                val sL = (marco.leftPt + caja.left) * pxPorPt + camara.offsetXPx
+                val sT = (marco.topPt + caja.top) * pxPorPt + camara.offsetYPx
+                val sR = (marco.leftPt + caja.right) * pxPorPt + camara.offsetXPx
+                val sB = (marco.topPt + caja.bottom) * pxPorPt + camara.offsetYPx
+                val accentArgb = if (modoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                val fillManija = if (modoNoche) 0xFF212328.toInt() else 0xFFFCFBF8.toInt()
+
+                Paint().use { pSel ->
+                    pSel.isAntiAlias = true
+                    pSel.mode = PaintMode.STROKE
+                    pSel.strokeWidth = 1.65.dp.toPx()
+                    pSel.color = accentArgb
+                    pSel.pathEffect = PathEffect.makeDash(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                    skia.drawRect(Rect.makeLTRB(sL, sT, sR, sB), pSel)
+                }
+
+                // Tallo + manija superior circular `↻` de rotación
+                val rotX = (sL + sR) * 0.5f
+                val rotY = sT - 26.dp.toPx()
+                val rRot = 10.dp.toPx()
+                Paint().use { pStem ->
+                    pStem.isAntiAlias = true
+                    pStem.mode = PaintMode.STROKE
+                    pStem.strokeWidth = 1.5.dp.toPx()
+                    pStem.color = accentArgb
+                    skia.drawLine(rotX, sT, rotX, rotY + rRot, pStem)
+                }
+                Paint().use { pFill ->
+                    pFill.isAntiAlias = true
+                    pFill.mode = PaintMode.FILL
+                    pFill.color = fillManija
+                    Paint().use { pStroke ->
+                        pStroke.isAntiAlias = true
+                        pStroke.mode = PaintMode.STROKE
+                        pStroke.strokeWidth = 1.8.dp.toPx()
+                        pStroke.color = accentArgb
+                        // 4 esquinas de escala
+                        val rManija = 6.dp.toPx()
+                        for ((cx, cy) in arrayOf(sL to sT, sR to sT, sL to sB, sR to sB)) {
+                            skia.drawCircle(cx, cy, rManija, pFill)
+                            skia.drawCircle(cx, cy, rManija, pStroke)
+                        }
+                        // Manija rotación `↻`
+                        skia.drawCircle(rotX, rotY, rRot, pFill)
+                        skia.drawCircle(rotX, rotY, rRot, pStroke)
+                        val rArc = 4.5.dp.toPx()
+                        skia.drawArc(rotX - rArc, rotY - rArc, rotX + rArc, rotY + rArc, -55f, 275f, false, pStroke)
+                    }
+                }
             }
 
             // Marco de selección + 4 manijas circulares «Papel Calmo» sobre imagen seleccionada

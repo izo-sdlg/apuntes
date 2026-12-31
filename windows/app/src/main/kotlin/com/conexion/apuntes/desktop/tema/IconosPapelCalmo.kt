@@ -329,6 +329,51 @@ object IconosPapelCalmo {
             "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",
         )
     }
+
+    val TypeText: ImageVector by lazy {
+        construir(
+            "typeText",
+            1.75f,
+            "M4 7V5h16v2",
+            "M12 5v14",
+            "M9 19h6",
+        )
+    }
+
+    val LaserPointer: ImageVector by lazy {
+        construir(
+            "laser",
+            1.75f,
+            "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z",
+            "M12 2v3",
+            "M12 19v3",
+            "M2 12h3",
+            "M19 12h3",
+            "M4.93 4.93l2.12 2.12",
+            "M16.95 16.95l2.12 2.12",
+            "M4.93 19.07l2.12-2.12",
+            "M16.95 7.05l2.12-2.12",
+        )
+    }
+
+    val Copy: ImageVector by lazy {
+        construir(
+            "copy",
+            1.75f,
+            "M9 9h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z",
+            "M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1",
+        )
+    }
+
+    val Trash: ImageVector by lazy {
+        construir(
+            "trash",
+            1.75f,
+            "M3 6h18",
+            "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2",
+            "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6",
+        )
+    }
 }
 
 /**

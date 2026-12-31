@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W6.1` — Integrar Motores Avanzados Compartidos desde `nucleo/` (Paridad Xournal++).
-- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W5 (100%)` — Aprobada por el usuario, fusionada a `main` y Fase W6 desbloqueada (`4/4` tareas base + `5/5` modificaciones `W5.A1`–`W5.A5` + Gate `GW5.1`–`GW5.3` completos; `46/46` tests Windows + `49/49` tests Android + `assembleDebug`/`assembleRelease`/`lintVitalRelease` en verde; desplegado en Honor Pad 9 y `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`).
+- **Siguiente tarea pendiente:** `W6.2` — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo, `apuntes_winink.dll` e icono oficial «Papel Calmo»).
+- **Último hito completado:** `W6.1` — Motores avanzados compartidos implementados en `nucleo/` (`MotorFormas`, `MotorSeleccion`, `MotorEspacioVertical`, comandos avanzados de capas y compuestos en `HistorialComandos`) e integrados 1:1 en `windows/` (Formas 8 modos + Spline + Auto-formas + snapping, Selección Lazo/Rectángulo/Objeto/Multicapa con manijas de escala/rotación `↻` y barra flotante, Espacio vertical con desborde a página siguiente, Capas completas con renombrado/fusión/borrado/ocultar fondo, Cuadros de texto `<text>` inline, Puntero láser GPU y Recoloración Modo Noche inteligente en PDFs). Verificado con `40/40` tests en `nucleo/`, `49/49` tests en `windows/` (incluyendo apertura/exportación real en `Xournal++ 1.3.8`) y `testDebugUnitTest` + `assembleDebug` + `assembleRelease` + `lintVitalRelease` (`49/49` tests) en `tableta/` (Regla R5).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-31` (`🔒 CIERRE OFICIAL FASE W5 (100%)` aprobado por el usuario, fusionado a `main` y **Fase W6 desbloqueada** → siguiente ID: `W6.1`).
+- **Última actualización:** `2026-12-31` (`W6.1` completada y verificada en `nucleo/`, `windows/`, `tableta/` y Xournal++ 1.3.8 → siguiente ID: `W6.2`).
 
 ---
 
@@ -112,7 +112,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 1 / 4 (25%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -534,9 +534,10 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ### Tareas Base (Fase W6)
 
-- [ ] **W6.1 — Integrar Motores Avanzados Compartidos desde `nucleo/` (Paridad Xournal++)**
-  - **Qué hacer:** Conectar en `windows/` las herramientas avanzadas disponibles en `nucleo/` (Reglas directas: Regla/Escuadra/Compás con manijas + 2 dedos, Formas + snapping, Lazo/Selección, Espacio vertical, Capas, Cuadros de texto, Recoloración Modo Noche en PDFs, LaTeX/Láser según avance de `nucleo/`).
-  - **Verificación:** Abrir en Xournal++ 1.3.8 cuaderno usando todas las herramientas avanzadas.
+- [x] **W6.1 — Integrar Motores Avanzados Compartidos desde `nucleo/` (Paridad Xournal++)**
+  - **Archivos creados/modificados:** `nucleo/` (`MotorFormas.kt`, `MotorSeleccion.kt`, `MotorEspacioVertical.kt`, `HistorialComandos.kt`, `MotorFormasTest.kt`, `MotorSeleccionYEspacioVerticalTest.kt`), `windows/` (`EstadoMotoresAvanzadosDesktop.kt`, `EditorDesktopViewModel.kt`, `LienzoDesktop.kt`, `RenderizadorFondoSkia.kt`, `CacheTeselasSkia.kt`, `BarraFlotanteDesktop.kt`, `IslaDocumentosDesktop.kt`, `PantallaEditorDesktop.kt`, `MainDesktop.kt`, `PreferenciasDesktop.kt`, `IconosPapelCalmo.kt`, `MotoresAvanzadosWindowsTest.kt`).
+  - **Qué se implementó:** Motores puros compartidos en `nucleo/` (0 imports `android.*`) e integrados 1:1 en `windows/` (junto con Regla/Escuadra/Compás ya presentes desde `W4.A1`): Formas geométricas (8 modos: Recta, Flecha, Doble flecha, Rectángulo, Elipse, Ejes X/Y, Spline multinodo y Auto-formas + relleno + imán cuadrícula/ángulos 15°), Selección avanzada (Lazo/Rectángulo/Objeto/Multicapa con manijas de escala/rotación `↻`, recolor, copiar/cortar/pegar/duplicar, orden Z y mover entre capas), Espacio vertical con desborde a página siguiente, gestión completa de Capas (renombrar, visibilidad, fusionar hacia abajo, eliminar y ocultar fondo), Cuadros de texto `<text>` inline editables, Puntero láser GPU (`550 ms`) y Recoloración Modo Noche inteligente en PDFs (sin alterar el PDF guardado/exportado).
+  - **Verificación:** `40/40` tests JVM en `nucleo/`, `49/49` tests JVM en `windows/` (incluyendo validación píxel a píxel de Modo Noche PDF en Skia y apertura/exportación real con `Xournal++ 1.3.8`), smoke test visual Día/Noche en Windows y verificación R5 completa en `tableta/` (`49/49` `testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `lintVitalRelease`).
 
 - [ ] **W6.2 — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo)**
   - **Archivos a modificar:** `windows/app/build.gradle.kts`, icono `.ico` «Papel Calmo» generado desde el vector oficial (`ic_launcher_foreground.xml`).

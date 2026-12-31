@@ -53,6 +53,8 @@ import com.conexion.apuntes.documento.ConstantesXopp
 import com.conexion.apuntes.documento.EstiloLinea
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
+import com.conexion.apuntes.motor.ModoForma
+import com.conexion.apuntes.motor.ModoSeleccion
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
 
@@ -69,6 +71,7 @@ import kotlin.math.roundToInt
 fun BarraFlotanteDesktop(
     ui: EstadoEditorDesktopUi,
     hazeState: HazeState,
+    modoTablet2en1: Boolean,
     viewportAnchoPx: Float,
     viewportAltoPx: Float,
     onRegistrarZonaUi: (String, Rect?) -> Unit,
@@ -84,9 +87,14 @@ fun BarraFlotanteDesktop(
     onCambiarColorResaltador: (Int) -> Unit,
     onCambiarModoBorrador: (ModoBorradorDesktop) -> Unit,
     onCambiarGrosorBorrador: (Float) -> Unit,
+    onSeleccionarModoSeleccion: (ModoSeleccion) -> Unit,
+    onAlternarSeleccionMulticapa: () -> Unit,
+    onPegarVectorial: () -> Unit,
     onSeleccionarInstrumento: (InstrumentoGeometrico) -> Unit,
     onAlternarImanCuadricula: () -> Unit,
     onAlternarImanAngulos: () -> Unit,
+    onSeleccionarModoForma: (ModoForma) -> Unit,
+    onAlternarRellenoForma: () -> Unit,
     onAgregarPagina: (alFinal: Boolean, antes: Boolean) -> Unit,
     onDuplicarPagina: () -> Unit,
     onEliminarPagina: () -> Unit,
@@ -99,6 +107,8 @@ fun BarraFlotanteDesktop(
     onCambiarUmbralPuntaQuieta: (Long) -> Unit,
     onInsertarImagenArchivo: () -> Unit,
     onPegarImagenPortapapeles: () -> Unit,
+    onInsertarCuadroTexto: () -> Unit,
+    onActivarPunteroLaser: () -> Unit,
     onAbrirXopp: () -> Unit,
     onImportarPdf: () -> Unit,
     onGuardarXopp: () -> Unit,
@@ -119,12 +129,18 @@ fun BarraFlotanteDesktop(
                 HerramientaEditorDesktop.BOLIGRAFO -> IconosPapelCalmo.Pen
                 HerramientaEditorDesktop.RESALTADOR -> IconosPapelCalmo.Highlighter
                 HerramientaEditorDesktop.BORRADOR -> IconosPapelCalmo.Eraser
+                HerramientaEditorDesktop.SELECCION -> IconosPapelCalmo.Lasso
+                HerramientaEditorDesktop.FORMAS -> IconosPapelCalmo.Shapes
+                HerramientaEditorDesktop.ESPACIO_VERTICAL -> IconosPapelCalmo.VSpace
+                HerramientaEditorDesktop.TEXTO -> IconosPapelCalmo.TypeText
+                HerramientaEditorDesktop.LASER -> IconosPapelCalmo.LaserPointer
                 HerramientaEditorDesktop.MANO -> IconosPapelCalmo.Hand
             }
             val colorActual = when (ui.herramienta) {
                 HerramientaEditorDesktop.RESALTADOR -> Color(ui.colorResaltadorArgb).copy(alpha = 0.9f)
                 HerramientaEditorDesktop.BORRADOR -> c.peligro
-                HerramientaEditorDesktop.MANO -> c.muted
+                HerramientaEditorDesktop.LASER -> Color(0xFFFF3B30)
+                HerramientaEditorDesktop.MANO, HerramientaEditorDesktop.SELECCION, HerramientaEditorDesktop.ESPACIO_VERTICAL -> c.accent
                 else -> if (c.esOscuro && (ui.colorBoligrafoArgb and 0x00FFFFFF) == 0x1D1F24) c.ink else Color(ui.colorBoligrafoArgb)
             }
             Row(
@@ -159,9 +175,9 @@ fun BarraFlotanteDesktop(
             }
         }
 
-        // Estado C — Cápsula Completa (`54dp` de altura)
+        // Estado C — Cápsula Completa (`54dp` de altura, 8 herramientas 1:1 Papel Calmo + Mano en Escritorio)
         val barraEnPunta = !ui.barraFijada && ui.barraPosicionXPx != null && ui.barraPosicionYPx != null
-        val anchoBarraPx = with(density) { 514.dp.toPx() }
+        val anchoBarraPx = with(density) { (if (modoTablet2en1) 556.dp else 598.dp).toPx() }
         val altoBarraPx = with(density) { 54.dp.toPx() }
         val margenPx = with(density) { 18.dp.toPx() }
         val barraEnPuntaX = if (barraEnPunta) {
@@ -215,9 +231,9 @@ fun BarraFlotanteDesktop(
                     onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.BORRADOR) },
                 )
                 BotonHerramienta(
-                    icono = IconosPapelCalmo.Hand,
-                    activa = ui.herramienta == HerramientaEditorDesktop.MANO,
-                    onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.MANO) },
+                    icono = IconosPapelCalmo.Lasso,
+                    activa = ui.herramienta == HerramientaEditorDesktop.SELECCION || ui.popoverAbierto == PopoverEditorDesktop.SELECCION,
+                    onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.SELECCION) },
                 )
                 BotonHerramienta(
                     icono = IconosPapelCalmo.Ruler,
@@ -225,15 +241,29 @@ fun BarraFlotanteDesktop(
                     onClick = { onAlternarPopover(PopoverEditorDesktop.REGLAS) },
                 )
                 BotonHerramienta(
-                    icono = IconosPapelCalmo.Plus,
-                    activa = ui.popoverAbierto == PopoverEditorDesktop.INSERTAR,
-                    onClick = { onAlternarPopover(PopoverEditorDesktop.INSERTAR) },
+                    icono = IconosPapelCalmo.Shapes,
+                    activa = ui.herramienta == HerramientaEditorDesktop.FORMAS || ui.popoverAbierto == PopoverEditorDesktop.FORMAS,
+                    onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.FORMAS) },
                 )
                 BotonHerramienta(
-                    icono = IconosPapelCalmo.FilePdf,
-                    activa = ui.popoverAbierto == PopoverEditorDesktop.PAGINAS,
-                    onClick = { onAlternarPopover(PopoverEditorDesktop.PAGINAS) },
+                    icono = IconosPapelCalmo.VSpace,
+                    activa = ui.herramienta == HerramientaEditorDesktop.ESPACIO_VERTICAL,
+                    onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.ESPACIO_VERTICAL) },
                 )
+                BotonHerramienta(
+                    icono = IconosPapelCalmo.Plus,
+                    activa = ui.popoverAbierto == PopoverEditorDesktop.INSERTAR ||
+                        ui.herramienta == HerramientaEditorDesktop.TEXTO ||
+                        ui.herramienta == HerramientaEditorDesktop.LASER,
+                    onClick = { onAlternarPopover(PopoverEditorDesktop.INSERTAR) },
+                )
+                if (!modoTablet2en1) {
+                    BotonHerramienta(
+                        icono = IconosPapelCalmo.Hand,
+                        activa = ui.herramienta == HerramientaEditorDesktop.MANO,
+                        onClick = { onSeleccionarHerramienta(HerramientaEditorDesktop.MANO) },
+                    )
+                }
 
                 DivisorIsla(altura = 22.dp)
 
@@ -247,7 +277,7 @@ fun BarraFlotanteDesktop(
                 coloresQuickArgb.forEachIndexed { idx, argbGuardado ->
                     val colorVisual = c.coloresRapidos.getOrElse(idx) { Color(argbGuardado) }
                     val colorActivoRgb = when (ui.herramienta) {
-                        HerramientaEditorDesktop.BOLIGRAFO -> ui.colorBoligrafoArgb and 0x00FFFFFF
+                        HerramientaEditorDesktop.BOLIGRAFO, HerramientaEditorDesktop.FORMAS, HerramientaEditorDesktop.TEXTO -> ui.colorBoligrafoArgb and 0x00FFFFFF
                         HerramientaEditorDesktop.RESALTADOR -> ui.colorResaltadorArgb and 0x00FFFFFF
                         else -> -1
                     }
@@ -485,6 +515,93 @@ fun BarraFlotanteDesktop(
             }
         }
 
+        // Popover Selección Avanzada (`280dp`, `radius = 20dp`, Apple Glass 1:1)
+        AnimatedVisibility(
+            visible = ui.popoverAbierto == PopoverEditorDesktop.SELECCION,
+            enter = menuIn(),
+            exit = menuOut(),
+            modifier = modPopoverAnclado(280f, 162f),
+        ) {
+            DisposableEffect(Unit) { onDispose { onRegistrarZonaUi("pop_herramienta", null) } }
+            Column(
+                modifier = Modifier
+                    .width(280.dp)
+                    .onGloballyPositioned { onRegistrarZonaUi("pop_herramienta", it.boundsInWindow()) }
+                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TextoCalmo("SELECCIÓN", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ModoSeleccion.entries.forEach { modo ->
+                        ChipSeleccion(modo.etiqueta, ui.modoSeleccion == modo, Modifier.weight(1f)) {
+                            onSeleccionarModoSeleccion(modo)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+                FilaInterruptorAppleDesktop("Seleccionar en todas las capas", ui.seleccionMulticapa, onAlternarSeleccionMulticapa)
+                if (ui.tienePortapapelesVectorial) {
+                    FilaAccionPopover("Pegar selección copiada (Ctrl+V)") {
+                        onAlternarPopover(PopoverEditorDesktop.SELECCION)
+                        onPegarVectorial()
+                    }
+                }
+            }
+        }
+
+        // Popover Formas y Ejes (`280dp`, rejilla 2 columnas 1:1 con `maqueta_papel_calmo.html`)
+        AnimatedVisibility(
+            visible = ui.popoverAbierto == PopoverEditorDesktop.FORMAS,
+            enter = menuIn(),
+            exit = menuOut(),
+            modifier = modPopoverAnclado(280f, 272f),
+        ) {
+            DisposableEffect(Unit) { onDispose { onRegistrarZonaUi("pop_herramienta", null) } }
+            Column(
+                modifier = Modifier
+                    .width(280.dp)
+                    .onGloballyPositioned { onRegistrarZonaUi("pop_herramienta", it.boundsInWindow()) }
+                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(20.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextoCalmo("FORMAS Y EJES", TipografiaPapelCalmo.etiquetaSeccion10(c.muted), modifier = Modifier.padding(horizontal = 4.dp))
+                val modos = ModoForma.entries
+                for (fila in 0 until modos.size step 2) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0..1) {
+                            val modo = modos.getOrNull(fila + col) ?: continue
+                            val activo = ui.herramienta == HerramientaEditorDesktop.FORMAS && ui.modoForma == modo
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (activo) c.accentSoft else c.rowHover)
+                                    .clickable { onSeleccionarModoForma(modo) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                TextoCalmo(
+                                    texto = modo.etiqueta,
+                                    estilo = TipografiaPapelCalmo.subtitulo11(
+                                        color = if (activo) c.accent else c.ink,
+                                        peso = if (activo) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilaInterruptorAppleDesktop("Relleno suave", ui.rellenoFormaActivo, onAlternarRellenoForma)
+                    FilaInterruptorAppleDesktop("Imán a cuadrícula", ui.imanCuadricula, onAlternarImanCuadricula)
+                    FilaInterruptorAppleDesktop("Imán ángulos (15°)", ui.imanAngulos, onAlternarImanAngulos)
+                }
+            }
+        }
+
         // Popover Reglas directas 1:1 Xournal++ 1.3.8 (`312dp`, `radius = 20dp`, Apple Glass)
         AnimatedVisibility(
             visible = ui.popoverAbierto == PopoverEditorDesktop.REGLAS,
@@ -646,7 +763,7 @@ fun BarraFlotanteDesktop(
             visible = ui.popoverAbierto == PopoverEditorDesktop.INSERTAR,
             enter = menuIn(),
             exit = menuOut(),
-            modifier = modPopoverAnclado(268f, 300f),
+            modifier = modPopoverAnclado(268f, 386f),
         ) {
             DisposableEffect(Unit) { onDispose { onRegistrarZonaUi("pop_herramienta", null) } }
             Column(
@@ -657,7 +774,11 @@ fun BarraFlotanteDesktop(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                TextoCalmo("INSERTAR Y ARCHIVO", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                TextoCalmo("INSERTAR Y HERRAMIENTAS", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                FilaAccionPopover("Cuadro de texto (T)") {
+                    onAlternarPopover(PopoverEditorDesktop.INSERTAR)
+                    onInsertarCuadroTexto()
+                }
                 FilaAccionPopover("Insertar imagen (archivo)") {
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onInsertarImagenArchivo()
@@ -666,7 +787,16 @@ fun BarraFlotanteDesktop(
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onPegarImagenPortapapeles()
                 }
+                FilaAccionPopover(
+                    if (ui.herramienta == HerramientaEditorDesktop.LASER) "Puntero láser (activo)" else "Puntero láser",
+                ) {
+                    onAlternarPopover(PopoverEditorDesktop.INSERTAR)
+                    onActivarPunteroLaser()
+                }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+                FilaAccionPopover("Páginas y plantilla…") {
+                    onAlternarPopover(PopoverEditorDesktop.PAGINAS)
+                }
                 FilaAccionPopover("Importar PDF para anotar…") {
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onImportarPdf()

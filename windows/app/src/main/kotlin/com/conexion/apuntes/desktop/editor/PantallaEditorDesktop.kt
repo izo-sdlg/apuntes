@@ -2,9 +2,11 @@ package com.conexion.apuntes.desktop.editor
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,10 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,9 +32,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerType
@@ -53,6 +70,9 @@ import com.conexion.apuntes.desktop.tema.LocalPapelCalmo
 import com.conexion.apuntes.desktop.tema.TextoCalmo
 import com.conexion.apuntes.desktop.tema.TipografiaPapelCalmo
 import com.conexion.apuntes.desktop.tema.appleGlass
+import com.conexion.apuntes.documento.ElementoPagina
+import com.conexion.apuntes.motor.AccionOrdenZ
+import com.conexion.apuntes.motor.SeleccionActiva
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -107,6 +127,7 @@ fun PantallaEditorDesktop(
             obtenerTrazoHumedo = { vm.trazoHumedo },
             obtenerCursor = { vm.cursorLienzo },
             obtenerImagenSeleccionada = { vm.imagenSeleccionada },
+            obtenerOverlaysAvanzados = vm::obtenerOverlaysAvanzados,
             motorInstrumentos = vm.motorInstrumentos,
             archivoBgPdf = pestana.archivoBgPdf,
             archivoXoppReferencia = pestana.archivoDestino,
@@ -169,11 +190,11 @@ fun PantallaEditorDesktop(
                                         continue
                                     }
 
-                                    // Prioridad 2: manipular imagen seleccionada (mover o redimensionar por manijas)
+                                    // Prioridad 2: manipular imagen seleccionada o selección activa (mover, escalar, rotar)
                                     if (botones.isPrimaryPressed && !vm.gestorEntrada.espacioPanPulsado &&
                                         !vm.gestorEntrada.tuvoContactoWinInkReciente()
                                     ) {
-                                        if (vm.imagenSeleccionada != null && vm.alIniciarInteraccionImagen(x, y)) {
+                                        if ((vm.imagenSeleccionada != null || vm.seleccionActiva != null) && vm.alIniciarInteraccionImagen(x, y)) {
                                             mouseArrastrandoImagen = true
                                             mouseArrastrandoPan = false
                                             mouseArrastrandoPanUi = false
@@ -283,6 +304,30 @@ fun PantallaEditorDesktop(
             hazeState = hazeState,
         )
 
+        // Cápsula flotante sobre Selección Avanzada (Copiar, Duplicar, Color, Orden Z, Capas, Eliminar, Listo)
+        BarraSeleccionActivaDesktop(
+            vm = vm,
+            seleccion = ui.seleccionActiva,
+            totalCapas = ui.capasPaginaActual.size,
+            versionRenderState = versionRenderState,
+            hazeState = hazeState,
+        )
+
+        // Barra rápida para confirmar / cancelar Spline multinodo en curso
+        BarraSplineActivaDesktop(
+            vm = vm,
+            nodos = ui.nodosSplinePendientes,
+            hazeState = hazeState,
+        )
+
+        // Editor flotante inline para cuadros de texto `<text>`
+        OverlayTextoDesktop(
+            vm = vm,
+            edicion = ui.edicionTexto,
+            versionRenderState = versionRenderState,
+            hazeState = hazeState,
+        )
+
         // Barras de desplazamiento interactivas (vertical + horizontal al hacer zoom > ancho de ventana)
         BarrasDesplazamientoDesktop(
             vm = vm,
@@ -317,6 +362,12 @@ fun PantallaEditorDesktop(
             onSeleccionarCapa = vm::seleccionarCapa,
             onAgregarCapa = vm::agregarCapa,
             onAlternarVisibilidadCapa = vm::alternarVisibilidadCapa,
+            onRenombrarCapa = vm::renombrarCapa,
+            onEliminarCapa = vm::eliminarCapa,
+            onFusionarCapaAbajo = vm::fusionarCapaAbajo,
+            onAlternarOcultarFondo = vm::alternarOcultarFondo,
+            onAlternarRecolorearPdfNoche = vm::alternarRecolorearPdfNoche,
+            onEditandoNombreCapaCambio = { vm.editandoNombreCapa = it },
             onCambiarModo = onCambiarModo,
             onAlternarTema = onAlternarTema,
         )
@@ -325,6 +376,7 @@ fun PantallaEditorDesktop(
         BarraFlotanteDesktop(
             ui = ui,
             hazeState = hazeState,
+            modoTablet2en1 = estadoModo.esTablet2en1,
             viewportAnchoPx = vm.viewportAnchoPx,
             viewportAltoPx = vm.viewportAltoPx,
             onRegistrarZonaUi = vm::registrarZonaUi,
@@ -340,9 +392,14 @@ fun PantallaEditorDesktop(
             onCambiarColorResaltador = vm::cambiarColorResaltador,
             onCambiarModoBorrador = vm::cambiarModoBorrador,
             onCambiarGrosorBorrador = vm::cambiarGrosorBorrador,
+            onSeleccionarModoSeleccion = vm::seleccionarModoSeleccion,
+            onAlternarSeleccionMulticapa = vm::alternarSeleccionMulticapa,
+            onPegarVectorial = { vm.pegarPortapapelesVectorial() },
             onSeleccionarInstrumento = vm::seleccionarInstrumento,
             onAlternarImanCuadricula = vm::alternarImanCuadricula,
             onAlternarImanAngulos = vm::alternarImanAngulos,
+            onSeleccionarModoForma = vm::seleccionarModoForma,
+            onAlternarRellenoForma = vm::alternarRellenoForma,
             onAgregarPagina = { alFinal, antes -> vm.agregarPagina(alFinal = alFinal, antes = antes) },
             onDuplicarPagina = vm::duplicarPaginaActual,
             onEliminarPagina = vm::eliminarPaginaActual,
@@ -355,6 +412,8 @@ fun PantallaEditorDesktop(
             onCambiarUmbralPuntaQuieta = vm::cambiarUmbralPuntaQuietaMs,
             onInsertarImagenArchivo = onInsertarImagenDialogo,
             onPegarImagenPortapapeles = { vm.pegarImagenDesdePortapapeles() },
+            onInsertarCuadroTexto = { vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO); vm.abrirEditorTextoEnCentro() },
+            onActivarPunteroLaser = { vm.seleccionarHerramienta(HerramientaEditorDesktop.LASER) },
             onAbrirXopp = onAbrirDialogoXopp,
             onImportarPdf = onImportarPdfDialogo,
             onGuardarXopp = { onGuardarDialogoXopp(false) },
@@ -410,13 +469,16 @@ fun PantallaEditorDesktop(
             ) {
                 TextoCalmo("+", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.SemiBold))
             }
-            if (!ui.mensajeEstado.isNullOrBlank()) {
+            val hayEspacioMensaje = !ui.barraVisible || ui.barraFijada || vm.viewportAnchoPx >= 1160f * escalaDpi
+            if (!ui.mensajeEstado.isNullOrBlank() && hayEspacioMensaje) {
                 Box(Modifier.width(1.dp).height(12.dp).background(c.border))
                 TextoCalmo(
                     texto = ui.mensajeEstado!!,
                     estilo = TipografiaPapelCalmo.badge10(c.muted),
                     maxLines = 1,
-                    modifier = Modifier.padding(end = 4.dp),
+                    modifier = Modifier
+                        .widthIn(max = 128.dp)
+                        .padding(end = 4.dp),
                 )
             }
         }
@@ -707,6 +769,367 @@ private fun BarraImagenSeleccionadaDesktop(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 TextoCalmo("Listo", TipografiaPapelCalmo.badge10(c.accent, FontWeight.SemiBold))
+            }
+        }
+    }
+}
+
+/**
+ * Cápsula Apple Glass flotante sobre la selección activa (`MotorSeleccion` en `nucleo/`):
+ * Copiar, Duplicar, 4 colores rápidos, Orden Z, mover entre capas, Editar texto (si aplica), Eliminar y Listo.
+ */
+@Composable
+private fun BarraSeleccionActivaDesktop(
+    vm: EditorDesktopViewModel,
+    seleccion: SeleccionActiva?,
+    totalCapas: Int,
+    versionRenderState: State<Long>,
+    hazeState: HazeState,
+) {
+    if (seleccion == null || seleccion.estaVacia) return
+    val tick = versionRenderState.value
+    if (tick < 0L) return
+
+    val c = LocalPapelCalmo.current
+    val density = LocalDensity.current
+    val p = vm.pestanaActiva
+    val marco = p.layout.marcos.getOrNull(seleccion.paginaIndice) ?: return
+    val caja = seleccion.cajaPt
+    val (sxL, syT) = p.camara.docPtAPantalla(marco.leftPt + caja.left, marco.topPt + caja.top)
+    val (sxR, _) = p.camara.docPtAPantalla(marco.leftPt + caja.right, marco.topPt + caja.bottom)
+
+    val esTextoUnico = seleccion.items.size == 1 && run {
+        val it0 = seleccion.items[0]
+        p.documento.paginas.getOrNull(seleccion.paginaIndice)?.capas?.getOrNull(it0.capaIndice)
+            ?.elementos?.firstOrNull { it.id == it0.elementoId } is ElementoPagina.Texto
+    }
+
+    val anchoEstPx = with(density) { (if (totalCapas > 1) 468.dp else 400.dp).toPx() }
+    val altoPillPx = with(density) { 40.dp.toPx() }
+    val margenPx = with(density) { 16.dp.toPx() }
+    val minTopPx = with(density) { 72.dp.toPx() }
+
+    val x = (((sxL + sxR) * 0.5f) - anchoEstPx * 0.5f)
+        .coerceIn(margenPx, (vm.viewportAnchoPx - anchoEstPx - margenPx).coerceAtLeast(margenPx))
+    val y = (syT - altoPillPx - with(density) { 46.dp.toPx() })
+        .coerceIn(minTopPx, (vm.viewportAltoPx - altoPillPx - with(density) { 80.dp.toPx() }).coerceAtLeast(minTopPx))
+
+    DisposableEffect(Unit) {
+        onDispose { vm.registrarZonaUi("barra_seleccion", null) }
+    }
+
+    val coloresRapidosArgb = listOf(0xFF1D1F24.toInt(), 0xFF007AFF.toInt(), 0xFFD9383A.toInt(), 0xFF2A8C55.toInt())
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                .height(40.dp)
+                .onGloballyPositioned { vm.registrarZonaUi("barra_seleccion", it.boundsInWindow()) }
+                .appleGlass(hazeState = hazeState, shape = CircleShape, elevacion = 10.dp)
+                .padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (esTextoUnico) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.accentSoft)
+                        .clickable { vm.editarTextoDeSeleccionActiva() }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    TextoCalmo("Editar", TipografiaPapelCalmo.badge10(c.accent, FontWeight.SemiBold))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.rowHover)
+                    .clickable { vm.copiarSeleccionActiva() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Copiar", TipografiaPapelCalmo.badge10(c.ink))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.rowHover)
+                    .clickable { vm.duplicarSeleccionActiva() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Duplicar", TipografiaPapelCalmo.badge10(c.ink))
+            }
+            Box(Modifier.width(1.dp).height(16.dp).background(c.border))
+            coloresRapidosArgb.forEachIndexed { idx, argb ->
+                val vis = c.coloresRapidos.getOrElse(idx) { Color(argb) }
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(vis)
+                        .border(0.5.dp, c.border, CircleShape)
+                        .clickable { vm.recolorearSeleccionActiva(argb) },
+                )
+            }
+            Box(Modifier.width(1.dp).height(16.dp).background(c.border))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.rowHover)
+                    .clickable { vm.ordenZSeleccionActiva(AccionOrdenZ.TRAER_AL_FRENTE) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Z↑", TipografiaPapelCalmo.badge10(c.ink, FontWeight.Medium))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.rowHover)
+                    .clickable { vm.ordenZSeleccionActiva(AccionOrdenZ.ENVIAR_ATRAS) }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Z↓", TipografiaPapelCalmo.badge10(c.ink, FontWeight.Medium))
+            }
+            if (totalCapas > 1) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.rowHover)
+                        .clickable { vm.moverSeleccionACapa(+1) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    TextoCalmo("C↑", TipografiaPapelCalmo.badge10(c.accent, FontWeight.Medium))
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.rowHover)
+                        .clickable { vm.moverSeleccionACapa(-1) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                ) {
+                    TextoCalmo("C↓", TipografiaPapelCalmo.badge10(c.accent, FontWeight.Medium))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.peligroSuave)
+                    .clickable { vm.eliminarSeleccionActiva() }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Borrar", TipografiaPapelCalmo.badge10(c.peligro, FontWeight.SemiBold))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.accentSoft)
+                    .clickable { vm.deseleccionarSeleccionActiva() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Listo", TipografiaPapelCalmo.badge10(c.accent, FontWeight.SemiBold))
+            }
+        }
+    }
+}
+
+/** Cápsula discreta para confirmar o cancelar una curva Spline multinodo en construcción. */
+@Composable
+private fun BarraSplineActivaDesktop(
+    vm: EditorDesktopViewModel,
+    nodos: Int,
+    hazeState: HazeState,
+) {
+    if (nodos <= 0) return
+    val c = LocalPapelCalmo.current
+    DisposableEffect(Unit) {
+        onDispose { vm.registrarZonaUi("barra_spline", null) }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 86.dp)
+                .height(38.dp)
+                .onGloballyPositioned { vm.registrarZonaUi("barra_spline", it.boundsInWindow()) }
+                .appleGlass(hazeState = hazeState, shape = CircleShape, elevacion = 10.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextoCalmo("Spline · $nodos nodo(s)", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium))
+            if (nodos >= 2) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.accent)
+                        .clickable { vm.confirmarSplineActivo() }
+                        .padding(horizontal = 11.dp, vertical = 4.dp),
+                ) {
+                    TextoCalmo("Finalizar (Enter)", TipografiaPapelCalmo.badge10(Color.White, FontWeight.SemiBold))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(c.rowHover)
+                    .clickable { vm.cancelarSplineActivo() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                TextoCalmo("Cancelar", TipografiaPapelCalmo.badge10(c.muted))
+            }
+        }
+    }
+}
+
+/** Editor flotante Apple Glass para crear o editar cuadros de texto tipográfico `<text>` en sitio. */
+@Composable
+private fun OverlayTextoDesktop(
+    vm: EditorDesktopViewModel,
+    edicion: EstadoEdicionTexto?,
+    versionRenderState: State<Long>,
+    hazeState: HazeState,
+) {
+    if (edicion == null) return
+    val tick = versionRenderState.value
+    if (tick < 0L) return
+
+    val c = LocalPapelCalmo.current
+    val density = LocalDensity.current
+    val p = vm.pestanaActiva
+    val marco = p.layout.marcos.getOrNull(edicion.paginaIndice) ?: return
+    val (sx, sy) = p.camara.docPtAPantalla(marco.leftPt + edicion.xPt, marco.topPt + edicion.yPt)
+
+    val anchoCardPx = with(density) { 320.dp.toPx() }
+    val altoCardPx = with(density) { 170.dp.toPx() }
+    val margenPx = with(density) { 18.dp.toPx() }
+    val x = sx.coerceIn(margenPx, (vm.viewportAnchoPx - anchoCardPx - margenPx).coerceAtLeast(margenPx))
+    val y = sy.coerceIn(with(density) { 74.dp.toPx() }, (vm.viewportAltoPx - altoCardPx - with(density) { 80.dp.toPx() }).coerceAtLeast(74f))
+
+    val focusReq = remember(edicion.elementoOriginalId, edicion.xPt, edicion.yPt) { FocusRequester() }
+    LaunchedEffect(focusReq) {
+        try {
+            focusReq.requestFocus()
+        } catch (_: Throwable) {
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { vm.registrarZonaUi("overlay_texto", null) }
+    }
+
+    val tamanos = listOf(10f, 12f, 14f, 18f, 24f)
+    val coloresArgb = listOf(0xFF1D1F24.toInt(), 0xFF007AFF.toInt(), 0xFFD9383A.toInt(), 0xFF2A8C55.toInt())
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                .width(320.dp)
+                .onGloballyPositioned { vm.registrarZonaUi("overlay_texto", it.boundsInWindow()) }
+                .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(18.dp), elevacion = 14.dp)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tamanos.forEach { pt ->
+                        val activo = kotlin.math.abs(edicion.tamanoPt - pt) < 0.5f
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (activo) c.accentSoft else c.rowHover)
+                                .clickable { vm.actualizarEdicionTexto(nuevoTamanoPt = pt) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        ) {
+                            TextoCalmo("${pt.toInt()}", TipografiaPapelCalmo.badge10(if (activo) c.accent else c.muted))
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    coloresArgb.forEachIndexed { idx, argb ->
+                        val vis = c.coloresRapidos.getOrElse(idx) { Color(argb) }
+                        val sel = (edicion.colorArgb and 0x00FFFFFF) == (argb and 0x00FFFFFF)
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(vis)
+                                .border(if (sel) 2.dp else 0.5.dp, if (sel) c.accent else c.border, CircleShape)
+                                .clickable { vm.actualizarEdicionTexto(nuevoColorArgb = argb) },
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(min = 240.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.card)
+                    .border(1.dp, c.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+            ) {
+                if (edicion.texto.isEmpty()) {
+                    TextoCalmo("Escribe tu texto aquí… (Ctrl+Enter para guardar)", TipografiaPapelCalmo.subtitulo11(c.muted))
+                }
+                BasicTextField(
+                    value = edicion.texto,
+                    onValueChange = { vm.actualizarEdicionTexto(nuevoTexto = it) },
+                    textStyle = TipografiaPapelCalmo.cuerpo12(c.ink),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusReq)
+                        .onPreviewKeyEvent { kev ->
+                            if (kev.type == KeyEventType.KeyDown) {
+                                when {
+                                    kev.isCtrlPressed && (kev.key == Key.Enter || kev.key == Key.NumPadEnter) -> {
+                                        vm.confirmarEdicionTexto()
+                                        true
+                                    }
+                                    kev.key == Key.Escape -> {
+                                        vm.cancelarEdicionTexto()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else false
+                        },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(c.rowHover)
+                        .clickable { vm.cancelarEdicionTexto() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    TextoCalmo("Cancelar", TipografiaPapelCalmo.badge10(c.muted))
+                }
+                Box(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(c.accent)
+                        .clickable { vm.confirmarEdicionTexto() }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    TextoCalmo("Listo", TipografiaPapelCalmo.badge10(Color.White, FontWeight.SemiBold))
+                }
             }
         }
     }

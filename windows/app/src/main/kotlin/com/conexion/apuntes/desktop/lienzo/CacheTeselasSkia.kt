@@ -33,6 +33,8 @@ data class ClaveTeselaSkia(
     val tileX: Int,
     val tileY: Int,
     val modoNoche: Boolean,
+    val recolorearPdfNoche: Boolean = false,
+    val ocultarFondo: Boolean = false,
 )
 
 /**
@@ -141,7 +143,7 @@ class CacheTeselasSkia(
                             pageNo = fondoPdf.pageNo,
                             anchoPagPt = pagina.width,
                             altoPagPt = pagina.height,
-                            modoNoche = clave.modoNoche,
+                            modoNoche = if (clave.modoNoche && clave.recolorearPdfNoche) false else clave.modoNoche,
                         )
                     }
                 }
@@ -174,15 +176,21 @@ class CacheTeselasSkia(
         return try {
             val canvas = surface.canvas
             val region = RectanguloPt(leftPt, topPt, rightPt, bottomPt)
+            val recolorearPdf = clave.modoNoche && clave.recolorearPdfNoche
             val colorPapelVisual = when (val f = pagina.fondo) {
                 is FondoPagina.Solido -> RenderizadorFondoSkia.resolverColorPapelVisual(f.colorArgb, clave.modoNoche)
-                is FondoPagina.Pdf -> if (clave.modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB else 0xFFFFFFFF.toInt()
+                is FondoPagina.Pdf -> when {
+                    clave.ocultarFondo -> if (clave.modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
+                    recolorearPdf -> RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB
+                    clave.modoNoche -> RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
+                    else -> 0xFFFFFFFF.toInt()
+                }
                 else -> if (clave.modoNoche) RenderizadorFondoSkia.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondoSkia.COLOR_PAPEL_CALIDO_ARGB
             }
 
-            // Si el fondo es PDF, rasterizar exactamente esta tesela 512×512 en espacio píxel con PDFBox
+            // Si el fondo es PDF y el fondo no está oculto, rasterizar exactamente esta tesela 512×512 en espacio píxel con PDFBox
             var fondoPdfDibujado = false
-            val fondoPdf = pagina.fondo as? FondoPagina.Pdf
+            val fondoPdf = if (clave.ocultarFondo) null else pagina.fondo as? FondoPagina.Pdf
             if (fondoPdf != null) {
                 val pdfFile = RenderizadorPdfDesktop.resolverPdfParaFondo(
                     fondo = fondoPdf,
@@ -200,11 +208,18 @@ class CacheTeselasSkia(
                         anchoPx = anchoPx,
                         altoPx = altoPx,
                         pxPorPt = pxPorPt,
-                        modoNoche = clave.modoNoche,
+                        modoNoche = if (recolorearPdf) false else clave.modoNoche,
                     )
                     if (pdfTile != null) {
                         try {
-                            canvas.drawImage(pdfTile, 0f, 0f)
+                            if (recolorearPdf) {
+                                org.jetbrains.skia.Paint().use { pFiltro ->
+                                    pFiltro.colorFilter = RenderizadorFondoSkia.crearFiltroRecoloracionPdfNoche()
+                                    canvas.drawImage(pdfTile, 0f, 0f, pFiltro)
+                                }
+                            } else {
+                                canvas.drawImage(pdfTile, 0f, 0f)
+                            }
                             fondoPdfDibujado = true
                         } finally {
                             pdfTile.close()
@@ -218,15 +233,22 @@ class CacheTeselasSkia(
             canvas.translate(-leftPt, -topPt)
 
             when (val f = pagina.fondo) {
-                is FondoPagina.Solido -> RenderizadorFondoSkia.dibujarFondoSolido(
-                    canvas = canvas,
-                    pagina = pagina,
-                    fondo = f,
-                    regionPt = region,
-                    pxPorPt = pxPorPt,
-                    modoNoche = clave.modoNoche,
-                    pintarRellenoPapel = true,
-                )
+                is FondoPagina.Solido -> if (clave.ocultarFondo) {
+                    org.jetbrains.skia.Paint().use { p ->
+                        p.color = colorPapelVisual
+                        canvas.drawRect(Rect.makeLTRB(leftPt, topPt, rightPt, bottomPt), p)
+                    }
+                } else {
+                    RenderizadorFondoSkia.dibujarFondoSolido(
+                        canvas = canvas,
+                        pagina = pagina,
+                        fondo = f,
+                        regionPt = region,
+                        pxPorPt = pxPorPt,
+                        modoNoche = clave.modoNoche,
+                        pintarRellenoPapel = true,
+                    )
+                }
                 else -> if (!fondoPdfDibujado) {
                     org.jetbrains.skia.Paint().use { p ->
                         p.color = colorPapelVisual
@@ -235,7 +257,11 @@ class CacheTeselasSkia(
                 }
             }
 
-            val recolorear = RenderizadorFondoSkia.debeRecolorearTintaOscura(pagina.fondo, clave.modoNoche)
+            val recolorear = if (clave.ocultarFondo) {
+                clave.modoNoche
+            } else {
+                RenderizadorFondoSkia.debeRecolorearTintaOscura(pagina.fondo, clave.modoNoche, clave.recolorearPdfNoche)
+            }
             val capasVisibles = BooleanArray(pagina.capas.size) { idx -> pagina.capas[idx].visible }
             val regionExp = RectanguloPt(region.left - 8f, region.top - 8f, region.right + 8f, region.bottom + 8f)
             val elementosVisibles = indiceEspacial

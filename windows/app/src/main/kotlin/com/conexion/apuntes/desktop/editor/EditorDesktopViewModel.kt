@@ -38,12 +38,23 @@ import com.conexion.apuntes.documento.JournalAutoguardado
 import com.conexion.apuntes.documento.OperacionJournal
 import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
+import com.conexion.apuntes.documento.RectanguloPt
 import com.conexion.apuntes.documento.TamanoHojaPreset
+import com.conexion.apuntes.motor.AccionOrdenZ
 import com.conexion.apuntes.motor.CurvaPresionLapiz
 import com.conexion.apuntes.motor.ElementoConPosicion
+import com.conexion.apuntes.motor.EstadoEspacioVerticalVivo
 import com.conexion.apuntes.motor.EstadoHaloPuntaQuieta
 import com.conexion.apuntes.motor.IndiceEspacialDocumento
+import com.conexion.apuntes.motor.ItemSeleccionado
+import com.conexion.apuntes.motor.ModoForma
+import com.conexion.apuntes.motor.ModoSeleccion
+import com.conexion.apuntes.motor.MotorEspacioVertical
+import com.conexion.apuntes.motor.MotorFormas
+import com.conexion.apuntes.motor.MotorSeleccion
+import com.conexion.apuntes.motor.SeleccionActiva
 import com.conexion.apuntes.motor.SesionBorrado
+import com.conexion.apuntes.motor.TipoFormaReconocida
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,6 +107,11 @@ enum class HerramientaEditorDesktop(val etiqueta: String) {
     BOLIGRAFO("Bolígrafo"),
     RESALTADOR("Resaltador"),
     BORRADOR("Borrador"),
+    SELECCION("Selección"),
+    FORMAS("Formas"),
+    ESPACIO_VERTICAL("Espacio vertical"),
+    TEXTO("Texto"),
+    LASER("Puntero láser"),
     MANO("Mano"),
 }
 
@@ -106,7 +122,9 @@ enum class PopoverEditorDesktop {
     BOLIGRAFO,
     RESALTADOR,
     BORRADOR,
+    SELECCION,
     REGLAS,
+    FORMAS,
     PAGINAS,
     INSERTAR,
 }
@@ -194,6 +212,16 @@ data class EstadoEditorDesktopUi(
     val instrumentoActivo: InstrumentoGeometrico = InstrumentoGeometrico.NINGUNO,
     val imanCuadricula: Boolean = false,
     val imanAngulos: Boolean = true,
+    val modoForma: ModoForma = ModoForma.RECTA,
+    val rellenoFormaActivo: Boolean = false,
+    val nodosSplinePendientes: Int = 0,
+    val modoSeleccion: ModoSeleccion = ModoSeleccion.LAZO,
+    val seleccionMulticapa: Boolean = false,
+    val seleccionActiva: SeleccionActiva? = null,
+    val tienePortapapelesVectorial: Boolean = false,
+    val edicionTexto: EstadoEdicionTexto? = null,
+    val ocultarFondo: Boolean = false,
+    val recolorearPdfNoche: Boolean = true,
     val configBotones: ConfigBotonesLapiz = ConfigBotonesLapiz(),
 )
 
@@ -254,6 +282,65 @@ class EditorDesktopViewModel(
         private set
 
     @Volatile
+    var seleccionActiva: SeleccionActiva? = null
+        private set
+
+    @Volatile
+    var vistaPreviaForma: VistaPreviaFormaViva? = null
+        private set
+
+    @Volatile
+    var gestoSeleccionVivo: GestoSeleccionVivo? = null
+        private set
+
+    @Volatile
+    var espacioVerticalVivo: EstadoEspacioVerticalVivo? = null
+        private set
+
+    @Volatile
+    var ocultarFondo: Boolean = false
+        private set
+
+    @Volatile
+    var recolorearPdfNoche: Boolean = true
+        private set
+
+    @Volatile
+    var editandoNombreCapa: Boolean = false
+
+    private val puntosLaserLock = Any()
+    private val puntosLaserActivos = ArrayList<PuntoLaser>(64)
+
+    fun obtenerOverlaysAvanzados(): OverlaysAvanzadosLienzo {
+        val ptsLaser = synchronized(puntosLaserLock) {
+            if (puntosLaserActivos.isEmpty()) emptyList() else ArrayList(puntosLaserActivos)
+        }
+        return OverlaysAvanzadosLienzo(
+            formaViva = vistaPreviaForma,
+            gestoSeleccion = gestoSeleccionVivo,
+            seleccionActiva = seleccionActiva,
+            espacioVertical = espacioVerticalVivo,
+            puntosLaser = ptsLaser,
+            ahoraLaserMs = ahoraMonotonicoMs(),
+            ocultarFondo = ocultarFondo,
+            recolorearPdfNoche = recolorearPdfNoche,
+        )
+    }
+
+    /** Mantiene sincronizados los puntos del puntero láser (`fadeOut = 550 ms`). */
+    fun avanzarEfectosLaser(ahoraMs: Long) {
+        val habia = synchronized(puntosLaserLock) {
+            if (puntosLaserActivos.isEmpty()) {
+                false
+            } else {
+                puntosLaserActivos.removeAll { (ahoraMs - it.tiempoMs) > DURACION_LASER_MS }
+                true
+            }
+        }
+        if (habia) solicitarRepintado()
+    }
+
+    @Volatile
     var modoNoche: Boolean = false
         private set
 
@@ -288,9 +375,11 @@ class EditorDesktopViewModel(
         }
     }
 
-    /** Evita interceptar teclas simples (`1/2/3/E/H/Space`) cuando el usuario escribe en el menú Documentos. */
+    /** Evita interceptar teclas simples (`1/2/3/E/H/Space`) cuando el usuario escribe en menús o cuadros de texto. */
     fun puedeUsarAtajosTeclaSimple(): Boolean =
-        _ui.value.popoverAbierto != PopoverEditorDesktop.DOCUMENTOS
+        _ui.value.popoverAbierto != PopoverEditorDesktop.DOCUMENTOS &&
+            _ui.value.edicionTexto == null &&
+            !editandoNombreCapa
 
     private var sesionBorradoActiva: SesionBorrado? = null
     private var ultimaPresionSuavizada: Float = 0.5f
@@ -308,18 +397,47 @@ class EditorDesktopViewModel(
     private var proporcionImagenArrastre: Float = 1f
     private var huboCambioArrastreImagen: Boolean = false
 
+    // Estado de herramientas avanzadas (`W6.1`: Formas, Spline, Selección, Espacio vertical)
+    private var formaPaginaIndice: Int = 0
+    private var formaIniXPt: Float = 0f
+    private var formaIniYPt: Float = 0f
+    private val nodosSplineActivos = ArrayList<Pair<Float, Float>>()
+    private var splinePaginaIndice: Int = 0
+
+    private var lazoPuntosPt = ArrayList<Float>(128)
+    private var selRectIniXPt: Float = 0f
+    private var selRectIniYPt: Float = 0f
+    private var selGestoPaginaIndice: Int = 0
+    private val portapapelesVectorial = ArrayList<ElementoPagina>()
+
+    // Estado de manipulación directa de seleccionActiva (mover, escalar 4 esquinas, rotar ↻)
+    private var zonaArrastreSeleccion: ZonaManijaSeleccion = ZonaManijaSeleccion.NINGUNA
+    private var selInicioDocXPt: Float = 0f
+    private var selInicioDocYPt: Float = 0f
+    private var selCajaInicialPt: RectanguloPt? = null
+    private var selAntesPorCapa: Map<Int, List<ElementoPagina>>? = null
+    private var selElementosBasePorId: Map<Long, ElementoPagina>? = null
+    private var selAnguloInicioRad: Double = 0.0
+    private var selHuboCambioArrastre: Boolean = false
+
     fun marcarRotacionPendiente() {
         rotacionPendiente = true
     }
 
-    /** Aplica preferencias cargadas al iniciar la app (barra fijada y umbral «Punta quieta»). */
-    fun aplicarPreferenciasIniciales(barraFijada: Boolean, umbralPuntaQuietaMs: Long) {
+    /** Aplica preferencias cargadas al iniciar la app (barra fijada, «Punta quieta» y modo noche PDF). */
+    fun aplicarPreferenciasIniciales(
+        barraFijada: Boolean,
+        umbralPuntaQuietaMs: Long,
+        recolorearPdfNoche: Boolean = true,
+    ) {
         gestorEntrada.barraFijada = barraFijada
         gestorEntrada.umbralPuntaQuietaMs = umbralPuntaQuietaMs
+        this.recolorearPdfNoche = recolorearPdfNoche
         _ui.update {
             it.copy(
                 barraFijada = barraFijada,
                 umbralPuntaQuietaMs = gestorEntrada.umbralPuntaQuietaMs,
+                recolorearPdfNoche = recolorearPdfNoche,
             )
         }
     }
@@ -448,6 +566,7 @@ class EditorDesktopViewModel(
             gestorEntrada.procesarLote(eventos, ahoraMs)
         }
         gestorEntrada.avanzarFrame(ahoraMs, dtSeg)
+        avanzarEfectosLaser(ahoraMs)
     }
 
     // --- CallbacksEntradaWindows (trazo húmedo, borrador 3 modos, paneo, zoom, punta quieta) ---
@@ -478,6 +597,123 @@ class EditorDesktopViewModel(
 
         val st = _ui.value
         val usarBorrador = borradorRapido || st.herramienta == HerramientaEditorDesktop.BORRADOR
+
+        // Si había un cuadro de texto inline abierto y el usuario toca el papel, confirmarlo o cerrarlo
+        if (st.edicionTexto != null) {
+            confirmarEdicionTexto()
+        }
+
+        // --- 1. Puntero láser (capa efímera, nunca muta Documento) ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.LASER) {
+            val locLaser = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
+            synchronized(puntosLaserLock) {
+                puntosLaserActivos.add(PuntoLaser(locLaser.first, locLaser.second, locLaser.third, ahoraMonotonicoMs()))
+            }
+            solicitarRepintado()
+            return true
+        }
+
+        // --- 2. Cuadro de texto (<text>) ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.TEXTO) {
+            val locTxt = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
+            abrirOEditarTextoEn(locTxt.first, locTxt.second, locTxt.third)
+            return false
+        }
+
+        // --- 3. Espacio vertical (verticalSpace) ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.ESPACIO_VERTICAL) {
+            deseleccionarTodo()
+            val locVs = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
+            p.paginaActual = locVs.first
+            espacioVerticalVivo = EstadoEspacioVerticalVivo(
+                paginaIndice = locVs.first,
+                yCortePt = locVs.third,
+                deltaYPt = 0f,
+                soloCapaActiva = false,
+            )
+            solicitarRepintado()
+            return true
+        }
+
+        // --- 4. Selección avanzada (Lazo / Rectángulo / Objeto) ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.SELECCION) {
+            deseleccionarTodo()
+            val locSel = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
+            val (pagIdx, xPt, yPt) = locSel
+            p.paginaActual = pagIdx
+            val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return false
+            selGestoPaginaIndice = pagIdx
+            when (st.modoSeleccion) {
+                ModoSeleccion.OBJETO -> {
+                    val tolPt = (10f / p.camara.pxPorPt.coerceIn(0.5f, 6f)).coerceIn(4f, 16f)
+                    val encontrada = MotorSeleccion.seleccionarObjetoEnPunto(
+                        pagina = pagina,
+                        paginaIndice = pagIdx,
+                        xPt = xPt,
+                        yPt = yPt,
+                        toleranciaPt = tolPt,
+                        capaActiva = p.capaActiva,
+                        multicapa = st.seleccionMulticapa,
+                    )
+                    seleccionActiva = encontrada
+                    _ui.update { it.copy(seleccionActiva = encontrada) }
+                    if (encontrada != null) {
+                        sincronizarUi("${encontrada.cantidad} elemento seleccionado")
+                    }
+                    solicitarRepintado()
+                    return false
+                }
+                ModoSeleccion.LAZO -> {
+                    lazoPuntosPt = ArrayList<Float>(128).apply { add(xPt); add(yPt) }
+                    gestoSeleccionVivo = GestoSeleccionVivo(pagIdx, ModoSeleccion.LAZO, poligonoPt = floatArrayOf(xPt, yPt))
+                    solicitarRepintado()
+                    return true
+                }
+                ModoSeleccion.RECTANGULO -> {
+                    selRectIniXPt = xPt
+                    selRectIniYPt = yPt
+                    gestoSeleccionVivo = GestoSeleccionVivo(
+                        paginaIndice = pagIdx,
+                        modo = ModoSeleccion.RECTANGULO,
+                        rectPt = RectanguloPt(xPt, yPt, xPt, yPt),
+                    )
+                    solicitarRepintado()
+                    return true
+                }
+            }
+        }
+
+        // --- 5. Formas geométricas (Recta, Flecha, Doble flecha, Rectángulo, Elipse, Ejes X/Y, Spline) ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.FORMAS && st.modoForma != ModoForma.AUTO_FORMAS) {
+            deseleccionarTodo()
+            val locF = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
+            val (pagIdx, xPt, yPt) = locF
+            p.paginaActual = pagIdx
+
+            if (st.modoForma == ModoForma.SPLINE) {
+                val (nx, ny) = MotorFormas.ajustarPunto(xPt, yPt, st.imanCuadricula)
+                if (nodosSplineActivos.isNotEmpty() && splinePaginaIndice != pagIdx) {
+                    confirmarSplineActivo()
+                }
+                splinePaginaIndice = pagIdx
+                // Si el usuario vuelve a tocar muy cerca del último nodo con >= 2 nodos, finalizar el spline
+                val ult = nodosSplineActivos.lastOrNull()
+                if (ult != null && nodosSplineActivos.size >= 2 && kotlin.math.hypot(nx - ult.first, ny - ult.second) < 10f) {
+                    confirmarSplineActivo()
+                    return false
+                }
+                nodosSplineActivos.add(nx to ny)
+                actualizarVistaPreviaSpline()
+                return false
+            }
+
+            formaPaginaIndice = pagIdx
+            formaIniXPt = xPt
+            formaIniYPt = yPt
+            vistaPreviaForma = VistaPreviaFormaViva(pagIdx, st.modoForma, emptyList())
+            solicitarRepintado()
+            return true
+        }
 
         val (docX, docY) = if (!usarBorrador) {
             val guiado = motorInstrumentos.iniciarTrazoGuiado(docXRaw, docYRaw, p.camara.pxPorPt)
@@ -540,7 +776,7 @@ class EditorDesktopViewModel(
                 st.colorBoligrafoArgb,
                 st.grosorBoligrafoPt,
                 st.estiloLineaBoligrafo,
-                st.usarPresionBoligrafo,
+                st.usarPresionBoligrafo && st.herramienta != HerramientaEditorDesktop.FORMAS,
             )
         }
 
@@ -562,6 +798,101 @@ class EditorDesktopViewModel(
 
     override fun alMoverTrazo(xPx: Float, yPx: Float, presion: Float) {
         val p = pestanaActiva
+        val st = _ui.value
+
+        // 1. Puntero láser
+        if (st.herramienta == HerramientaEditorDesktop.LASER && sesionBorradoActiva == null && trazoHumedo == null) {
+            val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+            val locL = p.layout.localizarPagina(docX, docY)
+            if (locL != null) {
+                synchronized(puntosLaserLock) {
+                    puntosLaserActivos.add(PuntoLaser(locL.first, locL.second, locL.third, ahoraMonotonicoMs()))
+                }
+                solicitarRepintado()
+            }
+            return
+        }
+
+        // 2. Espacio vertical en vivo
+        val vspace = espacioVerticalVivo
+        if (vspace != null) {
+            val marco = p.layout.marcos.getOrNull(vspace.paginaIndice) ?: return
+            val pagina = p.documento.paginas.getOrNull(vspace.paginaIndice) ?: return
+            val (_, docY) = p.camara.pantallaADocPt(xPx, yPx)
+            val yActual = docY - marco.topPt
+            val deltaAcotado = MotorEspacioVertical.acotarDeltaY(
+                pagina = pagina,
+                yCortePt = vspace.yCortePt,
+                deltaSolicitadoPt = yActual - vspace.yCortePt,
+                capaFiltro = if (vspace.soloCapaActiva) p.capaActiva else null,
+            )
+            espacioVerticalVivo = vspace.copy(deltaYPt = deltaAcotado)
+            solicitarRepintado()
+            return
+        }
+
+        // 3. Gesto de selección en vivo (Lazo / Rectángulo)
+        val gestoSel = gestoSeleccionVivo
+        if (gestoSel != null) {
+            val marco = p.layout.marcos.getOrNull(selGestoPaginaIndice) ?: return
+            val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+            val xPt = (docX - marco.leftPt).coerceIn(0f, marco.widthPt)
+            val yPt = (docY - marco.topPt).coerceIn(0f, marco.heightPt)
+            when (gestoSel.modo) {
+                ModoSeleccion.LAZO -> {
+                    val n = lazoPuntosPt.size
+                    val agregar = n < 2 || kotlin.math.hypot(xPt - lazoPuntosPt[n - 2], yPt - lazoPuntosPt[n - 1]) >= 3f
+                    if (agregar) {
+                        lazoPuntosPt.add(xPt)
+                        lazoPuntosPt.add(yPt)
+                        gestoSeleccionVivo = gestoSel.copy(poligonoPt = lazoPuntosPt.toFloatArray())
+                        solicitarRepintado()
+                    }
+                }
+                ModoSeleccion.RECTANGULO -> {
+                    gestoSeleccionVivo = gestoSel.copy(
+                        rectPt = RectanguloPt(
+                            min(selRectIniXPt, xPt),
+                            min(selRectIniYPt, yPt),
+                            max(selRectIniXPt, xPt),
+                            max(selRectIniYPt, yPt),
+                        ),
+                    )
+                    solicitarRepintado()
+                }
+                ModoSeleccion.OBJETO -> Unit
+            }
+            return
+        }
+
+        // 4. Vista previa de forma geométrica en vivo
+        val prevForma = vistaPreviaForma
+        if (prevForma != null && prevForma.modo != ModoForma.SPLINE) {
+            val marco = p.layout.marcos.getOrNull(formaPaginaIndice) ?: return
+            val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+            val xPt = (docX - marco.leftPt).coerceIn(0f, marco.widthPt)
+            val yPt = (docY - marco.topPt).coerceIn(0f, marco.heightPt)
+            val relleno = if (st.rellenoFormaActivo) 64 else null
+            val trazos = MotorFormas.generarTrazosForma(
+                modo = prevForma.modo,
+                x0Pt = formaIniXPt,
+                y0Pt = formaIniYPt,
+                x1Pt = xPt,
+                y1Pt = yPt,
+                tool = HerramientaTrazo.PEN,
+                colorArgb = st.colorBoligrafoArgb,
+                anchoBasePt = st.grosorBoligrafoPt,
+                estiloLinea = st.estiloLineaBoligrafo,
+                rellenoAlpha = relleno,
+                imanCuadricula = st.imanCuadricula,
+                imanAngulos = st.imanAngulos,
+                restringirProporcion = false,
+            )
+            vistaPreviaForma = prevForma.copy(trazos = trazos)
+            solicitarRepintado()
+            return
+        }
+
         val sesion = sesionBorradoActiva
         if (sesion != null) {
             val marco = p.layout.marcos.getOrNull(sesion.paginaIndice) ?: return
@@ -607,6 +938,83 @@ class EditorDesktopViewModel(
     override fun alFinalizarTrazo() {
         motorInstrumentos.limpiarTrazoGuiado()
         val p = pestanaActiva
+        val st = _ui.value
+
+        // 1. Consolidar Espacio Vertical
+        val vspace = espacioVerticalVivo
+        if (vspace != null) {
+            espacioVerticalVivo = null
+            val res = MotorEspacioVertical.construirComando(
+                documento = p.documento,
+                paginaIndice = vspace.paginaIndice,
+                yCortePt = vspace.yCortePt,
+                deltaSolicitadoPt = vspace.deltaYPt,
+                capaFiltro = if (vspace.soloCapaActiva) p.capaActiva else null,
+                empujarDesbordeASiguientePagina = true,
+            )
+            if (res != null) {
+                ejecutarComando(res.comando)
+                val msgDesborde = if (res.cantidadDesbordadosASiguientePagina > 0) {
+                    " · ${res.cantidadDesbordadosASiguientePagina} movido(s) a pág. siguiente"
+                } else ""
+                sincronizarUi("Espacio vertical (${res.cantidadElementosMovidos} elem.$msgDesborde)")
+            } else {
+                solicitarRepintado()
+            }
+            return
+        }
+
+        // 2. Finalizar gesto de selección (Lazo / Rectángulo)
+        val gestoSel = gestoSeleccionVivo
+        if (gestoSel != null) {
+            gestoSeleccionVivo = null
+            val pagina = p.documento.paginas.getOrNull(gestoSel.paginaIndice)
+            val idxPag = p.indiceEspacial.obtenerPagina(gestoSel.paginaIndice)
+            val resultado = if (pagina != null) {
+                when (gestoSel.modo) {
+                    ModoSeleccion.LAZO -> MotorSeleccion.seleccionarPorLazo(
+                        pagina = pagina,
+                        paginaIndice = gestoSel.paginaIndice,
+                        indicePagina = idxPag,
+                        poligonoPt = gestoSel.poligonoPt,
+                        capaActiva = p.capaActiva,
+                        multicapa = st.seleccionMulticapa,
+                    )
+                    ModoSeleccion.RECTANGULO -> gestoSel.rectPt?.let { rect ->
+                        MotorSeleccion.seleccionarPorRectangulo(
+                            pagina = pagina,
+                            paginaIndice = gestoSel.paginaIndice,
+                            indicePagina = idxPag,
+                            rectPt = rect,
+                            capaActiva = p.capaActiva,
+                            multicapa = st.seleccionMulticapa,
+                        )
+                    }
+                    ModoSeleccion.OBJETO -> null
+                }
+            } else null
+            lazoPuntosPt.clear()
+            seleccionActiva = resultado
+            _ui.update { it.copy(seleccionActiva = resultado) }
+            if (resultado != null) {
+                sincronizarUi("${resultado.cantidad} elemento(s) seleccionado(s)")
+            }
+            solicitarRepintado()
+            return
+        }
+
+        // 3. Consolidar Forma geométrica (arrastre)
+        val prevForma = vistaPreviaForma
+        if (prevForma != null && prevForma.modo != ModoForma.SPLINE) {
+            vistaPreviaForma = null
+            if (prevForma.trazos.isNotEmpty()) {
+                insertarTrazosAtomicos(prevForma.paginaIndice, prevForma.trazos, "Forma ${prevForma.modo.etiqueta}")
+            } else {
+                solicitarRepintado()
+            }
+            return
+        }
+
         val sesion = sesionBorradoActiva
         if (sesion != null) {
             sesionBorradoActiva = null
@@ -642,6 +1050,24 @@ class EditorDesktopViewModel(
             return
         }
 
+        // Auto-formas: si la herramienta activa es FORMAS en modo AUTO_FORMAS, reconocer geometría pura
+        if (st.herramienta == HerramientaEditorDesktop.FORMAS && st.modoForma == ModoForma.AUTO_FORMAS) {
+            val rec = MotorFormas.reconocerForma(
+                puntosCrudos = trazo.puntos,
+                tool = trazo.tool,
+                colorArgb = trazo.colorArgb,
+                anchoBasePt = trazo.anchoBase,
+                estiloLinea = trazo.estiloLinea,
+                rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+                imanCuadricula = st.imanCuadricula,
+                imanAngulos = st.imanAngulos,
+            )
+            if (rec.tipo != TipoFormaReconocida.NINGUNA && rec.trazos.isNotEmpty()) {
+                insertarTrazosAtomicos(humedo.paginaIndice, rec.trazos, "Auto-forma: ${rec.tipo.name.lowercase()}")
+                return
+            }
+        }
+
         val capaIdx = p.capaActiva.coerceIn(0, max(0, p.documento.paginas[humedo.paginaIndice].capas.lastIndex))
         ejecutarComando(
             ComandoDocumento.AgregarElemento(
@@ -664,6 +1090,10 @@ class EditorDesktopViewModel(
         motorInstrumentos.limpiarTrazoGuiado()
         trazoHumedo = null
         sesionBorradoActiva = null
+        if (vistaPreviaForma?.modo != ModoForma.SPLINE) vistaPreviaForma = null
+        gestoSeleccionVivo = null
+        lazoPuntosPt.clear()
+        espacioVerticalVivo = null
         solicitarRepintado()
     }
 
@@ -803,17 +1233,36 @@ class EditorDesktopViewModel(
     }
 
     override fun alDeshacer() {
-        deseleccionarImagen()
+        deseleccionarTodo()
+        cancelarSplineActivo()
+        cancelarEdicionTexto()
         val p = pestanaActiva
         val efecto = p.historial.deshacer(p.documento) ?: return
         aplicarEfecto(p, efecto)
     }
 
     override fun alRehacer() {
-        deseleccionarImagen()
+        deseleccionarTodo()
+        cancelarSplineActivo()
+        cancelarEdicionTexto()
         val p = pestanaActiva
         val efecto = p.historial.rehacer(p.documento) ?: return
         aplicarEfecto(p, efecto)
+    }
+
+    fun deseleccionarTodo() {
+        deseleccionarImagen()
+        deseleccionarSeleccionActiva()
+    }
+
+    fun deseleccionarSeleccionActiva() {
+        if (seleccionActiva == null && selAntesPorCapa == null) return
+        if (selAntesPorCapa != null) {
+            finalizarInteraccionSeleccion()
+        }
+        seleccionActiva = null
+        _ui.update { it.copy(seleccionActiva = null) }
+        solicitarRepintado()
     }
 
     // --- Selección, movimiento, redimensionado y borrado directo de imágenes ---
@@ -886,6 +1335,11 @@ class EditorDesktopViewModel(
     }
 
     override fun alIniciarInteraccionImagen(xPx: Float, yPx: Float): Boolean {
+        if (seleccionActiva != null) {
+            if (iniciarInteraccionSeleccion(xPx, yPx)) return true
+            deseleccionarSeleccionActiva()
+            return false
+        }
         val sel = imagenSeleccionada ?: return false
         val zona = hitTestImagenSeleccionada(xPx, yPx)
         if (zona == ZonaManijaImagen.NINGUNA) {
@@ -918,6 +1372,10 @@ class EditorDesktopViewModel(
     }
 
     override fun alMoverInteraccionImagen(xPx: Float, yPx: Float) {
+        if (zonaArrastreSeleccion != ZonaManijaSeleccion.NINGUNA) {
+            moverInteraccionSeleccion(xPx, yPx)
+            return
+        }
         val sel = imagenSeleccionada ?: return
         val rectIni = rectInicialImagenPt ?: return
         val p = pestanaActiva
@@ -1026,6 +1484,10 @@ class EditorDesktopViewModel(
     }
 
     override fun alFinalizarInteraccionImagen() {
+        if (zonaArrastreSeleccion != ZonaManijaSeleccion.NINGUNA || selAntesPorCapa != null) {
+            finalizarInteraccionSeleccion()
+            return
+        }
         val antes = imagenAntesArrastre ?: return
         val sel = imagenSeleccionada
         imagenAntesArrastre = null
@@ -1095,6 +1557,9 @@ class EditorDesktopViewModel(
         sincronizarUi("Imagen eliminada")
     }
 
+    private fun unirRectsNulable(a: RectanguloPt?, b: RectanguloPt): RectanguloPt =
+        if (a == null) b else unirRects(a, b)
+
     private fun unirRects(
         a: com.conexion.apuntes.documento.RectanguloPt,
         b: com.conexion.apuntes.documento.RectanguloPt,
@@ -1106,9 +1571,593 @@ class EditorDesktopViewModel(
     )
 
     override fun alTapSimpleDedo(xPx: Float, yPx: Float) {
+        if (seleccionActiva != null) {
+            if (hitTestSeleccionActiva(xPx, yPx) == ZonaManijaSeleccion.NINGUNA) {
+                deseleccionarSeleccionActiva()
+            }
+            return
+        }
         if (!intentarSeleccionarImagenEn(xPx, yPx) && imagenSeleccionada != null) {
             deseleccionarImagen()
         }
+    }
+
+    // --- Selección Avanzada (`MotorSeleccion` en `nucleo/`): mover, escalar, rotar, recolorear, copiar/pegar, Z y capas ---
+
+    fun hitTestSeleccionActiva(xPx: Float, yPx: Float): ZonaManijaSeleccion {
+        val sel = seleccionActiva ?: return ZonaManijaSeleccion.NINGUNA
+        val p = pestanaActiva
+        val marco = p.layout.marcos.getOrNull(sel.paginaIndice) ?: return ZonaManijaSeleccion.NINGUNA
+        val caja = sel.cajaPt
+        val (sxL, syT) = p.camara.docPtAPantalla(marco.leftPt + caja.left, marco.topPt + caja.top)
+        val (sxR, syB) = p.camara.docPtAPantalla(marco.leftPt + caja.right, marco.topPt + caja.bottom)
+        val radioHandle = 18f * escalaDpiActual
+
+        // Manija superior circular de rotación `↻` (`26dp` encima del borde superior)
+        val rotX = (sxL + sxR) * 0.5f
+        val rotY = syT - 26f * escalaDpiActual
+        if (kotlin.math.hypot(xPx - rotX, yPx - rotY) <= radioHandle) return ZonaManijaSeleccion.ROTAR
+
+        if (kotlin.math.hypot(xPx - sxL, yPx - syT) <= radioHandle) return ZonaManijaSeleccion.ESQUINA_NO
+        if (kotlin.math.hypot(xPx - sxR, yPx - syT) <= radioHandle) return ZonaManijaSeleccion.ESQUINA_NE
+        if (kotlin.math.hypot(xPx - sxL, yPx - syB) <= radioHandle) return ZonaManijaSeleccion.ESQUINA_SO
+        if (kotlin.math.hypot(xPx - sxR, yPx - syB) <= radioHandle) return ZonaManijaSeleccion.ESQUINA_SE
+
+        val pad = 8f * escalaDpiActual
+        if (xPx in (sxL - pad)..(sxR + pad) && yPx in (syT - pad)..(syB + pad)) {
+            return ZonaManijaSeleccion.CUERPO
+        }
+        return ZonaManijaSeleccion.NINGUNA
+    }
+
+    private fun iniciarInteraccionSeleccion(xPx: Float, yPx: Float): Boolean {
+        val sel = seleccionActiva ?: return false
+        val zona = hitTestSeleccionActiva(xPx, yPx)
+        if (zona == ZonaManijaSeleccion.NINGUNA) return false
+
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return false
+        val marco = p.layout.marcos.getOrNull(sel.paginaIndice) ?: return false
+        val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+
+        val antesPorCapa = LinkedHashMap<Int, List<ElementoPagina>>()
+        val basePorId = HashMap<Long, ElementoPagina>(sel.items.size)
+        val porCapa = sel.items.groupBy({ it.capaIndice }, { it.elementoId })
+        for ((capaIdx, ids) in porCapa) {
+            val capa = pagina.capas.getOrNull(capaIdx) ?: continue
+            val idSet = ids.toHashSet()
+            antesPorCapa[capaIdx] = capa.elementos.map { it.copiarProfundo() }
+            for (el in capa.elementos) {
+                if (el.id in idSet) basePorId[el.id] = el.copiarProfundo()
+            }
+        }
+        if (basePorId.isEmpty()) return false
+
+        zonaArrastreSeleccion = zona
+        selInicioDocXPt = docX
+        selInicioDocYPt = docY
+        selCajaInicialPt = sel.cajaPt
+        selAntesPorCapa = antesPorCapa
+        selElementosBasePorId = basePorId
+        selHuboCambioArrastre = false
+
+        val cxDoc = marco.leftPt + (sel.cajaPt.left + sel.cajaPt.right) * 0.5f
+        val cyDoc = marco.topPt + (sel.cajaPt.top + sel.cajaPt.bottom) * 0.5f
+        selAnguloInicioRad = kotlin.math.atan2((docY - cyDoc).toDouble(), (docX - cxDoc).toDouble())
+        return true
+    }
+
+    private fun moverInteraccionSeleccion(xPx: Float, yPx: Float) {
+        val sel = seleccionActiva ?: return
+        val cajaIni = selCajaInicialPt ?: return
+        val basePorId = selElementosBasePorId ?: return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        val marco = p.layout.marcos.getOrNull(sel.paginaIndice) ?: return
+        val (docX, docY) = p.camara.pantallaADocPt(xPx, yPx)
+
+        val dxPt = docX - selInicioDocXPt
+        val dyPt = docY - selInicioDocYPt
+        val xLocal = docX - marco.leftPt
+        val yLocal = docY - marco.topPt
+        val wIni = cajaIni.ancho.coerceAtLeast(8f)
+        val hIni = cajaIni.alto.coerceAtLeast(8f)
+
+        val transformar: (ElementoPagina) -> ElementoPagina = when (zonaArrastreSeleccion) {
+            ZonaManijaSeleccion.CUERPO -> { el ->
+                val dx = if (_ui.value.imanCuadricula) MotorFormas.ajustarACuadricula(dxPt) else dxPt
+                val dy = if (_ui.value.imanCuadricula) MotorFormas.ajustarACuadricula(dyPt) else dyPt
+                MotorSeleccion.trasladarElemento(el, dx, dy)
+            }
+            ZonaManijaSeleccion.ESQUINA_SE -> { el ->
+                val sx = ((xLocal - cajaIni.left) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((yLocal - cajaIni.top) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.left, cajaIni.top, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_SO -> { el ->
+                val sx = ((cajaIni.right - xLocal) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((yLocal - cajaIni.top) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.right, cajaIni.top, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_NE -> { el ->
+                val sx = ((xLocal - cajaIni.left) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((cajaIni.bottom - yLocal) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.left, cajaIni.bottom, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_NO -> { el ->
+                val sx = ((cajaIni.right - xLocal) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((cajaIni.bottom - yLocal) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.right, cajaIni.bottom, sx, sy)
+            }
+            ZonaManijaSeleccion.ROTAR -> {
+                val cxLocal = (cajaIni.left + cajaIni.right) * 0.5f
+                val cyLocal = (cajaIni.top + cajaIni.bottom) * 0.5f
+                val angActual = kotlin.math.atan2((yLocal - cyLocal).toDouble(), (xLocal - cxLocal).toDouble())
+                var deltaDeg = Math.toDegrees(angActual - selAnguloInicioRad).toFloat()
+                if (_ui.value.imanAngulos) {
+                    val mult = (deltaDeg / 15f).roundToInt() * 15f
+                    if (kotlin.math.abs(deltaDeg - mult) <= 4.5f) deltaDeg = mult
+                }
+                val deltaRad = Math.toRadians(deltaDeg.toDouble())
+                val fnRotar: (ElementoPagina) -> ElementoPagina = { el ->
+                    MotorSeleccion.rotarElemento(el, cxLocal, cyLocal, deltaRad)
+                }
+                fnRotar
+            }
+            ZonaManijaSeleccion.NINGUNA -> return
+        }
+
+        var regionSucia: RectanguloPt? = sel.cajaPt
+        val porCapa = sel.items.groupBy({ it.capaIndice }, { it.elementoId })
+        for ((capaIdx, ids) in porCapa) {
+            val capa = pagina.capas.getOrNull(capaIdx) ?: continue
+            val idSet = ids.toHashSet()
+            for (i in capa.elementos.indices) {
+                val elActual = capa.elementos[i]
+                if (elActual.id in idSet) {
+                    val base = basePorId[elActual.id] ?: continue
+                    val nuevo = transformar(base)
+                    regionSucia = unirRectsNulable(regionSucia, elActual.boundingBox())
+                    regionSucia = unirRectsNulable(regionSucia, nuevo.boundingBox())
+                    capa.elementos[i] = nuevo
+                }
+            }
+        }
+
+        p.indiceEspacial.reconstruirPagina(sel.paginaIndice, pagina)
+        regionSucia?.let { cacheTeselas.invalidarRegion(sel.paginaIndice, it) }
+        val nuevaSel = MotorSeleccion.recalcularCaja(pagina, sel)
+        seleccionActiva = nuevaSel
+        selHuboCambioArrastre = true
+        _ui.update { it.copy(seleccionActiva = nuevaSel) }
+        solicitarRepintado()
+    }
+
+    private fun finalizarInteraccionSeleccion() {
+        val antes = selAntesPorCapa
+        val sel = seleccionActiva
+        val cajaIni = selCajaInicialPt
+        zonaArrastreSeleccion = ZonaManijaSeleccion.NINGUNA
+        selAntesPorCapa = null
+        selElementosBasePorId = null
+        selCajaInicialPt = null
+
+        if (!selHuboCambioArrastre || antes == null || sel == null) {
+            selHuboCambioArrastre = false
+            return
+        }
+        selHuboCambioArrastre = false
+
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        val despues = LinkedHashMap<Int, List<ElementoPagina>>()
+        val ops = ArrayList<OperacionJournal>(antes.size)
+        for (capaIdx in antes.keys) {
+            val elems = pagina.capas.getOrNull(capaIdx)?.elementos?.map { it.copiarProfundo() } ?: continue
+            despues[capaIdx] = elems
+            ops.add(OperacionJournal.ReemplazarCapa(sel.paginaIndice, capaIdx, elems))
+        }
+        val regionUnion = if (cajaIni != null) unirRects(cajaIni, sel.cajaPt) else sel.cajaPt
+        val cmd = ComandoDocumento.ModificarMultiplesCapas(
+            paginaIndice = sel.paginaIndice,
+            antesPorCapa = antes,
+            despuesPorCapa = despues,
+            regionSuciaPt = regionUnion,
+        )
+        p.historial.registrarAplicado(cmd)
+        p.cambiosSinGuardar = true
+        p.documento.modificadoUtc = System.currentTimeMillis()
+        escritorJournal.encolar(p.documento.docId, ops)
+        cacheTeselas.invalidarRegion(sel.paginaIndice, regionUnion)
+        sincronizarUi("Selección transformada")
+        solicitarRepintado()
+    }
+
+    fun seleccionarModoSeleccion(modo: ModoSeleccion) {
+        _ui.update { it.copy(modoSeleccion = modo, herramienta = HerramientaEditorDesktop.SELECCION, popoverAbierto = PopoverEditorDesktop.NINGUNO) }
+        gestorEntrada.herramientaManoActiva = false
+    }
+
+    fun alternarSeleccionMulticapa() {
+        _ui.update { it.copy(seleccionMulticapa = !it.seleccionMulticapa) }
+    }
+
+    fun recolorearSeleccionActiva(nuevoColorArgb: Int) {
+        val sel = seleccionActiva ?: return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoTransformar(pagina, sel) { el ->
+            MotorSeleccion.recolorearElemento(el, nuevoColorArgb)
+        } ?: return
+        ejecutarComando(cmd)
+        sincronizarUi("Color actualizado en selección")
+    }
+
+    fun eliminarSeleccionActiva() {
+        val sel = seleccionActiva ?: return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoEliminar(pagina, sel) ?: return
+        seleccionActiva = null
+        _ui.update { it.copy(seleccionActiva = null) }
+        ejecutarComando(cmd)
+        sincronizarUi("Selección eliminada")
+    }
+
+    fun copiarSeleccionActiva(): Boolean {
+        val sel = seleccionActiva ?: return false
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return false
+        val copiados = ArrayList<ElementoPagina>(sel.items.size)
+        for (item in sel.items) {
+            val el = pagina.capas.getOrNull(item.capaIndice)?.elementos?.firstOrNull { it.id == item.elementoId }
+            if (el != null) copiados.add(el.copiarProfundo())
+        }
+        if (copiados.isEmpty()) return false
+        portapapelesVectorial.clear()
+        portapapelesVectorial.addAll(copiados)
+        _ui.update { it.copy(tienePortapapelesVectorial = true) }
+        sincronizarUi("${copiados.size} elemento(s) copiado(s)")
+        return true
+    }
+
+    fun cortarSeleccionActiva(): Boolean {
+        if (!copiarSeleccionActiva()) return false
+        eliminarSeleccionActiva()
+        return true
+    }
+
+    fun duplicarSeleccionActiva() {
+        if (!copiarSeleccionActiva()) return
+        pegarPortapapelesVectorial(offsetPt = 20f)
+    }
+
+    fun pegarPortapapelesVectorial(offsetPt: Float = 20f): Boolean {
+        if (portapapelesVectorial.isEmpty()) return false
+        val p = pestanaActiva
+        val pagIdx = p.paginaActual
+        val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return false
+        val capaIdx = p.capaActiva.coerceIn(0, max(0, pagina.capas.lastIndex))
+        val clonados = MotorSeleccion.duplicarConNuevosIds(portapapelesVectorial, offsetPt, offsetPt)
+        val capa = pagina.capas[capaIdx]
+        val antes = capa.elementos.map { it.copiarProfundo() }
+        val despues = ArrayList<ElementoPagina>(antes.size + clonados.size).apply {
+            addAll(antes)
+            addAll(clonados)
+        }
+        var region: RectanguloPt? = null
+        clonados.forEach { region = unirRectsNulable(region, it.boundingBox()) }
+        ejecutarComando(
+            ComandoDocumento.ModificarMultiplesCapas(
+                paginaIndice = pagIdx,
+                antesPorCapa = mapOf(capaIdx to antes),
+                despuesPorCapa = mapOf(capaIdx to despues),
+                regionSuciaPt = region,
+            ),
+        )
+        val nuevaSel = SeleccionActiva(
+            paginaIndice = pagIdx,
+            items = clonados.map { ItemSeleccionado(capaIdx, it.id) },
+            cajaPt = region ?: RectanguloPt.VACIO,
+            multicapa = false,
+        )
+        seleccionActiva = nuevaSel
+        _ui.update { it.copy(seleccionActiva = nuevaSel) }
+        sincronizarUi("${clonados.size} elemento(s) pegado(s)")
+        return true
+    }
+
+    /** `Ctrl+V`: si hay elementos copiados en el editor (o herramienta Selección activa), los pega; si no, pega imagen del sistema. */
+    fun pegarVectorialOImagen(): Boolean {
+        if (portapapelesVectorial.isNotEmpty() &&
+            (_ui.value.herramienta == HerramientaEditorDesktop.SELECCION || seleccionActiva != null || !tieneImagenEnPortapapelesSistema())
+        ) {
+            return pegarPortapapelesVectorial()
+        }
+        return if (pegarImagenDesdePortapapeles()) true else pegarPortapapelesVectorial()
+    }
+
+    private fun tieneImagenEnPortapapelesSistema(): Boolean = try {
+        Toolkit.getDefaultToolkit().systemClipboard.isDataFlavorAvailable(DataFlavor.imageFlavor)
+    } catch (_: Throwable) {
+        false
+    }
+
+    fun ordenZSeleccionActiva(accion: AccionOrdenZ) {
+        val sel = seleccionActiva ?: return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoOrdenZ(pagina, sel, accion) ?: return
+        ejecutarComando(cmd)
+        sincronizarUi("Orden Z actualizado")
+    }
+
+    fun moverSeleccionACapa(deltaCapa: Int) {
+        val sel = seleccionActiva ?: return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(sel.paginaIndice) ?: return
+        if (pagina.capas.size <= 1) return
+        val capaBase = sel.items.firstOrNull()?.capaIndice ?: p.capaActiva
+        val destino = (capaBase + deltaCapa).coerceIn(0, pagina.capas.lastIndex)
+        if (destino == capaBase) return
+        val par = MotorSeleccion.construirComandoMoverACapa(pagina, sel, destino) ?: return
+        ejecutarComando(par.first)
+        seleccionActiva = par.second
+        p.capaActiva = destino
+        _ui.update { it.copy(seleccionActiva = par.second) }
+        sincronizarUi("Movido a ${pagina.capas[destino].nombre ?: "Capa ${destino + 1}"}")
+    }
+
+    fun editarTextoDeSeleccionActiva(): Boolean {
+        val sel = seleccionActiva ?: return false
+        if (sel.items.size != 1) return false
+        val item = sel.items[0]
+        val p = pestanaActiva
+        val el = p.documento.paginas.getOrNull(sel.paginaIndice)?.capas?.getOrNull(item.capaIndice)
+            ?.elementos?.firstOrNull { it.id == item.elementoId } as? ElementoPagina.Texto ?: return false
+        deseleccionarSeleccionActiva()
+        _ui.update {
+            it.copy(
+                edicionTexto = EstadoEdicionTexto(
+                    paginaIndice = sel.paginaIndice,
+                    capaIndice = item.capaIndice,
+                    xPt = el.x,
+                    yPt = el.y,
+                    texto = el.contenido,
+                    tamanoPt = el.size,
+                    colorArgb = el.colorArgb,
+                    fuente = el.font,
+                    elementoOriginalId = el.id,
+                ),
+            )
+        }
+        return true
+    }
+
+    // --- Formas y Spline (`MotorFormas` en `nucleo/`) ---
+
+    fun seleccionarModoForma(modo: ModoForma) {
+        if (modo != ModoForma.SPLINE) cancelarSplineActivo()
+        deseleccionarTodo()
+        gestorEntrada.herramientaManoActiva = false
+        _ui.update {
+            it.copy(
+                herramienta = HerramientaEditorDesktop.FORMAS,
+                modoForma = modo,
+                popoverAbierto = PopoverEditorDesktop.NINGUNO,
+                mensajeEstado = if (modo == ModoForma.SPLINE) {
+                    "Spline: toca para añadir nodos · Enter o Listo para terminar"
+                } else {
+                    "Forma: ${modo.etiqueta}"
+                },
+            )
+        }
+    }
+
+    fun alternarRellenoForma() {
+        _ui.update { it.copy(rellenoFormaActivo = !it.rellenoFormaActivo) }
+    }
+
+    private fun actualizarVistaPreviaSpline() {
+        val st = _ui.value
+        val trazo = MotorFormas.generarSpline(
+            nodosPt = nodosSplineActivos,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = st.colorBoligrafoArgb,
+            anchoBasePt = st.grosorBoligrafoPt,
+            estiloLinea = st.estiloLineaBoligrafo,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+        )
+        vistaPreviaForma = VistaPreviaFormaViva(
+            paginaIndice = splinePaginaIndice,
+            modo = ModoForma.SPLINE,
+            trazos = if (trazo != null) listOf(trazo) else emptyList(),
+            nodosSplinePt = nodosSplineActivos.toList(),
+        )
+        _ui.update { it.copy(nodosSplinePendientes = nodosSplineActivos.size) }
+        solicitarRepintado()
+    }
+
+    fun confirmarSplineActivo() {
+        if (nodosSplineActivos.size < 2) {
+            cancelarSplineActivo()
+            return
+        }
+        val st = _ui.value
+        val trazo = MotorFormas.generarSpline(
+            nodosPt = nodosSplineActivos,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = st.colorBoligrafoArgb,
+            anchoBasePt = st.grosorBoligrafoPt,
+            estiloLinea = st.estiloLineaBoligrafo,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+        )
+        val pagIdx = splinePaginaIndice
+        nodosSplineActivos.clear()
+        vistaPreviaForma = null
+        _ui.update { it.copy(nodosSplinePendientes = 0) }
+        if (trazo != null) {
+            insertarTrazosAtomicos(pagIdx, listOf(trazo), "Curva Spline añadida")
+        } else {
+            solicitarRepintado()
+        }
+    }
+
+    fun cancelarSplineActivo() {
+        if (nodosSplineActivos.isEmpty() && vistaPreviaForma?.modo != ModoForma.SPLINE) return
+        nodosSplineActivos.clear()
+        if (vistaPreviaForma?.modo == ModoForma.SPLINE) vistaPreviaForma = null
+        _ui.update { it.copy(nodosSplinePendientes = 0) }
+        solicitarRepintado()
+    }
+
+    private fun insertarTrazosAtomicos(paginaIndice: Int, trazos: List<ElementoPagina.Trazo>, mensaje: String) {
+        if (trazos.isEmpty()) return
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(paginaIndice) ?: return
+        val capaIdx = p.capaActiva.coerceIn(0, max(0, pagina.capas.lastIndex))
+        if (trazos.size == 1) {
+            ejecutarComando(ComandoDocumento.AgregarElemento(paginaIndice, capaIdx, trazos[0]))
+        } else {
+            val capa = pagina.capas[capaIdx]
+            val antes = capa.elementos.map { it.copiarProfundo() }
+            val despues = ArrayList<ElementoPagina>(antes.size + trazos.size).apply {
+                addAll(antes)
+                addAll(trazos)
+            }
+            var region: RectanguloPt? = null
+            trazos.forEach { region = unirRectsNulable(region, it.boundingBox()) }
+            ejecutarComando(
+                ComandoDocumento.ModificarMultiplesCapas(
+                    paginaIndice = paginaIndice,
+                    antesPorCapa = mapOf(capaIdx to antes),
+                    despuesPorCapa = mapOf(capaIdx to despues),
+                    regionSuciaPt = region,
+                ),
+            )
+        }
+        sincronizarUi(mensaje)
+    }
+
+    // --- Cuadros de texto tipográfico (`<text>`) ---
+
+    fun abrirOEditarTextoEn(paginaIndice: Int, xPt: Float, yPt: Float) {
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(paginaIndice) ?: return
+        val capaIdx = p.capaActiva.coerceIn(0, max(0, pagina.capas.lastIndex))
+
+        // Si el usuario tocó sobre un cuadro de texto existente, abrirlo para editar en sitio
+        for (cIdx in pagina.capas.indices.reversed()) {
+            val capa = pagina.capas[cIdx]
+            if (!capa.visible) continue
+            val existente = capa.elementos.lastOrNull { el ->
+                el is ElementoPagina.Texto && el.boundingBox().expandido(8f).contiene(xPt, yPt)
+            } as? ElementoPagina.Texto
+            if (existente != null) {
+                _ui.update {
+                    it.copy(
+                        popoverAbierto = PopoverEditorDesktop.NINGUNO,
+                        edicionTexto = EstadoEdicionTexto(
+                            paginaIndice = paginaIndice,
+                            capaIndice = cIdx,
+                            xPt = existente.x,
+                            yPt = existente.y,
+                            texto = existente.contenido,
+                            tamanoPt = existente.size,
+                            colorArgb = existente.colorArgb,
+                            fuente = existente.font,
+                            elementoOriginalId = existente.id,
+                        ),
+                    )
+                }
+                return
+            }
+        }
+
+        _ui.update { st ->
+            st.copy(
+                popoverAbierto = PopoverEditorDesktop.NINGUNO,
+                edicionTexto = EstadoEdicionTexto(
+                    paginaIndice = paginaIndice,
+                    capaIndice = capaIdx,
+                    xPt = xPt.coerceIn(16f, (pagina.width - 80f).coerceAtLeast(16f)),
+                    yPt = yPt.coerceIn(16f, (pagina.height - 32f).coerceAtLeast(16f)),
+                    texto = "",
+                    tamanoPt = 14f,
+                    colorArgb = st.colorBoligrafoArgb,
+                    fuente = "Sans",
+                    elementoOriginalId = null,
+                ),
+            )
+        }
+    }
+
+    fun abrirEditorTextoEnCentro() {
+        val p = pestanaActiva
+        val (docX, docY) = p.camara.pantallaADocPt(viewportAnchoPx * 0.5f, viewportAltoPx * 0.42f)
+        val loc = p.layout.localizarPagina(docX, docY)
+        if (loc != null) {
+            abrirOEditarTextoEn(loc.first, loc.second, loc.third)
+        } else {
+            val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
+            abrirOEditarTextoEn(p.paginaActual, pag.width * 0.25f, pag.height * 0.25f)
+        }
+    }
+
+    fun actualizarEdicionTexto(nuevoTexto: String? = null, nuevoTamanoPt: Float? = null, nuevoColorArgb: Int? = null) {
+        _ui.update { st ->
+            val ed = st.edicionTexto ?: return@update st
+            st.copy(
+                edicionTexto = ed.copy(
+                    texto = nuevoTexto ?: ed.texto,
+                    tamanoPt = nuevoTamanoPt ?: ed.tamanoPt,
+                    colorArgb = nuevoColorArgb ?: ed.colorArgb,
+                ),
+            )
+        }
+    }
+
+    fun confirmarEdicionTexto() {
+        val ed = _ui.value.edicionTexto ?: return
+        _ui.update { it.copy(edicionTexto = null) }
+        val p = pestanaActiva
+        val pagina = p.documento.paginas.getOrNull(ed.paginaIndice) ?: return
+        val capa = pagina.capas.getOrNull(ed.capaIndice) ?: return
+        val textoLimpio = ed.texto.trimEnd()
+
+        if (ed.elementoOriginalId != null) {
+            val idxOrig = capa.elementos.indexOfFirst { it.id == ed.elementoOriginalId }
+            val orig = capa.elementos.getOrNull(idxOrig) as? ElementoPagina.Texto ?: return
+            if (textoLimpio.isBlank()) {
+                ejecutarComando(ComandoDocumento.EliminarElemento(ed.paginaIndice, ed.capaIndice, orig, idxOrig))
+                sincronizarUi("Texto eliminado")
+            } else {
+                val actualizado = orig.copy(
+                    contenido = textoLimpio,
+                    size = ed.tamanoPt,
+                    colorArgb = ed.colorArgb,
+                    font = ed.fuente,
+                )
+                ejecutarComando(ComandoDocumento.ReemplazarElemento(ed.paginaIndice, ed.capaIndice, orig, actualizado))
+                sincronizarUi("Texto actualizado")
+            }
+        } else if (textoLimpio.isNotBlank()) {
+            val nuevo = ElementoPagina.Texto(
+                x = ed.xPt,
+                y = ed.yPt,
+                font = ed.fuente,
+                size = ed.tamanoPt,
+                colorArgb = ed.colorArgb,
+                contenido = textoLimpio,
+            )
+            ejecutarComando(ComandoDocumento.AgregarElemento(ed.paginaIndice, ed.capaIndice, nuevo))
+            sincronizarUi("Cuadro de texto añadido")
+        }
+    }
+
+    fun cancelarEdicionTexto() {
+        if (_ui.value.edicionTexto == null) return
+        _ui.update { it.copy(edicionTexto = null) }
     }
 
     // --- Comandos del Editor ---
@@ -1123,6 +2172,9 @@ class EditorDesktopViewModel(
         p.cambiosSinGuardar = true
         if (efecto.requiereReconstruirLayout) {
             p.reconstruirLayout()
+            p.indiceEspacial.reconstruir(p.documento)
+            cacheTeselas.limpiar()
+        } else if (efecto.requiereInvalidarTodasLasPaginas) {
             p.indiceEspacial.reconstruir(p.documento)
             cacheTeselas.limpiar()
         } else {
@@ -1151,21 +2203,29 @@ class EditorDesktopViewModel(
     // --- Herramientas, estilos y popovers ---
 
     fun seleccionarHerramienta(h: HerramientaEditorDesktop) {
+        if (h != HerramientaEditorDesktop.FORMAS) cancelarSplineActivo()
+        if (h != HerramientaEditorDesktop.SELECCION) deseleccionarSeleccionActiva()
         val yaActiva = _ui.value.herramienta == h
         val popActual = _ui.value.popoverAbierto
         val popHerramienta = when (h) {
             HerramientaEditorDesktop.BOLIGRAFO -> PopoverEditorDesktop.BOLIGRAFO
             HerramientaEditorDesktop.RESALTADOR -> PopoverEditorDesktop.RESALTADOR
             HerramientaEditorDesktop.BORRADOR -> PopoverEditorDesktop.BORRADOR
-            HerramientaEditorDesktop.MANO -> PopoverEditorDesktop.NINGUNO
+            HerramientaEditorDesktop.SELECCION -> PopoverEditorDesktop.SELECCION
+            HerramientaEditorDesktop.FORMAS -> PopoverEditorDesktop.FORMAS
+            else -> PopoverEditorDesktop.NINGUNO
         }
+        val abrirAlEntrar = !yaActiva && h == HerramientaEditorDesktop.FORMAS
         gestorEntrada.herramientaManoActiva = (h == HerramientaEditorDesktop.MANO)
         _ui.update {
             it.copy(
                 herramienta = h,
-                popoverAbierto = if (yaActiva && popActual == popHerramienta) PopoverEditorDesktop.NINGUNO
-                else if (yaActiva) popHerramienta
-                else PopoverEditorDesktop.NINGUNO,
+                popoverAbierto = when {
+                    abrirAlEntrar -> PopoverEditorDesktop.FORMAS
+                    yaActiva && popActual == popHerramienta -> PopoverEditorDesktop.NINGUNO
+                    yaActiva -> popHerramienta
+                    else -> PopoverEditorDesktop.NINGUNO
+                },
             )
         }
     }
@@ -1200,9 +2260,20 @@ class EditorDesktopViewModel(
     }
 
     fun elegirColorRapido(argb: Int) {
-        if (_ui.value.herramienta == HerramientaEditorDesktop.RESALTADOR) {
+        if (seleccionActiva != null) {
+            recolorearSeleccionActiva(argb)
+            return
+        }
+        val st = _ui.value
+        if (st.edicionTexto != null) {
+            actualizarEdicionTexto(nuevoColorArgb = argb)
+            return
+        }
+        if (st.herramienta == HerramientaEditorDesktop.RESALTADOR) {
             val semi = (0x7F shl 24) or (argb and 0x00FFFFFF)
             _ui.update { it.copy(colorResaltadorArgb = semi) }
+        } else if (st.herramienta == HerramientaEditorDesktop.FORMAS || st.herramienta == HerramientaEditorDesktop.TEXTO) {
+            _ui.update { it.copy(colorBoligrafoArgb = argb) }
         } else {
             _ui.update { it.copy(colorBoligrafoArgb = argb, herramienta = HerramientaEditorDesktop.BOLIGRAFO) }
             gestorEntrada.herramientaManoActiva = false
@@ -1343,15 +2414,79 @@ class EditorDesktopViewModel(
         val p = pestanaActiva
         val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
         val capa = pag.capas.getOrNull(indice) ?: return
-        capa.visible = !capa.visible
-        p.documento.modificadoUtc = System.currentTimeMillis()
-        p.cambiosSinGuardar = true
-        escritorJournal.encolar(
-            p.documento.docId,
-            OperacionJournal.ActualizarCapa(p.paginaActual, indice, capa.nombre, capa.visible),
+        ejecutarComando(
+            ComandoDocumento.ActualizarCapa(
+                paginaIndice = p.paginaActual,
+                capaIndice = indice,
+                nombreAnterior = capa.nombre,
+                visibleAnterior = capa.visible,
+                nombreNuevo = capa.nombre,
+                visibleNuevo = !capa.visible,
+            ),
         )
-        cacheTeselas.invalidarPagina(p.paginaActual)
-        sincronizarUi()
+    }
+
+    fun renombrarCapa(indice: Int, nuevoNombre: String) {
+        val limpio = nuevoNombre.trim()
+        if (limpio.isEmpty()) return
+        val p = pestanaActiva
+        val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
+        val capa = pag.capas.getOrNull(indice) ?: return
+        if (capa.nombre == limpio) return
+        ejecutarComando(
+            ComandoDocumento.ActualizarCapa(
+                paginaIndice = p.paginaActual,
+                capaIndice = indice,
+                nombreAnterior = capa.nombre,
+                visibleAnterior = capa.visible,
+                nombreNuevo = limpio,
+                visibleNuevo = capa.visible,
+            ),
+        )
+        sincronizarUi("Capa renombrada")
+    }
+
+    fun eliminarCapa(indice: Int) {
+        val p = pestanaActiva
+        val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
+        if (pag.capas.size <= 1 || indice !in pag.capas.indices) return
+        deseleccionarTodo()
+        val copia = pag.capas[indice].copiarProfundo()
+        ejecutarComando(ComandoDocumento.EliminarCapa(p.paginaActual, indice, copia))
+        p.capaActiva = p.capaActiva.coerceIn(0, max(0, pag.capas.lastIndex))
+        sincronizarUi("Capa eliminada")
+    }
+
+    fun fusionarCapaAbajo(indiceSuperior: Int) {
+        val p = pestanaActiva
+        val pag = p.documento.paginas.getOrNull(p.paginaActual) ?: return
+        if (indiceSuperior <= 0 || indiceSuperior !in pag.capas.indices) return
+        deseleccionarTodo()
+        val superiorCopia = pag.capas[indiceSuperior].copiarProfundo()
+        val inferiorAntes = pag.capas[indiceSuperior - 1].elementos.map { it.copiarProfundo() }
+        ejecutarComando(
+            ComandoDocumento.FusionarCapaAbajo(
+                paginaIndice = p.paginaActual,
+                capaIndiceSuperior = indiceSuperior,
+                capaSuperiorOriginal = superiorCopia,
+                elementosInferiorAntes = inferiorAntes,
+            ),
+        )
+        p.capaActiva = (indiceSuperior - 1).coerceIn(0, max(0, pag.capas.lastIndex))
+        sincronizarUi("Capa fusionada hacia abajo")
+    }
+
+    fun alternarOcultarFondo() {
+        ocultarFondo = !ocultarFondo
+        _ui.update { it.copy(ocultarFondo = ocultarFondo) }
+        cacheTeselas.limpiar()
+        solicitarRepintado()
+    }
+
+    fun alternarRecolorearPdfNoche() {
+        recolorearPdfNoche = !recolorearPdfNoche
+        _ui.update { it.copy(recolorearPdfNoche = recolorearPdfNoche) }
+        cacheTeselas.limpiar()
         solicitarRepintado()
     }
 
@@ -1841,7 +2976,9 @@ class EditorDesktopViewModel(
 
     fun seleccionarPestana(indice: Int) {
         if (indice !in pestanasAbiertas.indices || indice == indicePestanaActiva) return
-        deseleccionarImagen()
+        deseleccionarTodo()
+        cancelarSplineActivo()
+        cancelarEdicionTexto()
         indicePestanaActiva = indice
         pestanaActiva.camara.escalaBasePxPorPt = (escalaDpiActual * 96f) / 72f
         pestanaActiva.camara.margenSuperiorReposoPx = calcularMargenSuperiorReposoPx()
@@ -2055,6 +3192,8 @@ class EditorDesktopViewModel(
     private data class Quintuple<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
 
     companion object {
+        const val DURACION_LASER_MS = 550L
+
         fun directorioDatosPorDefecto(): File {
             val localAppData = System.getenv("LOCALAPPDATA")
             return if (!localAppData.isNullOrBlank()) {

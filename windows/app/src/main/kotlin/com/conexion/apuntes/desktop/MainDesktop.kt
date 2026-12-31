@@ -236,6 +236,7 @@ fun main(args: Array<String>) {
                 vm.aplicarPreferenciasIniciales(
                     barraFijada = prefsIniciales.barraFijada,
                     umbralPuntaQuietaMs = prefsIniciales.umbralPuntaQuietaMs,
+                    recolorearPdfNoche = prefsIniciales.recolorearPdfNoche,
                 )
                 vm.actualizarModoNoche(prefsIniciales.modoNoche)
                 if (archivoInicial != null) {
@@ -265,11 +266,12 @@ fun main(args: Array<String>) {
             AcumuladorDiagnosticoLapiz(escalaDpiProveedor = { dpiVentana / 96f })
         }
 
-        // Persistir preferencias (Noche Mate, barra fijada, Punta quieta, últimas carpetas) al cambiar
+        // Persistir preferencias (Noche Mate, barra fijada, Punta quieta, modo noche PDF, últimas carpetas) al cambiar
         LaunchedEffect(
             esOscuro,
             uiEditor.barraFijada,
             uiEditor.umbralPuntaQuietaMs,
+            uiEditor.recolorearPdfNoche,
             ultimaCarpetaXopp,
             ultimaCarpetaImagen,
             ultimaCarpetaPdf,
@@ -281,6 +283,7 @@ fun main(args: Array<String>) {
                         modoNoche = esOscuro,
                         barraFijada = uiEditor.barraFijada,
                         umbralPuntaQuietaMs = uiEditor.umbralPuntaQuietaMs,
+                        recolorearPdfNoche = uiEditor.recolorearPdfNoche,
                         ultimaCarpetaXopp = ultimaCarpetaXopp?.absolutePath,
                         ultimaCarpetaImagen = ultimaCarpetaImagen?.absolutePath,
                         ultimaCarpetaPdf = ultimaCarpetaPdf?.absolutePath,
@@ -541,6 +544,14 @@ fun main(args: Array<String>) {
                         else -> false
                     }
                 }
+                if (uiEditor.edicionTexto != null) {
+                    return@Window if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
+                        editorVm.cancelarEdicionTexto()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 val permiteSimple = editorVm.puedeUsarAtajosTeclaSimple()
                 if (ev.key == Key.Spacebar && permiteSimple) {
                     editorVm.actualizarEspacioPan(ev.type == KeyEventType.KeyDown)
@@ -570,8 +581,17 @@ fun main(args: Array<String>) {
                     ev.isCtrlPressed && ev.key == Key.N -> {
                         editorVm.crearNuevoCuaderno(); true
                     }
+                    permiteSimple && ev.isCtrlPressed && ev.key == Key.C && editorVm.seleccionActiva != null -> {
+                        editorVm.copiarSeleccionActiva(); true
+                    }
+                    permiteSimple && ev.isCtrlPressed && ev.key == Key.X && editorVm.seleccionActiva != null -> {
+                        editorVm.cortarSeleccionActiva(); true
+                    }
+                    permiteSimple && ev.isCtrlPressed && ev.key == Key.D && editorVm.seleccionActiva != null -> {
+                        editorVm.duplicarSeleccionActiva(); true
+                    }
                     permiteSimple && ev.isCtrlPressed && ev.key == Key.V -> {
-                        editorVm.pegarImagenDesdePortapapeles(); true
+                        editorVm.pegarVectorialOImagen(); true
                     }
                     ev.isCtrlPressed && (ev.key == Key.Equals || ev.key == Key.NumPadAdd) -> {
                         editorVm.ajustarZoomRelativo(1.18f); true
@@ -596,6 +616,18 @@ fun main(args: Array<String>) {
                     }
                     permiteSimple && !ev.isCtrlPressed && (ev.key == Key.Three || ev.key == Key.E) -> {
                         editorVm.seleccionarHerramienta(HerramientaEditorDesktop.BORRADOR); true
+                    }
+                    permiteSimple && !ev.isCtrlPressed && (ev.key == Key.Four || ev.key == Key.L) -> {
+                        editorVm.seleccionarHerramienta(HerramientaEditorDesktop.SELECCION); true
+                    }
+                    permiteSimple && !ev.isCtrlPressed && (ev.key == Key.Five || ev.key == Key.S) -> {
+                        editorVm.seleccionarHerramienta(HerramientaEditorDesktop.FORMAS); true
+                    }
+                    permiteSimple && !ev.isCtrlPressed && (ev.key == Key.Six || ev.key == Key.V) -> {
+                        editorVm.seleccionarHerramienta(HerramientaEditorDesktop.ESPACIO_VERTICAL); true
+                    }
+                    permiteSimple && !ev.isCtrlPressed && ev.key == Key.T -> {
+                        editorVm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO); true
                     }
                     permiteSimple && !ev.isCtrlPressed && ev.key == Key.H -> {
                         editorVm.seleccionarHerramienta(HerramientaEditorDesktop.MANO); true
@@ -627,19 +659,28 @@ fun main(args: Array<String>) {
                     permiteSimple && ev.key == Key.MoveEnd -> {
                         editorVm.irAPagina(editorVm.pestanaActiva.documento.cantidadPaginas - 1); true
                     }
+                    permiteSimple && editorVm.seleccionActiva != null &&
+                        (ev.key == Key.Delete || ev.key == Key.Backspace) -> {
+                        editorVm.eliminarSeleccionActiva(); true
+                    }
                     permiteSimple && editorVm.imagenSeleccionada != null &&
                         (ev.key == Key.Delete || ev.key == Key.Backspace) -> {
                         editorVm.eliminarImagenSeleccionada(); true
                     }
-                    permiteSimple && editorVm.imagenSeleccionada != null &&
+                    permiteSimple && uiEditor.nodosSplinePendientes >= 2 &&
                         (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
-                        editorVm.deseleccionarImagen(); true
+                        editorVm.confirmarSplineActivo(); true
+                    }
+                    permiteSimple && (editorVm.imagenSeleccionada != null || editorVm.seleccionActiva != null) &&
+                        (ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
+                        editorVm.deseleccionarTodo(); true
                     }
                     ev.key == Key.Escape -> {
-                        if (editorVm.imagenSeleccionada != null) {
-                            editorVm.deseleccionarImagen()
-                        } else {
-                            editorVm.cerrarPopovers()
+                        when {
+                            uiEditor.edicionTexto != null -> editorVm.cancelarEdicionTexto()
+                            uiEditor.nodosSplinePendientes > 0 -> editorVm.cancelarSplineActivo()
+                            editorVm.seleccionActiva != null || editorVm.imagenSeleccionada != null -> editorVm.deseleccionarTodo()
+                            else -> editorVm.cerrarPopovers()
                         }
                         true
                     }

@@ -126,6 +126,7 @@ fun BarraFlotanteDesktop(
                 onDispose { onRegistrarZonaUi("micro_pildora", null) }
             }
             val iconoActual = when (ui.herramienta) {
+                HerramientaEditorDesktop.NINGUNA -> IconosPapelCalmo.Hand
                 HerramientaEditorDesktop.BOLIGRAFO -> IconosPapelCalmo.Pen
                 HerramientaEditorDesktop.RESALTADOR -> IconosPapelCalmo.Highlighter
                 HerramientaEditorDesktop.BORRADOR -> IconosPapelCalmo.Eraser
@@ -137,6 +138,7 @@ fun BarraFlotanteDesktop(
                 HerramientaEditorDesktop.MANO -> IconosPapelCalmo.Hand
             }
             val colorActual = when (ui.herramienta) {
+                HerramientaEditorDesktop.NINGUNA -> c.muted
                 HerramientaEditorDesktop.RESALTADOR -> Color(ui.colorResaltadorArgb).copy(alpha = 0.9f)
                 HerramientaEditorDesktop.BORRADOR -> c.peligro
                 HerramientaEditorDesktop.LASER -> Color(0xFFFF3B30)
@@ -775,7 +777,9 @@ fun BarraFlotanteDesktop(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 TextoCalmo("INSERTAR Y HERRAMIENTAS", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
-                FilaAccionPopover("Cuadro de texto (T)") {
+                FilaAccionPopover(
+                    if (ui.herramienta == HerramientaEditorDesktop.TEXTO) "Cuadro de texto (activo — desactivar)" else "Cuadro de texto (T)",
+                ) {
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onInsertarCuadroTexto()
                 }
@@ -788,7 +792,7 @@ fun BarraFlotanteDesktop(
                     onPegarImagenPortapapeles()
                 }
                 FilaAccionPopover(
-                    if (ui.herramienta == HerramientaEditorDesktop.LASER) "Puntero láser (activo)" else "Puntero láser",
+                    if (ui.herramienta == HerramientaEditorDesktop.LASER) "Puntero láser (activo — desactivar)" else "Puntero láser",
                 ) {
                     onAlternarPopover(PopoverEditorDesktop.INSERTAR)
                     onActivarPunteroLaser()

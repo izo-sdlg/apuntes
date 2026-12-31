@@ -104,6 +104,7 @@ enum class ModoBorradorDesktop {
 }
 
 enum class HerramientaEditorDesktop(val etiqueta: String) {
+    NINGUNA("Sin herramienta"),
     BOLIGRAFO("Bolígrafo"),
     RESALTADOR("Resaltador"),
     BORRADOR("Borrador"),
@@ -403,6 +404,11 @@ class EditorDesktopViewModel(
     private var formaIniYPt: Float = 0f
     private val nodosSplineActivos = ArrayList<Pair<Float, Float>>()
     private var splinePaginaIndice: Int = 0
+    // Toques diferidos hasta soltar para permitir «Punta quieta» (mantener presionado -> barra flotante)
+    private var splineNodoProvisional: Triple<Int, Float, Float>? = null
+    private var textoToqueProvisional: Triple<Int, Float, Float>? = null
+    private var objetoToqueProvisional: Triple<Int, Float, Float>? = null
+    private var toqueNeutroPuntaQuieta: Boolean = false
 
     private var lazoPuntosPt = ArrayList<Float>(128)
     private var selRectIniXPt: Float = 0f
@@ -598,9 +604,17 @@ class EditorDesktopViewModel(
         val st = _ui.value
         val usarBorrador = borradorRapido || st.herramienta == HerramientaEditorDesktop.BORRADOR
 
-        // Si había un cuadro de texto inline abierto y el usuario toca el papel, confirmarlo o cerrarlo
+        // Si había un cuadro de texto inline abierto y el usuario toca el papel, confirmarlo y salir
         if (st.edicionTexto != null) {
             confirmarEdicionTexto()
+            toqueNeutroPuntaQuieta = true
+            return true
+        }
+
+        // --- 0. Estado neutro (sin herramienta activa): permitir «Punta quieta» sin pintar ---
+        if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.NINGUNA) {
+            toqueNeutroPuntaQuieta = true
+            return true
         }
 
         // --- 1. Puntero láser (capa efímera, nunca muta Documento) ---
@@ -613,11 +627,11 @@ class EditorDesktopViewModel(
             return true
         }
 
-        // --- 2. Cuadro de texto (<text>) ---
+        // --- 2. Cuadro de texto (<text>) diferido hasta soltar para permitir «Punta quieta» ---
         if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.TEXTO) {
             val locTxt = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
-            abrirOEditarTextoEn(locTxt.first, locTxt.second, locTxt.third)
-            return false
+            textoToqueProvisional = locTxt
+            return true
         }
 
         // --- 3. Espacio vertical (verticalSpace) ---
@@ -641,27 +655,11 @@ class EditorDesktopViewModel(
             val locSel = p.layout.localizarPagina(docXRaw, docYRaw) ?: return false
             val (pagIdx, xPt, yPt) = locSel
             p.paginaActual = pagIdx
-            val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return false
             selGestoPaginaIndice = pagIdx
             when (st.modoSeleccion) {
                 ModoSeleccion.OBJETO -> {
-                    val tolPt = (10f / p.camara.pxPorPt.coerceIn(0.5f, 6f)).coerceIn(4f, 16f)
-                    val encontrada = MotorSeleccion.seleccionarObjetoEnPunto(
-                        pagina = pagina,
-                        paginaIndice = pagIdx,
-                        xPt = xPt,
-                        yPt = yPt,
-                        toleranciaPt = tolPt,
-                        capaActiva = p.capaActiva,
-                        multicapa = st.seleccionMulticapa,
-                    )
-                    seleccionActiva = encontrada
-                    _ui.update { it.copy(seleccionActiva = encontrada) }
-                    if (encontrada != null) {
-                        sincronizarUi("${encontrada.cantidad} elemento seleccionado")
-                    }
-                    solicitarRepintado()
-                    return false
+                    objetoToqueProvisional = Triple(pagIdx, xPt, yPt)
+                    return true
                 }
                 ModoSeleccion.LAZO -> {
                     lazoPuntosPt = ArrayList<Float>(128).apply { add(xPt); add(yPt) }
@@ -692,19 +690,8 @@ class EditorDesktopViewModel(
 
             if (st.modoForma == ModoForma.SPLINE) {
                 val (nx, ny) = MotorFormas.ajustarPunto(xPt, yPt, st.imanCuadricula)
-                if (nodosSplineActivos.isNotEmpty() && splinePaginaIndice != pagIdx) {
-                    confirmarSplineActivo()
-                }
-                splinePaginaIndice = pagIdx
-                // Si el usuario vuelve a tocar muy cerca del último nodo con >= 2 nodos, finalizar el spline
-                val ult = nodosSplineActivos.lastOrNull()
-                if (ult != null && nodosSplineActivos.size >= 2 && kotlin.math.hypot(nx - ult.first, ny - ult.second) < 10f) {
-                    confirmarSplineActivo()
-                    return false
-                }
-                nodosSplineActivos.add(nx to ny)
-                actualizarVistaPreviaSpline()
-                return false
+                splineNodoProvisional = Triple(pagIdx, nx, ny)
+                return true
             }
 
             formaPaginaIndice = pagIdx
@@ -940,6 +927,58 @@ class EditorDesktopViewModel(
         val p = pestanaActiva
         val st = _ui.value
 
+        // 0. Toques diferidos (estado neutro, Texto, Spline y Selección Objeto)
+        if (toqueNeutroPuntaQuieta) {
+            toqueNeutroPuntaQuieta = false
+            return
+        }
+        val toqueTexto = textoToqueProvisional
+        if (toqueTexto != null) {
+            textoToqueProvisional = null
+            abrirOEditarTextoEn(toqueTexto.first, toqueTexto.second, toqueTexto.third)
+            return
+        }
+        val toqueObj = objetoToqueProvisional
+        if (toqueObj != null) {
+            objetoToqueProvisional = null
+            val (pagIdx, xPt, yPt) = toqueObj
+            val pagina = p.documento.paginas.getOrNull(pagIdx) ?: return
+            val tolPt = (10f / p.camara.pxPorPt.coerceIn(0.5f, 6f)).coerceIn(4f, 16f)
+            val encontrada = MotorSeleccion.seleccionarObjetoEnPunto(
+                pagina = pagina,
+                paginaIndice = pagIdx,
+                xPt = xPt,
+                yPt = yPt,
+                toleranciaPt = tolPt,
+                capaActiva = p.capaActiva,
+                multicapa = st.seleccionMulticapa,
+            )
+            seleccionActiva = encontrada
+            _ui.update { it.copy(seleccionActiva = encontrada) }
+            if (encontrada != null) {
+                sincronizarUi("${encontrada.cantidad} elemento seleccionado")
+            }
+            solicitarRepintado()
+            return
+        }
+        val nodoSpline = splineNodoProvisional
+        if (nodoSpline != null) {
+            splineNodoProvisional = null
+            val (pagIdx, nx, ny) = nodoSpline
+            if (nodosSplineActivos.isNotEmpty() && splinePaginaIndice != pagIdx) {
+                confirmarSplineActivo()
+            }
+            splinePaginaIndice = pagIdx
+            val ult = nodosSplineActivos.lastOrNull()
+            if (ult != null && nodosSplineActivos.size >= 2 && kotlin.math.hypot(nx - ult.first, ny - ult.second) < 10f) {
+                confirmarSplineActivo()
+                return
+            }
+            nodosSplineActivos.add(nx to ny)
+            actualizarVistaPreviaSpline()
+            return
+        }
+
         // 1. Consolidar Espacio Vertical
         val vspace = espacioVerticalVivo
         if (vspace != null) {
@@ -1088,6 +1127,10 @@ class EditorDesktopViewModel(
 
     override fun alCancelarTrazo() {
         motorInstrumentos.limpiarTrazoGuiado()
+        toqueNeutroPuntaQuieta = false
+        textoToqueProvisional = null
+        objetoToqueProvisional = null
+        splineNodoProvisional = null
         trazoHumedo = null
         sesionBorradoActiva = null
         if (vistaPreviaForma?.modo != ModoForma.SPLINE) vistaPreviaForma = null
@@ -1154,6 +1197,7 @@ class EditorDesktopViewModel(
     override fun alActualizarHover(visible: Boolean, xPx: Float, yPx: Float, borradorRapido: Boolean) {
         val st = _ui.value
         val esBorrador = borradorRapido || st.herramienta == HerramientaEditorDesktop.BORRADOR
+        val ocultarCursorAnillo = !esBorrador && st.herramienta == HerramientaEditorDesktop.NINGUNA
         val diametroPt = when {
             esBorrador -> st.grosorBorradorPt
             st.herramienta == HerramientaEditorDesktop.RESALTADOR -> st.grosorResaltadorPt
@@ -1161,7 +1205,7 @@ class EditorDesktopViewModel(
         }
         val radioPx = (diametroPt * 0.5f * pestanaActiva.camara.pxPorPt).coerceIn(3f, 64f)
         cursorLienzo = EstadoCursorLienzo(
-            visible = visible && !estaSobreUiFlotante(xPx, yPx),
+            visible = visible && !ocultarCursorAnillo && !estaSobreUiFlotante(xPx, yPx),
             xPx = xPx,
             yPx = yPx,
             radioPx = radioPx,
@@ -2119,7 +2163,12 @@ class EditorDesktopViewModel(
 
     fun confirmarEdicionTexto() {
         val ed = _ui.value.edicionTexto ?: return
-        _ui.update { it.copy(edicionTexto = null) }
+        _ui.update {
+            it.copy(
+                edicionTexto = null,
+                herramienta = if (it.herramienta == HerramientaEditorDesktop.TEXTO) HerramientaEditorDesktop.NINGUNA else it.herramienta,
+            )
+        }
         val p = pestanaActiva
         val pagina = p.documento.paginas.getOrNull(ed.paginaIndice) ?: return
         val capa = pagina.capas.getOrNull(ed.capaIndice) ?: return
@@ -2156,8 +2205,15 @@ class EditorDesktopViewModel(
     }
 
     fun cancelarEdicionTexto() {
-        if (_ui.value.edicionTexto == null) return
-        _ui.update { it.copy(edicionTexto = null) }
+        val st = _ui.value
+        if (st.edicionTexto == null && st.herramienta != HerramientaEditorDesktop.TEXTO) return
+        textoToqueProvisional = null
+        _ui.update {
+            it.copy(
+                edicionTexto = null,
+                herramienta = if (it.herramienta == HerramientaEditorDesktop.TEXTO) HerramientaEditorDesktop.NINGUNA else it.herramienta,
+            )
+        }
     }
 
     // --- Comandos del Editor ---
@@ -2202,9 +2258,27 @@ class EditorDesktopViewModel(
 
     // --- Herramientas, estilos y popovers ---
 
+    fun deseleccionarHerramienta() {
+        cancelarSplineActivo()
+        deseleccionarSeleccionActiva()
+        textoToqueProvisional = null
+        objetoToqueProvisional = null
+        splineNodoProvisional = null
+        gestorEntrada.herramientaManoActiva = false
+        _ui.update {
+            it.copy(
+                herramienta = HerramientaEditorDesktop.NINGUNA,
+                popoverAbierto = PopoverEditorDesktop.NINGUNO,
+                edicionTexto = null,
+            )
+        }
+    }
+
     fun seleccionarHerramienta(h: HerramientaEditorDesktop) {
-        if (h != HerramientaEditorDesktop.FORMAS) cancelarSplineActivo()
-        if (h != HerramientaEditorDesktop.SELECCION) deseleccionarSeleccionActiva()
+        if (h == HerramientaEditorDesktop.NINGUNA) {
+            deseleccionarHerramienta()
+            return
+        }
         val yaActiva = _ui.value.herramienta == h
         val popActual = _ui.value.popoverAbierto
         val popHerramienta = when (h) {
@@ -2215,6 +2289,22 @@ class EditorDesktopViewModel(
             HerramientaEditorDesktop.FORMAS -> PopoverEditorDesktop.FORMAS
             else -> PopoverEditorDesktop.NINGUNO
         }
+
+        // Toggle de deselección:
+        // - Herramientas sin popover (Mano, Espacio vertical, Texto, Láser): 2.º clic deselecciona inmediatamente.
+        // - Herramientas con popover (Bolígrafo, Resaltador, Borrador, Selección, Formas):
+        //   1.º clic sobre activa abre su popover de ajustes; clic con popover abierto deselecciona.
+        if (yaActiva && (popHerramienta == PopoverEditorDesktop.NINGUNO || popActual == popHerramienta)) {
+            deseleccionarHerramienta()
+            return
+        }
+
+        if (h != HerramientaEditorDesktop.FORMAS) cancelarSplineActivo()
+        if (h != HerramientaEditorDesktop.SELECCION) deseleccionarSeleccionActiva()
+        if (h != HerramientaEditorDesktop.TEXTO && _ui.value.edicionTexto != null) {
+            cancelarEdicionTexto()
+        }
+
         val abrirAlEntrar = !yaActiva && h == HerramientaEditorDesktop.FORMAS
         gestorEntrada.herramientaManoActiva = (h == HerramientaEditorDesktop.MANO)
         _ui.update {
@@ -2222,7 +2312,6 @@ class EditorDesktopViewModel(
                 herramienta = h,
                 popoverAbierto = when {
                     abrirAlEntrar -> PopoverEditorDesktop.FORMAS
-                    yaActiva && popActual == popHerramienta -> PopoverEditorDesktop.NINGUNO
                     yaActiva -> popHerramienta
                     else -> PopoverEditorDesktop.NINGUNO
                 },

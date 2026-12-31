@@ -91,7 +91,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
 - **Siguiente tarea pendiente:** `W6.3` (validación física final del usuario en los 3 dispositivos: IdeaPad 5 `archivar = false` ↔ PC Escritorio `archivar = true` ↔ Honor Pad 9) + Gate `GW6.1`–`GW6.5` y `🔒 CIERRE OFICIAL` *(el código de `W6.1`, `W6.2`, retiro limpio de Tkinter en `W6.3` y `W6.4` ya está completado y verificado)*.
-- **Último hito completado:** `W6.2` (Empaquetado Release `Apuntes-1.0.0.msi` `73.25 MB` + `Apuntes-1.0.0-Windows-Portable.zip` `71.98 MB` con JRE `jlink` mínimo, `apuntes_winink.dll` embebida e icono oficial `Apuntes.ico`, arranque en frío `1.77 s < 2 s` sin `JAVA_HOME`, instalación local actualizada en `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`), retiro limpio de Tkinter (`W6.3` código: `escritorio.py`, `iconos.py`, `tema.py`, `arranque.py`, `construir_exe.py` eliminados; `conexion app` en `conexion/cli.py` lanza `Apuntes.exe`; `3/3` tests Python en verde) y `W6.4` (`README.md` unificado para los 3 dispositivos + compilación reproducible).
+- **Último hito completado:** `W6.A1` (correcciones del Bloque B: Z-order exacto en borrador Blanco+Preciso vía `IndiceEspacialPagina.reemplazarPorMultiples`, aristas poligonales 100 % rectas sin abombamiento Catmull-Rom en Rectángulo/Triángulo/Ejes X-Y/Flechas, Auto-formas reforzadas para cuadrados/rectángulos/triángulos, gesto «Punta quieta» habilitado en Mano/Spline/Texto/Objeto/neutro, y deselección limpia de Texto y herramientas activas; `42/42` tests `nucleo/`, `50/50` tests `windows/`, R5 completo en `tableta/`, MSI + Portable ZIP + instalación local reempaquetados).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-31` (`W6.2`, retiro de Tkinter en `W6.3` y `W6.4` completados y verificados → pendiente solo validación física final del usuario en `W6.3` y Gate `GW6.1`–`GW6.5`).
+- **Última actualización:** `2026-12-31` (`W6.A1` completada, verificada y reempaquetada → pendiente validación física final del usuario en `W6.3` y Gate `GW6.1`–`GW6.5`).
 
 ---
 
@@ -112,7 +112,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 1 / 1 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -553,7 +553,14 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué se implementó:** Documentación unificada para los 3 dispositivos (PC Escritorio, Laptop/2-en-1 Windows y Android genérico 7.0+), instalación MSI/Portable/APK, regla de archivador único (`archivar = true/false`), capacidades «Papel Calmo» + Xournal++ `.xopp` v4, configuración OAuth Google Drive, nota del retiro de Tkinter/CLI headless y guía reproducible para compilar `apuntes_winink.dll`, `Apuntes.ico`, Release Windows y APK Android.
 
 ### Modificaciones Adicionales del Usuario (Fase W6)
-> *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W6.A1`, etc.)*
+- [x] **W6.A1 — Corregir Z-order de Borrador Blanco+Preciso, geometría recta de Formas/Ejes/Auto-formas, «Punta quieta» en Spline/Mano/Texto y deselección de herramientas activas**
+  - **Archivos a modificar:** `nucleo/` (`IndiceEspacial.kt`, `MotorBorrador.kt`, `MotorFormas.kt`, `BorradorYHistorialTest.kt`, `MotorFormasTest.kt`), `windows/` (`MotorTrazoSkia.kt`, `GestorEntradaWindows.kt`, `EditorDesktopViewModel.kt`, `PantallaEditorDesktop.kt`, `BarraFlotanteDesktop.kt`, `MotoresAvanzadosWindowsTest.kt`), `README.md`.
+  - **Qué hacer:**
+    - Preservar exactamente el `ordenInsercion` Z original al reemplazar/dividir trazos en `IndiceEspacialPagina` (`reemplazarPorMultiples` + `subOrden`) para que un trazo dividido con borrador **Preciso** nunca reaparezca encima de un borrador **Blanco** previo.
+    - Detectar vértices agudos (`> ~31°`) en `MotorTrazoSkia.muestrearCatmullRomCrudo` para dibujar aristas poligonales 100 % rectas sin abombamiento en Rectángulo, Triángulo, Ejes X/Y y Flechas; emitir Ejes X/Y como segmentos rectos perpendiculares independientes y mejorar el reconocedor de **Auto-formas** (limpieza de vértices colineales, ortogonalización de rectángulos/cuadrados rotados y triángulos limpios).
+    - Habilitar el gesto **Punta quieta** (mantener presionado para invocar la barra flotante) también en **Mano**, **Spline**, **Texto**, **Selección Objeto** y estado neutro (tanto lápiz WinInk como mouse).
+    - Añadir estado neutro `HerramientaEditorDesktop.NINGUNA`: salir de **Texto** al pulsar *Cancelar*/*Listo* (`Esc`), deseleccionar herramientas sin popover (`Mano`, `Espacio vertical`, `Texto`, `Láser`) con un segundo clic y permitir deseleccionar herramientas con popover (`Bolígrafo`, `Resaltador`, `Borrador`, `Selección`, `Formas`) al clicar de nuevo con su popover abierto.
+    - Recompilar tests (`nucleo/`, `windows/`, verificación R5 completa en `tableta/`) y reempaquetar MSI, Portable ZIP e instalación local (`%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`).
 
 ### Puerta de Salida — Gate Fase W6 (100% Obligatorio)
 - [ ] `GW6.1` **IdeaPad 5 2-en-1:** cambio automático `Modo Tablet 2-en-1 ↔ Escritorio`, rechazo de palma perfecto, presión/inclinación, navegación táctil con dedos y 2 botones laterales verificados.

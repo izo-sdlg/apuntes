@@ -127,6 +127,7 @@ class GestorEntradaWindows(
     private var lapizActivoId: Int = -1
     private var lapizEsBorradorRapido: Boolean = false
     private var lapizEnModoPan: Boolean = false
+    private var lapizPanPorEspacio: Boolean = false
     private var lapizEnModoImagen: Boolean = false
     private var lapizEnModoInstrumento: Boolean = false
     private var lapizUltimoXPx: Float = 0f
@@ -265,16 +266,26 @@ class GestorEntradaWindows(
         }
     }
 
-    /** Procesa trazo primario con mouse / tableta gráfica emulando mouse compartiendo «Punta quieta». */
+    /** Procesa trazo primario o herramienta Mano con mouse compartiendo «Punta quieta». */
     fun iniciarMouseCompose(xPx: Float, yPx: Float, tiempoMs: Long): Boolean {
         if (modoTablet2en1 && !touchDrawing) return false
         if (lapizActivoId != -1) return false
         callbacks.alTocarPapelConLapiz()
         lapizActivoId = POINTER_ID_MOUSE_COMPOSE
         lapizEsBorradorRapido = false
-        lapizEnModoPan = false
+        lapizEnModoPan = herramientaManoActiva || espacioPanPulsado
+        lapizPanPorEspacio = espacioPanPulsado
         lapizUltimoXPx = xPx
         lapizUltimoYPx = yPx
+        if (lapizEnModoPan) {
+            if (!lapizPanPorEspacio) {
+                maquinaPuntaQuieta.iniciar(xPx, yPx, tiempoMs)
+            } else {
+                maquinaPuntaQuieta.reset()
+            }
+            callbacks.alActualizarHover(true, xPx, yPx, borradorRapido = false)
+            return true
+        }
         val iniciado = callbacks.alIniciarTrazo(xPx, yPx, 0.5f, borradorRapido = false)
         if (iniciado) {
             maquinaPuntaQuieta.iniciar(xPx, yPx, tiempoMs)
@@ -287,6 +298,19 @@ class GestorEntradaWindows(
 
     fun moverMouseCompose(xPx: Float, yPx: Float, tiempoMs: Long) {
         if (lapizActivoId != POINTER_ID_MOUSE_COMPOSE) return
+        if (lapizEnModoPan) {
+            if (!lapizPanPorEspacio) {
+                if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
+                procesarEventoPuntaQuieta(maquinaPuntaQuieta.mover(xPx, yPx, tiempoMs))
+                if (maquinaPuntaQuieta.estado != EstadoPuntaQuieta.DRAWING_STROKE) {
+                    return
+                }
+            }
+            callbacks.alPanear(xPx - lapizUltimoXPx, yPx - lapizUltimoYPx)
+            lapizUltimoXPx = xPx
+            lapizUltimoYPx = yPx
+            return
+        }
         if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
         callbacks.alMoverTrazo(xPx, yPx, 0.5f)
         callbacks.alActualizarHover(true, xPx, yPx, borradorRapido = false)
@@ -296,14 +320,23 @@ class GestorEntradaWindows(
     fun finalizarMouseCompose() {
         if (lapizActivoId != POINTER_ID_MOUSE_COMPOSE) return
         ocultarHaloSiVisible()
-        when (maquinaPuntaQuieta.finalizar()) {
-            AccionAlSoltarLapiz.CONSERVAR_TRAZO -> callbacks.alFinalizarTrazo()
-            AccionAlSoltarLapiz.DESCARTAR_TRAZO -> callbacks.alCancelarTrazo()
-            AccionAlSoltarLapiz.IGNORAR -> Unit
+        if (lapizEnModoPan) {
+            if (!lapizPanPorEspacio) {
+                maquinaPuntaQuieta.finalizar()
+            } else {
+                maquinaPuntaQuieta.reset()
+            }
+        } else {
+            when (maquinaPuntaQuieta.finalizar()) {
+                AccionAlSoltarLapiz.CONSERVAR_TRAZO -> callbacks.alFinalizarTrazo()
+                AccionAlSoltarLapiz.DESCARTAR_TRAZO -> callbacks.alCancelarTrazo()
+                AccionAlSoltarLapiz.IGNORAR -> Unit
+            }
         }
         lapizActivoId = -1
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
+        lapizPanPorEspacio = false
     }
 
     fun resetearTodo() {
@@ -327,6 +360,7 @@ class GestorEntradaWindows(
         lapizActivoId = -1
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
+        lapizPanPorEspacio = false
         lapizEnModoImagen = false
         lapizEnModoInstrumento = false
         inerciaVxPxPorSeg = 0f
@@ -392,6 +426,7 @@ class GestorEntradaWindows(
                 lapizActivoId = ev.pointerId
                 lapizEsBorradorRapido = esBorradorRapido
                 lapizEnModoPan = herramientaManoActiva || espacioPanPulsado
+                lapizPanPorEspacio = espacioPanPulsado
                 lapizEnModoImagen = false
                 lapizEnModoInstrumento = false
                 lapizUltimoXPx = ev.xPx
@@ -412,6 +447,11 @@ class GestorEntradaWindows(
                 }
 
                 if (lapizEnModoPan) {
+                    if (!lapizPanPorEspacio && !esBorradorRapido) {
+                        maquinaPuntaQuieta.iniciar(ev.xPx, ev.yPx, ev.tiempoMs)
+                    } else {
+                        maquinaPuntaQuieta.reset()
+                    }
                     callbacks.alActualizarHover(true, ev.xPx, ev.yPx, false)
                     return
                 }
@@ -441,6 +481,13 @@ class GestorEntradaWindows(
                     return
                 }
                 if (lapizEnModoPan) {
+                    if (!lapizPanPorEspacio) {
+                        if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
+                        procesarEventoPuntaQuieta(maquinaPuntaQuieta.mover(ev.xPx, ev.yPx, ev.tiempoMs))
+                        if (maquinaPuntaQuieta.estado != EstadoPuntaQuieta.DRAWING_STROKE) {
+                            return
+                        }
+                    }
                     callbacks.alPanear(ev.xPx - lapizUltimoXPx, ev.yPx - lapizUltimoYPx)
                     lapizUltimoXPx = ev.xPx
                     lapizUltimoYPx = ev.yPx
@@ -479,7 +526,9 @@ class GestorEntradaWindows(
             callbacks.alFinalizarInteraccionInstrumento()
         } else if (lapizEnModoImagen) {
             callbacks.alFinalizarInteraccionImagen()
-        } else if (!lapizEnModoPan) {
+        } else if (lapizEnModoPan) {
+            if (!lapizPanPorEspacio) maquinaPuntaQuieta.finalizar() else maquinaPuntaQuieta.reset()
+        } else {
             if (!lapizEsBorradorRapido) {
                 when (maquinaPuntaQuieta.finalizar()) {
                     AccionAlSoltarLapiz.CONSERVAR_TRAZO -> callbacks.alFinalizarTrazo()
@@ -494,6 +543,7 @@ class GestorEntradaWindows(
         lapizActivoId = -1
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
+        lapizPanPorEspacio = false
         lapizEnModoImagen = false
         lapizEnModoInstrumento = false
         filtroPalma.registrarFinStylus(tiempoMs)
@@ -505,13 +555,16 @@ class GestorEntradaWindows(
             callbacks.alFinalizarInteraccionInstrumento()
         } else if (lapizEnModoImagen) {
             callbacks.alFinalizarInteraccionImagen()
-        } else if (!lapizEnModoPan) {
+        } else if (lapizEnModoPan) {
+            maquinaPuntaQuieta.cancelar()
+        } else {
             maquinaPuntaQuieta.cancelar()
             callbacks.alCancelarTrazo()
         }
         lapizActivoId = -1
         lapizEsBorradorRapido = false
         lapizEnModoPan = false
+        lapizPanPorEspacio = false
         lapizEnModoImagen = false
         lapizEnModoInstrumento = false
         filtroPalma.registrarFinStylus(tiempoMs)
@@ -758,9 +811,16 @@ class GestorEntradaWindows(
                 lapizActivoId = ev.pointerId
                 lapizEsBorradorRapido = ev.botonSecundario
                 lapizEnModoPan = herramientaManoActiva || espacioPanPulsado
+                lapizPanPorEspacio = espacioPanPulsado
                 lapizUltimoXPx = ev.xPx
                 lapizUltimoYPx = ev.yPx
-                if (!lapizEnModoPan) {
+                if (lapizEnModoPan) {
+                    if (!lapizPanPorEspacio && !lapizEsBorradorRapido) {
+                        maquinaPuntaQuieta.iniciar(ev.xPx, ev.yPx, ev.tiempoMs)
+                    } else {
+                        maquinaPuntaQuieta.reset()
+                    }
+                } else {
                     val ok = callbacks.alIniciarTrazo(ev.xPx, ev.yPx, 0.5f, lapizEsBorradorRapido)
                     if (ok) {
                         if (!lapizEsBorradorRapido) {
@@ -776,6 +836,13 @@ class GestorEntradaWindows(
             AccionPunteroWin.MOVE -> {
                 if (ev.pointerId != lapizActivoId) return
                 if (lapizEnModoPan) {
+                    if (!lapizPanPorEspacio) {
+                        if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
+                        procesarEventoPuntaQuieta(maquinaPuntaQuieta.mover(ev.xPx, ev.yPx, ev.tiempoMs))
+                        if (maquinaPuntaQuieta.estado != EstadoPuntaQuieta.DRAWING_STROKE) {
+                            return
+                        }
+                    }
                     callbacks.alPanear(ev.xPx - lapizUltimoXPx, ev.yPx - lapizUltimoYPx)
                     lapizUltimoXPx = ev.xPx
                     lapizUltimoYPx = ev.yPx
@@ -791,7 +858,9 @@ class GestorEntradaWindows(
             AccionPunteroWin.UP -> {
                 if (ev.pointerId == lapizActivoId) {
                     ocultarHaloSiVisible()
-                    if (!lapizEnModoPan) {
+                    if (lapizEnModoPan) {
+                        if (!lapizPanPorEspacio) maquinaPuntaQuieta.finalizar() else maquinaPuntaQuieta.reset()
+                    } else {
                         if (!lapizEsBorradorRapido) {
                             when (maquinaPuntaQuieta.finalizar()) {
                                 AccionAlSoltarLapiz.CONSERVAR_TRAZO -> callbacks.alFinalizarTrazo()
@@ -806,18 +875,22 @@ class GestorEntradaWindows(
                     lapizActivoId = -1
                     lapizEsBorradorRapido = false
                     lapizEnModoPan = false
+                    lapizPanPorEspacio = false
                 }
             }
             AccionPunteroWin.CANCEL -> {
                 if (ev.pointerId == lapizActivoId) {
                     ocultarHaloSiVisible()
-                    if (!lapizEnModoPan) {
+                    if (lapizEnModoPan) {
+                        maquinaPuntaQuieta.cancelar()
+                    } else {
                         maquinaPuntaQuieta.cancelar()
                         callbacks.alCancelarTrazo()
                     }
                     lapizActivoId = -1
                     lapizEsBorradorRapido = false
                     lapizEnModoPan = false
+                    lapizPanPorEspacio = false
                 }
             }
         }
@@ -826,7 +899,7 @@ class GestorEntradaWindows(
     // --- Temporizador de «Punta quieta» ---
 
     private fun evaluarTemporizadorPuntaQuieta(ahoraMs: Long) {
-        if (lapizActivoId == -1 || lapizEnModoPan || lapizEsBorradorRapido) return
+        if (lapizActivoId == -1 || lapizPanPorEspacio || lapizEsBorradorRapido) return
         val st = maquinaPuntaQuieta.estado
         if (st == EstadoPuntaQuieta.IDLE || st == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
         procesarEventoPuntaQuieta(maquinaPuntaQuieta.evaluarTiempo(ahoraMs))

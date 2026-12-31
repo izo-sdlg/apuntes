@@ -214,12 +214,11 @@ fun PantallaEditorDesktop(
                                         }
                                     }
 
-                                    val quierePan = botones.isTertiaryPressed ||
+                                    val quierePanForzado = botones.isTertiaryPressed ||
                                         botones.isSecondaryPressed ||
-                                        vm.gestorEntrada.espacioPanPulsado ||
-                                        vm.gestorEntrada.herramientaManoActiva
+                                        vm.gestorEntrada.espacioPanPulsado
 
-                                    if (quierePan) {
+                                    if (quierePanForzado) {
                                         // Permitir paneo físico con botón central/derecho incluso si el lápiz hizo hover reciente
                                         if (!botones.isTertiaryPressed && vm.gestorEntrada.tuvoContactoWinInkReciente()) continue
                                         vm.alTocarPapelConDedo()
@@ -234,7 +233,7 @@ fun PantallaEditorDesktop(
                                         if (vm.gestorEntrada.iniciarMouseCompose(x, y, vm.ahoraMonotonicoMs())) {
                                             mouseArrastrandoTrazo = true
                                             mouseArrastrandoPan = false
-                                            mouseArrastrandoPanUi = false
+                                            mouseArrastrandoPanUi = vm.gestorEntrada.herramientaManoActiva
                                             change.consume()
                                         }
                                     }
@@ -278,6 +277,7 @@ fun PantallaEditorDesktop(
                                     }
                                     if (mouseArrastrandoTrazo) {
                                         mouseArrastrandoTrazo = false
+                                        mouseArrastrandoPanUi = false
                                         vm.gestorEntrada.finalizarMouseCompose()
                                         change.consume()
                                     }
@@ -412,7 +412,14 @@ fun PantallaEditorDesktop(
             onCambiarUmbralPuntaQuieta = vm::cambiarUmbralPuntaQuietaMs,
             onInsertarImagenArchivo = onInsertarImagenDialogo,
             onPegarImagenPortapapeles = { vm.pegarImagenDesdePortapapeles() },
-            onInsertarCuadroTexto = { vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO); vm.abrirEditorTextoEnCentro() },
+            onInsertarCuadroTexto = {
+                if (vm.ui.value.herramienta == HerramientaEditorDesktop.TEXTO) {
+                    vm.deseleccionarHerramienta()
+                } else {
+                    vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO)
+                    vm.abrirEditorTextoEnCentro()
+                }
+            },
             onActivarPunteroLaser = { vm.seleccionarHerramienta(HerramientaEditorDesktop.LASER) },
             onAbrirXopp = onAbrirDialogoXopp,
             onImportarPdf = onImportarPdfDialogo,

@@ -230,20 +230,53 @@ object MotorTrazoSkia {
             val i2 = i + 1
             val i3 = min(numPuntos - 1, i + 2)
 
-            val x0 = puntos[i0 * 2]
-            val y0 = puntos[i0 * 2 + 1]
+            var x0 = puntos[i0 * 2]
+            var y0 = puntos[i0 * 2 + 1]
             val x1 = puntos[i1 * 2]
             val y1 = puntos[i1 * 2 + 1]
             val x2 = puntos[i2 * 2]
             val y2 = puntos[i2 * 2 + 1]
-            val x3 = puntos[i3 * 2]
-            val y3 = puntos[i3 * 2 + 1]
+            var x3 = puntos[i3 * 2]
+            var y3 = puntos[i3 * 2 + 1]
 
             val w1 = anchosPorPunto[i1]
             val w2 = anchosPorPunto[i2]
 
-            val segLen = hypot(x2 - x1, y2 - y1)
+            val dx12 = x2 - x1
+            val dy12 = y2 - y1
+            val segLen = hypot(dx12, dy12)
             if (segLen < 1e-4f) continue
+
+            // Preservar aristas poligonales 100% rectas (Rectángulo 90°, Triángulo >=60°, Ejes X/Y,
+            // Flechas y esquinas agudas > ~56°, cos < 0.55) sin deformación ni abombamiento de Catmull-Rom.
+            val esquinaInicio = if (i1 == 0) {
+                true
+            } else {
+                val dx01 = x1 - x0
+                val dy01 = y1 - y0
+                val len01 = hypot(dx01, dy01)
+                if (len01 < 1e-4f) true else ((dx01 * dx12 + dy01 * dy12) / (len01 * segLen)) < 0.55f
+            }
+            val esquinaFin = if (i2 == numPuntos - 1) {
+                true
+            } else {
+                val dx23 = x3 - x2
+                val dy23 = y3 - y2
+                val len23 = hypot(dx23, dy23)
+                if (len23 < 1e-4f) true else ((dx12 * dx23 + dy12 * dy23) / (segLen * len23)) < 0.55f
+            }
+            if (esquinaInicio && esquinaFin) {
+                emitir(x2, y2, w2)
+                continue
+            }
+            if (esquinaInicio) {
+                x0 = x1
+                y0 = y1
+            }
+            if (esquinaFin) {
+                x3 = x2
+                y3 = y2
+            }
 
             val pasos = (segLen / pasoObjetivoPt).toInt().coerceIn(1, subdivisionesMax)
             if (pasos <= 1) {

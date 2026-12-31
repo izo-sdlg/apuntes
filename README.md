@@ -129,7 +129,7 @@ que **nunca se pierdan trazos**.
 - **Estilos Día y Noche:** cambio 1:1 en Biblioteca y Editor.
 - **Atajos de teclado principales:**
   - `Ctrl+Z` / `Ctrl+Y` (Deshacer / Rehacer), `Ctrl+S` (Guardar), `Ctrl+E` (Exportar PDF), `Ctrl+V` (Pegar imagen en lienzo), `Ctrl+F` (Buscar en Biblioteca).
-  - `B` Bolígrafo, `H` Resaltador, `E` Borrador, `L` Láser, `S` Selección, `G` Formas, `T` Texto, `V` Espacio vertical, `R` Reglas, `Espacio` (mantener) Pan temporal, `Ctrl+Rueda` Zoom.
+  - `1` Bolígrafo, `2` Resaltador, `3`/`E` Borrador, `4`/`L` Selección, `5`/`S` Formas, `6`/`V` Espacio vertical, `T` Texto, `H` Mano, `R` Reglas, `Espacio` (mantener) Pan temporal, `Ctrl+Rueda` Zoom, `F11` Pantalla completa.
 
 > **Nota sobre el portapapeles compartido:** en Windows el monitor de
 > portapapeles compartido fue retirado para priorizar una sincronización limpia

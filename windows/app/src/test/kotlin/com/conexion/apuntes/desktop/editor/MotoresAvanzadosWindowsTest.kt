@@ -5,6 +5,7 @@ import com.conexion.apuntes.desktop.documento.ExportadorPdfDesktop
 import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.desktop.lienzo.CacheTeselasSkia
 import com.conexion.apuntes.desktop.lienzo.ClaveTeselaSkia
+import com.conexion.apuntes.desktop.lienzo.MotorTrazoSkia
 import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.ElementoPagina
@@ -78,31 +79,31 @@ class MotoresAvanzadosWindowsTest {
             assertEquals(1, p.documento.totalTrazos())
             assertEquals(64, (p.documento.paginas[0].capas[0].elementos.last() as ElementoPagina.Trazo).rellenoAlpha)
 
-            // 2. Ejes X/Y (3 trazos en 1 paso atómico Undo)
+            // 2. Ejes X/Y (4 trazos rectos independientes en 1 paso atómico Undo)
             vm.seleccionarModoForma(ModoForma.EJES_XY)
             val (e0x, e0y) = ptAPx(220f, 60f)
             val (e1x, e1y) = ptAPx(380f, 180f)
             assertTrue(vm.alIniciarTrazo(e0x, e0y, 0.5f, false))
             vm.alMoverTrazo(e1x, e1y, 0.5f)
             vm.alFinalizarTrazo()
-            assertEquals(4, p.documento.totalTrazos())
+            assertEquals(5, p.documento.totalTrazos())
             vm.alDeshacer()
             assertEquals("1 solo Undo debe revertir todos los trazos de Ejes X/Y", 1, p.documento.totalTrazos())
             vm.alRehacer()
-            assertEquals(4, p.documento.totalTrazos())
+            assertEquals(5, p.documento.totalTrazos())
 
-            // 3. Spline multinodo (3 nodos -> Enter/confirmar)
+            // 3. Spline multinodo (3 toques completos -> Enter/confirmar)
             vm.seleccionarModoForma(ModoForma.SPLINE)
             val n1 = ptAPx(60f, 240f)
             val n2 = ptAPx(150f, 190f)
             val n3 = ptAPx(260f, 250f)
-            vm.alIniciarTrazo(n1.first, n1.second, 0.5f, false)
-            vm.alIniciarTrazo(n2.first, n2.second, 0.5f, false)
-            vm.alIniciarTrazo(n3.first, n3.second, 0.5f, false)
+            assertTrue(vm.alIniciarTrazo(n1.first, n1.second, 0.5f, false)); vm.alFinalizarTrazo()
+            assertTrue(vm.alIniciarTrazo(n2.first, n2.second, 0.5f, false)); vm.alFinalizarTrazo()
+            assertTrue(vm.alIniciarTrazo(n3.first, n3.second, 0.5f, false)); vm.alFinalizarTrazo()
             assertEquals(3, vm.ui.value.nodosSplinePendientes)
             vm.confirmarSplineActivo()
             assertEquals(0, vm.ui.value.nodosSplinePendientes)
-            assertEquals(5, p.documento.totalTrazos())
+            assertEquals(6, p.documento.totalTrazos())
 
             // 4. Auto-formas: círculo a mano alzada convertido en elipse perfecta
             vm.seleccionarModoForma(ModoForma.AUTO_FORMAS)
@@ -113,30 +114,132 @@ class MotoresAvanzadosWindowsTest {
                 if (i == 0) assertTrue(vm.alIniciarTrazo(sx, sy, 0.5f, false)) else vm.alMoverTrazo(sx, sy, 0.5f)
             }
             vm.alFinalizarTrazo()
-            assertEquals(6, p.documento.totalTrazos())
+            assertEquals(7, p.documento.totalTrazos())
             val elipseReconocida = p.documento.paginas[0].capas[0].elementos.last() as ElementoPagina.Trazo
             assertEquals("Auto-formas debe sustituir por elipse limpia de 49 puntos", 49, elipseReconocida.numPuntos)
 
             // 5. Cuadro de texto <text>: crear, re-editar en sitio y Undo
             vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO)
             val (tx, ty) = ptAPx(80f, 340f)
-            vm.alIniciarTrazo(tx, ty, 0.5f, false)
+            assertTrue(vm.alIniciarTrazo(tx, ty, 0.5f, false))
+            vm.alFinalizarTrazo()
             assertNotNull("Herramienta Texto debe abrir editor inline", vm.ui.value.edicionTexto)
             vm.actualizarEdicionTexto(nuevoTexto = "Teorema fundamental", nuevoTamanoPt = 18f, nuevoColorArgb = 0xFF007AFF.toInt())
             vm.confirmarEdicionTexto()
             assertNull(vm.ui.value.edicionTexto)
+            assertEquals("Al confirmar Texto se deselecciona la herramienta", HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
             val txtCreado = p.documento.paginas[0].capas[0].elementos.filterIsInstance<ElementoPagina.Texto>().single()
             assertEquals("Teorema fundamental", txtCreado.contenido)
             assertEquals(18f, txtCreado.size, 0.1f)
 
-            // Tocar sobre el texto existente lo abre para editar en sitio
-            vm.alIniciarTrazo(tx + 12f, ty + 8f, 0.5f, false)
+            // Reactivar Texto y tocar sobre el texto existente lo abre para editar en sitio
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO)
+            assertTrue(vm.alIniciarTrazo(tx + 12f, ty + 8f, 0.5f, false))
+            vm.alFinalizarTrazo()
             assertEquals(txtCreado.id, vm.ui.value.edicionTexto?.elementoOriginalId)
             vm.actualizarEdicionTexto(nuevoTexto = "Teorema de Stokes")
             vm.confirmarEdicionTexto()
             assertEquals("Teorema de Stokes", p.documento.paginas[0].capas[0].elementos.filterIsInstance<ElementoPagina.Texto>().single().contenido)
             vm.alDeshacer()
             assertEquals("Teorema fundamental", p.documento.paginas[0].capas[0].elementos.filterIsInstance<ElementoPagina.Texto>().single().contenido)
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
+
+    @Test
+    fun w6A1PoligonosRectosSinAbombamientoPuntaQuietaEnManoSplineTextoYDeseleccionHerramientas() {
+        val dirApp = tempFolder.newFolder("w6a1_regresion")
+        val reloj = longArrayOf(5000L)
+        val vm = EditorDesktopViewModel(directorioDatosApp = dirApp, relojMonotonicoMs = { reloj[0] })
+        try {
+            vm.actualizarViewport(1280f, 820f, 1.0f)
+            vm.encajarAnchoActual()
+            val p = vm.pestanaActiva
+            val marco = p.layout.marcos[0]
+            fun ptAPx(xPt: Float, yPt: Float) = p.camara.docPtAPantalla(marco.leftPt + xPt, marco.topPt + yPt)
+
+            // 1. MotorTrazoSkia NO debe abombar rectángulos ni triángulos con Catmull-Rom
+            val trazoRect = com.conexion.apuntes.motor.MotorFormas.generarTrazosForma(
+                ModoForma.RECTANGULO, 40f, 40f, 180f, 140f,
+            ).single()
+            val muestrasRect = MotorTrazoSkia.muestrearCatmullRom(trazoRect, subdivisionesPorSegmento = 6, pasoObjetivoPt = 0.5f)
+            assertEquals("Rectángulo debe conservar exactamente sus 5 vértices rectos", 5, muestrasRect.cantidad)
+
+            val trazoTri = ElementoPagina.Trazo(
+                tool = com.conexion.apuntes.documento.HerramientaTrazo.PEN,
+                colorArgb = 0xFF1D1F24.toInt(),
+                anchoBase = 1.41f,
+                puntos = floatArrayOf(100f, 40f, 180f, 160f, 20f, 160f, 100f, 40f),
+            )
+            val muestrasTri = MotorTrazoSkia.muestrearCatmullRom(trazoTri, subdivisionesPorSegmento = 6, pasoObjetivoPt = 0.5f)
+            assertEquals("Triángulo debe conservar exactamente sus 4 vértices rectos", 4, muestrasTri.cantidad)
+
+            // 2. Punta quieta funciona en Mano, Spline y Texto con barra desfijada
+            assertFalse(vm.ui.value.barraFijada)
+            val punto = ptAPx(200f, 220f)
+
+            // 2a. En herramienta MANO
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.MANO)
+            assertTrue(vm.gestorEntrada.iniciarMouseCompose(punto.first, punto.second, reloj[0]))
+            assertFalse("Al tocar papel se oculta la barra flotante", vm.ui.value.barraVisible)
+            reloj[0] += 520L
+            vm.gestorEntrada.avanzarFrame(reloj[0], 0.016f)
+            assertTrue("Punta quieta en Mano debe invocar la barra flotante", vm.ui.value.barraVisible)
+            vm.gestorEntrada.finalizarMouseCompose()
+
+            // 2b. En herramienta SPLINE (mantener presionado invoca barra SIN añadir nodo basura)
+            vm.seleccionarModoForma(ModoForma.SPLINE)
+            reloj[0] += 100L
+            assertTrue(vm.gestorEntrada.iniciarMouseCompose(punto.first, punto.second, reloj[0]))
+            reloj[0] += 520L
+            vm.gestorEntrada.avanzarFrame(reloj[0], 0.016f)
+            assertTrue("Punta quieta en Spline debe invocar la barra flotante", vm.ui.value.barraVisible)
+            vm.gestorEntrada.finalizarMouseCompose()
+            assertEquals("Punta quieta en Spline NO debe dejar nodos basura", 0, vm.ui.value.nodosSplinePendientes)
+
+            // 2c. En herramienta TEXTO (mantener presionado invoca barra SIN abrir cuadro de texto)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.TEXTO)
+            reloj[0] += 100L
+            assertTrue(vm.gestorEntrada.iniciarMouseCompose(punto.first, punto.second, reloj[0]))
+            reloj[0] += 520L
+            vm.gestorEntrada.avanzarFrame(reloj[0], 0.016f)
+            assertTrue("Punta quieta en Texto debe invocar la barra flotante", vm.ui.value.barraVisible)
+            vm.gestorEntrada.finalizarMouseCompose()
+            assertNull("Punta quieta en Texto NO debe abrir cuadro inline", vm.ui.value.edicionTexto)
+
+            // 3. Cancelar cuadro de texto deselecciona la herramienta Texto
+            vm.abrirEditorTextoEnCentro()
+            assertNotNull(vm.ui.value.edicionTexto)
+            vm.cancelarEdicionTexto()
+            assertNull(vm.ui.value.edicionTexto)
+            assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
+
+            // 4. Clic sobre herramienta ya seleccionada la deselecciona
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.MANO)
+            assertEquals(HerramientaEditorDesktop.MANO, vm.ui.value.herramienta)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.MANO)
+            assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
+
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.ESPACIO_VERTICAL)
+            assertEquals(HerramientaEditorDesktop.ESPACIO_VERTICAL, vm.ui.value.herramienta)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.ESPACIO_VERTICAL)
+            assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
+
+            // Herramienta con popover (Bolígrafo): 1.º clic activa -> 2.º clic abre popover -> 3.º clic deselecciona
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.BOLIGRAFO)
+            assertEquals(HerramientaEditorDesktop.BOLIGRAFO, vm.ui.value.herramienta)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.BOLIGRAFO)
+            assertEquals(PopoverEditorDesktop.BOLIGRAFO, vm.ui.value.popoverAbierto)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.BOLIGRAFO)
+            assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
+            assertEquals(PopoverEditorDesktop.NINGUNO, vm.ui.value.popoverAbierto)
+
+            // Formas abre su popover al entrar -> 2.º clic con popover abierto deselecciona
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.FORMAS)
+            assertEquals(PopoverEditorDesktop.FORMAS, vm.ui.value.popoverAbierto)
+            vm.seleccionarHerramienta(HerramientaEditorDesktop.FORMAS)
+            assertEquals(HerramientaEditorDesktop.NINGUNA, vm.ui.value.herramienta)
         } finally {
             vm.guardarEstadoAlCerrar()
         }

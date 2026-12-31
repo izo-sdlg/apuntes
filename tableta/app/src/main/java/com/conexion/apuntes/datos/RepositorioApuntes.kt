@@ -791,20 +791,13 @@ class RepositorioApuntes(private val context: Context) {
         )
         val reg = bd.obtener(compilado.docId)
         val rutas = journal.rutas(compilado.docId)
-        val archivoPdf = File(rutas.directorio, "doc.pdf")
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
-
-        ExportadorPdf.exportarDocumento(
-            context = app,
-            documento = snapshotDocumento,
-            salidaPdf = archivoPdf,
-            archivoBgPdf = bgPdf,
-            archivoXoppReferencia = rutas.archivoXopp,
-        )
 
         val tituloEnvio = reg?.titulo?.takeIf { it.isNotBlank() } ?: snapshotDocumento.titulo
         val materiaEnvio = reg?.materiaCorta?.takeIf { it.isNotBlank() } ?: snapshotDocumento.materiaCorta
 
+        // Sincronizar únicamente el `.xopp` nativo (y `.xopp.bg.pdf` si anota un PDF de fondo),
+        // sin generar ni subir un `.pdf` espejo duplicado.
         Envio.encolarCuaderno(
             app,
             compilado.docId,
@@ -812,7 +805,7 @@ class RepositorioApuntes(private val context: Context) {
             materiaEnvio,
             Envio.ahoraIsoUtc(),
             rutas.archivoXopp,
-            archivoPdf,
+            null,
             bgPdf,
         )
         val resultadoEnvio = Envio.enviarPendientes(app)
@@ -820,9 +813,8 @@ class RepositorioApuntes(private val context: Context) {
     }
 
     /**
-     * Genera/actualiza el `.pdf` de lectura del cuaderno (`doc.pdf`) y encola el lote
-     * completo (`.xopp` + `.pdf` + opcional `.xopp.bg.pdf`) por `doc_id` para PC y Drive,
-     * disparando inmediatamente `Envio.enviarPendientes(app)`.
+     * Encola el `.xopp` (y opcional `.xopp.bg.pdf` si anota un PDF) por `doc_id` para PC y Drive,
+     * disparando inmediatamente `Envio.enviarPendientes(app)` sin crear `.pdf` espejo duplicado.
      *
      * Si existen trazos recuperables en `journal.bin`, los compila primero en `doc.xopp` +
      * `preview.png` para no enviar una versión atrasada desde Biblioteca.
@@ -847,7 +839,7 @@ class RepositorioApuntes(private val context: Context) {
             Documento(docId = docId, titulo = reg.titulo, materiaCorta = reg.materiaCorta)
         }
 
-        val docFinal = if (journal.existeJournal(docId)) {
+        if (journal.existeJournal(docId)) {
             val rec = journal.recuperar(docId, docBase, repararEnSitio = true).documento ?: docBase
             compilarCuadernoDesdeSnapshot(
                 snapshotDocumento = rec,
@@ -856,20 +848,9 @@ class RepositorioApuntes(private val context: Context) {
                 generacionSnapshot = 0L,
                 marcarLocalSiEstabaSincronizado = false,
             )
-            rec
-        } else {
-            docBase
         }
 
-        val archivoPdf = File(rutas.directorio, "doc.pdf")
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
-        ExportadorPdf.exportarDocumento(
-            context = app,
-            documento = docFinal,
-            salidaPdf = archivoPdf,
-            archivoBgPdf = bgPdf,
-            archivoXoppReferencia = rutas.archivoXopp,
-        )
 
         Envio.encolarCuaderno(
             app,
@@ -878,7 +859,7 @@ class RepositorioApuntes(private val context: Context) {
             reg.materiaCorta,
             Envio.ahoraIsoUtc(),
             rutas.archivoXopp,
-            archivoPdf,
+            null,
             bgPdf,
         )
         return Envio.enviarPendientes(app)
@@ -930,15 +911,36 @@ class RepositorioApuntes(private val context: Context) {
     }
 
     /**
+     * Sincronización puntual de un cuaderno al abrirlo en el Editor: consulta `Apuntes/Clases/`
+     * y descarga al instante cualquier edición más reciente hecha en PC/Laptop antes de trazar.
+     */
+    fun sincronizarCuadernoDesdeDriveSiMasReciente(docId: String): Boolean {
+        if (!Drive.tieneAccesoLecturaClases(app)) return false
+        val reg = bd.obtener(docId) ?: return false
+        if (Envio.DRIVE in Envio.destinosPendientesDeDoc(app, docId) || journal.existeJournal(docId)) {
+            return false
+        }
+        val notasDrive = consultarNotasDrive() ?: return false
+        return sincronizarActualizacionesDesdeDrive(notasDrive, soloDocId = docId) > 0
+    }
+
+    /**
      * Sincronización bidireccional PC/Drive → Tablet:
      * Para cada cuaderno local ya existente en SQLite que NO tenga cambios locales sin subir
      * (cola Drive vacía y sin `journal.bin` pendiente), comprueba si `Apuntes/Clases/` en Drive
      * tiene una versión `.xopp` más reciente y con MD5 distinto; si es así, la descarga de forma
      * atómica, regenera su miniatura y actualiza SQLite para reflejar al instante los cambios de PC.
      */
-    fun sincronizarActualizacionesDesdeDrive(notasDrive: List<NotaRemotaPc>): Int {
+    fun sincronizarActualizacionesDesdeDrive(
+        notasDrive: List<NotaRemotaPc>,
+        soloDocId: String? = null,
+    ): Int {
         if (notasDrive.isEmpty()) return 0
-        val locales = bd.listarTodos()
+        val locales = if (soloDocId != null) {
+            listOfNotNull(bd.obtener(soloDocId))
+        } else {
+            bd.listarTodos()
+        }
         if (locales.isEmpty()) return 0
 
         var actualizados = 0
@@ -1563,13 +1565,31 @@ class RepositorioApuntes(private val context: Context) {
             val matNombreLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaNombre)
             val matCortaLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaCorta)
 
-            return xopps.filter { n ->
+            val porMateriaYTitulo = xopps.filter { n ->
                 val tRem = BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(n.titulo))
                 if (tRem != tituloLocal) return@filter false
                 val mRem = BaseDatosApuntes.normalizarSinAcentos(n.materia)
-                (matNombreLocal.isNotBlank() && mRem == matNombreLocal) ||
-                    (matCortaLocal.isNotBlank() && mRem == matCortaLocal)
-            }.maxByOrNull { parsearIsoUtcMs(it.fecha) }
+                materiasEquivalentes(mRem, matNombreLocal) || materiasEquivalentes(mRem, matCortaLocal)
+            }
+            if (porMateriaYTitulo.isNotEmpty()) {
+                return porMateriaYTitulo.maxByOrNull { parsearIsoUtcMs(it.fecha) }
+            }
+
+            // Respaldo seguro: si hay un único .xopp con el mismo título exacto (p.ej. materia renombrada)
+            val porTituloUnico = xopps.filter { n ->
+                BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(n.titulo)) == tituloLocal
+            }
+            return if (porTituloUnico.size == 1) porTituloUnico.first() else null
+        }
+
+        private fun materiasEquivalentes(a: String, b: String): Boolean {
+            if (a.isBlank() || b.isBlank()) return false
+            if (a == b) return true
+            if (a.length >= 4 && b.startsWith(a)) return true
+            if (b.length >= 4 && a.startsWith(b)) return true
+            val p1 = a.substringBefore(' ')
+            val p2 = b.substringBefore(' ')
+            return p1.length >= 4 && p2.length >= 4 && (p1 == p2 || p1.startsWith(p2) || p2.startsWith(p1))
         }
 
         /**

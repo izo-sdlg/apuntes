@@ -504,6 +504,64 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             refrescarPreferenciasYSync()
+
+            // Verificar en segundo plano si Drive tiene una versión más reciente (editada en PC/Laptop)
+            // para evitar sobrescribir trazos nuevos al empezar a escribir en la tablet.
+            if (!carga.cambiosSinSync && Drive.tieneAccesoLecturaClases(app)) {
+                val versionAlAbrir = versionCarga
+                viewModelScope.launch(Dispatchers.IO) {
+                    val actualizado = try {
+                        repositorio.sincronizarCuadernoDesdeDriveSiMasReciente(docId)
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (!actualizado) return@launch
+                    val sigueMismoDocSinEditar = _ui.value.docActivoId == docId &&
+                        _ui.value.versionDocumentoCargado == versionAlAbrir &&
+                        !escritorJournal.requiereCompilacion(docId) &&
+                        (historialesPorDoc[docId]?.cantidadUndo ?: 0) == 0
+                    if (!sigueMismoDocSinEditar) return@launch
+
+                    val rutasAct = repositorio.journal.rutas(docId)
+                    if (!rutasAct.archivoXopp.isFile) return@launch
+                    val docNuevo = try {
+                        CodecXopp.leerArchivo(
+                            archivo = rutasAct.archivoXopp,
+                            docId = docId,
+                            tituloPorDefecto = doc.titulo,
+                            materiaCorta = doc.materiaCorta,
+                        )
+                    } catch (_: Throwable) {
+                        return@launch
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (_ui.value.docActivoId != docId ||
+                            escritorJournal.requiereCompilacion(docId) ||
+                            (historialesPorDoc[docId]?.cantidadUndo ?: 0) > 0
+                        ) {
+                            return@withContext
+                        }
+                        versionCarga++
+                        val totalNuevas = docNuevo.cantidadPaginas.coerceAtLeast(1)
+                        val pagActualSegura = _ui.value.paginaActual.coerceIn(1, totalNuevas)
+                        val pagObj = docNuevo.paginas.getOrNull(pagActualSegura - 1)
+                        val capaSegura = (pagObj?.capas?.lastIndex ?: 0).coerceAtLeast(0)
+                        _ui.update { st ->
+                            st.copy(
+                                documento = docNuevo,
+                                archivoXopp = rutasAct.archivoXopp,
+                                versionDocumentoCargado = versionCarga,
+                                paginaActual = pagActualSegura,
+                                totalPaginas = totalNuevas,
+                                capaActivaIndice = capaSegura,
+                                capasPagina = construirCapasUi(pagObj, capaSegura),
+                                descripcionFondoPagina = descripcionFondoDe(pagObj?.fondo),
+                                avisoTransitorio = "Actualizado desde Drive",
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

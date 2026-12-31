@@ -543,6 +543,19 @@ class SincronizacionLotesYDriveTest {
                 tieneJournalPendiente = true,
             ),
         )
+
+        // W6.A3: Emparejar también cuando Drive usa carpeta corta `Arqui` y tablet tiene `Arquitectura de Computadores`
+        val notaCarpetaCorta = notaDriveNueva.copy(
+            materia = "Arqui",
+            ruta = "Apuntes/Clases/Arqui/2026-12/2026-12-31_prueba sync.xopp",
+        )
+        val regMatLarga = regLocal.copy(
+            materiaNombre = "Arquitectura de Computadores",
+            materiaCorta = "arquitectura",
+            driveXoppId = "",
+        )
+        val parejaAlias = RepositorioApuntes.buscarParejaDriveParaLocal(regMatLarga, listOf(notaCarpetaCorta))
+        assertNotNull("Debe emparejar carpeta corta 'Arqui' con 'Arquitectura de Computadores'", parejaAlias)
     }
 
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {

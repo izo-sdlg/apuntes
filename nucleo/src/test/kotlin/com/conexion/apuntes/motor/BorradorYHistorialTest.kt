@@ -244,6 +244,72 @@ class BorradorYHistorialTest {
     }
 
     @Test
+    fun borradorBlancoSeguidoDePrecisoPreservaOrdenZEnIndiceEspacial() {
+        // Caso real reportado en W6.A1:
+        // 1. Línea continua T0 (x=10..200, y=50)
+        // 2. Borrador "Blanco" (whiteout, tool=ERASER) tapando x=80..120
+        // 3. Borrador "Preciso" (standard) borrando otra parte de T0 (x=170)
+        // -> Las piezas resultantes de T0 DEBEN quedar DEBAJO de W1 en IndiceEspacialPagina
+        //    y además Preciso no debe agujerear el trazo whiteout W1.
+        val linea = ElementoPagina.Trazo(
+            tool = HerramientaTrazo.PEN,
+            colorArgb = ConstantesXopp.COLOR_TINTA_NEGRA_ARGB,
+            anchoBase = 2.0f,
+            puntos = floatArrayOf(10f, 50f, 200f, 50f),
+        )
+        val whiteout = ElementoPagina.Trazo(
+            tool = HerramientaTrazo.ERASER,
+            colorArgb = ConstantesXopp.COLOR_PAPEL_BLANCO_ARGB,
+            anchoBase = 16.0f,
+            puntos = floatArrayOf(80f, 50f, 120f, 50f),
+        )
+        val doc = Documento(
+            docId = "test-whiteout-standard",
+            titulo = "Blanco + Preciso",
+            paginas = mutableListOf(
+                Pagina(capas = mutableListOf(Capa(elementos = mutableListOf(linea, whiteout)))),
+            ),
+        )
+        val indice = IndiceEspacialDocumento().apply { reconstruir(doc) }
+        val indicePag = indice.obtenerPagina(0)!!
+
+        // Borrar con Preciso en x=170 (otra zona de la línea continua)
+        val sesion1 = SesionBorrado(
+            paginaIndice = 0,
+            capaIndice = 0,
+            modoStandardSplit = true,
+            radioPt = 8f,
+            pagina = doc.paginas[0],
+            indicePagina = indicePag,
+        )
+        assertTrue(sesion1.borrarHasta(170f, 50f).huboCambios)
+        assertNotNull(sesion1.finalizar())
+
+        val ordenRender = indicePag.consultarRect(
+            com.conexion.apuntes.documento.RectanguloPt(0f, 0f, 300f, 120f),
+        )
+        assertEquals(3, ordenRender.size) // [T0a, T0b, whiteout]
+        assertEquals(whiteout.id, ordenRender.last().id)
+        assertTrue(ordenRender[0].id != whiteout.id && ordenRender[1].id != whiteout.id)
+
+        // Borrar con Preciso justo encima del whiteout: whiteout no se elimina ni se agujerea
+        val sesion2 = SesionBorrado(
+            paginaIndice = 0,
+            capaIndice = 0,
+            modoStandardSplit = true,
+            radioPt = 8f,
+            pagina = doc.paginas[0],
+            indicePagina = indicePag,
+        )
+        sesion2.borrarHasta(100f, 50f)
+        sesion2.finalizar()
+        val ordenFinal = indicePag.consultarRect(
+            com.conexion.apuntes.documento.RectanguloPt(0f, 0f, 300f, 120f),
+        )
+        assertTrue("El trazo whiteout debe seguir presente al final en Z", ordenFinal.last().id == whiteout.id)
+    }
+
+    @Test
     fun historialComandosSoportaMasDe100PasosUndoRedoYRespetaCapacidadMaxima() {
         val doc = Documento(docId = "hist-150", titulo = "Prueba 150 pasos")
         val historial = HistorialComandos(capacidadMaxima = 150)

@@ -35,6 +35,7 @@ class IndiceEspacialPagina(
         val elemento: ElementoPagina,
         val capaIndice: Int,
         val ordenInsercion: Long,
+        val subOrden: Long,
         val caja: RectanguloPt,
         val celdas: LongArray,
         val esGrande: Boolean,
@@ -45,6 +46,7 @@ class IndiceEspacialPagina(
     private val entradas = HashMap<Long, EntradaElemento>()
     private val elementosGrandes = LinkedHashSet<Long>()
     private var contadorOrden = 0L
+    private var contadorSubOrden = 0L
 
     val totalElementos: Int
         get() = lock.read { entradas.size }
@@ -58,6 +60,7 @@ class IndiceEspacialPagina(
         entradas.clear()
         elementosGrandes.clear()
         contadorOrden = 0L
+        contadorSubOrden = 0L
         for (capaIdx in pagina.capas.indices) {
             val capa = pagina.capas[capaIdx]
             for (elemento in capa.elementos) {
@@ -79,10 +82,31 @@ class IndiceEspacialPagina(
         eliminarInterno(elementoId)
     }
 
-    /** Reemplaza un elemento conservando orden coherente en el índice. */
+    /** Reemplaza un elemento conservando su posición exacta en el orden Z del índice. */
     fun reemplazar(capaIndice: Int, elementoAnteriorId: Long, nuevoElemento: ElementoPagina) = lock.write {
+        val ordenPrev = entradas[elementoAnteriorId]?.ordenInsercion
         eliminarInterno(elementoAnteriorId)
-        insertarInterno(capaIndice, nuevoElemento)
+        insertarInterno(capaIndice, nuevoElemento, ordenForzado = ordenPrev)
+    }
+
+    /**
+     * Reemplaza un elemento por 0 o más piezas derivadas (p. ej. al dividir un trazo con borrador
+     * `standard`), heredando exactamente el [EntradaElemento.ordenInsercion] original para que las
+     * piezas nunca salten en Z por encima de trazos posteriores (como borrador `whiteout`).
+     */
+    fun reemplazarPorMultiples(
+        capaIndice: Int,
+        elementoAnteriorId: Long,
+        nuevosElementos: List<ElementoPagina>,
+    ) = lock.write {
+        val ordenPrev = entradas[elementoAnteriorId]?.ordenInsercion
+        eliminarInterno(elementoAnteriorId)
+        for (nuevo in nuevosElementos) {
+            if (entradas.containsKey(nuevo.id)) {
+                eliminarInterno(nuevo.id)
+            }
+            insertarInterno(capaIndice, nuevo, ordenForzado = ordenPrev)
+        }
     }
 
     /** Limpia por completo el índice de la página. */
@@ -91,6 +115,7 @@ class IndiceEspacialPagina(
         entradas.clear()
         elementosGrandes.clear()
         contadorOrden = 0L
+        contadorSubOrden = 0L
     }
 
     /**
@@ -193,7 +218,7 @@ class IndiceEspacialPagina(
         return tocados
     }
 
-    private fun insertarInterno(capaIndice: Int, elemento: ElementoPagina) {
+    private fun insertarInterno(capaIndice: Int, elemento: ElementoPagina, ordenForzado: Long? = null) {
         val caja = elemento.boundingBox()
         val minCx = celdaDe(caja.left)
         val maxCx = celdaDe(caja.right)
@@ -220,10 +245,14 @@ class IndiceEspacialPagina(
             arr
         }
 
+        val orden = ordenForzado ?: contadorOrden++
+        val sub = if (ordenForzado != null) ++contadorSubOrden else 0L
+
         entradas[elemento.id] = EntradaElemento(
             elemento = elemento,
             capaIndice = capaIndice,
-            ordenInsercion = contadorOrden++,
+            ordenInsercion = orden,
+            subOrden = sub,
             caja = caja,
             celdas = celdas,
             esGrande = esGrande,
@@ -274,7 +303,9 @@ class IndiceEspacialPagina(
 
         private val COMPARATOR_ORDEN_Z = Comparator<EntradaElemento> { a, b ->
             val cmpCapa = a.capaIndice.compareTo(b.capaIndice)
-            if (cmpCapa != 0) cmpCapa else a.ordenInsercion.compareTo(b.ordenInsercion)
+            if (cmpCapa != 0) return@Comparator cmpCapa
+            val cmpOrden = a.ordenInsercion.compareTo(b.ordenInsercion)
+            if (cmpOrden != 0) cmpOrden else a.subOrden.compareTo(b.subOrden)
         }
 
         internal fun claveCelda(cx: Int, cy: Int): Long =

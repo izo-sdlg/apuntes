@@ -2,6 +2,7 @@ package com.conexion.apuntes.motor
 
 import com.conexion.apuntes.documento.ElementoPagina
 import com.conexion.apuntes.documento.GeneradorIds
+import com.conexion.apuntes.documento.HerramientaTrazo
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.RectanguloPt
 import kotlin.math.ceil
@@ -350,8 +351,9 @@ class SesionBorrado(
         var regionSucia: RectanguloPt? = null
 
         if (!modoStandardSplit) {
-            // Modo 1: deleteStroke -> eliminar cada trazo completo intersectado
+            // Modo 1: deleteStroke -> eliminar cada trazo completo intersectado (ignorar corrector whiteout)
             for (trazo in candidatos) {
+                if (trazo.tool == HerramientaTrazo.ERASER) continue
                 val idx = capa.elementos.indexOfFirst { it.id == trazo.id }
                 if (idx < 0) continue
                 capa.elementos.removeAt(idx)
@@ -361,22 +363,23 @@ class SesionBorrado(
             }
         } else {
             // Modo 2: standard -> partir polilíneas exactamente en la frontera del círculo borrador
+            // preservando su posición Z original en el índice espacial (nunca saltar encima de whiteout)
             for (trazo in candidatos) {
+                if (trazo.tool == HerramientaTrazo.ERASER) continue
                 val res = MotorBorrador.dividirTrazoConCirculo(trazo, cx, cy, radioPt)
                 if (!res.modificado) continue
                 val idx = capa.elementos.indexOfFirst { it.id == trazo.id }
                 if (idx < 0) continue
 
                 capa.elementos.removeAt(idx)
-                indicePagina?.eliminar(trazo.id)
                 registrarEliminacion(idx, trazo)
 
                 var insertPos = idx
                 for (pieza in res.piezasResultantes) {
                     capa.elementos.add(insertPos++, pieza)
-                    indicePagina?.insertar(capaIndice, pieza)
                     creadosActivos[pieza.id] = pieza
                 }
+                indicePagina?.reemplazarPorMultiples(capaIndice, trazo.id, res.piezasResultantes)
                 regionSucia = MotorBorrador.unirRects(regionSucia, trazo.boundingBox())
             }
         }

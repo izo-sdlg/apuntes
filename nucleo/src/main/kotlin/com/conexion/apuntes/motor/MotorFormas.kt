@@ -328,31 +328,62 @@ object MotorFormas {
         }
 
         // 2. Para formas cerradas: extremos cercanos respecto al perímetro
-        val esCerrada = distExtremos <= max(24f, perimetro * 0.24f)
+        val esCerrada = distExtremos <= max(28f, perimetro * 0.28f)
         if (!esCerrada) {
             return ResultadoAutoForma(TipoFormaReconocida.NINGUNA, emptyList())
         }
 
-        // 2a. Prueba de polígono simplificado (Triángulo / Rectángulo) vía Ramer-Douglas-Peucker
-        val epsRdp = max(4f, diag * 0.085f)
-        val simp = simplificarRdp(puntosCrudos, epsRdp)
-        // Fusionar último punto con primero si están muy juntos
-        val vertices = ArrayList<Pair<Float, Float>>(simp.size)
-        for (p in simp) vertices.add(p)
-        if (vertices.size >= 2) {
-            val pri = vertices.first()
-            val ult = vertices.last()
-            if (hypot(ult.first - pri.first, ult.second - pri.second) <= max(18f, diag * 0.22f)) {
-                vertices.removeAt(vertices.lastIndex)
+        val areaCaja = (maxX - minX) * (maxY - minY)
+
+        // Precalcular ajuste a elipse (sirve tanto para detectar círculos/elipses como para evitar
+        // confundir un círculo con un cuadrado inscrito al simplificar con RDP).
+        val rx = (maxX - minX) * 0.5f
+        val ry = (maxY - minY) * 0.5f
+        val cx = (minX + maxX) * 0.5f
+        val cy = (minY + maxY) * 0.5f
+        var mediaErrElipse = Float.POSITIVE_INFINITY
+        var rmsErrElipse = Float.POSITIVE_INFINITY
+        var mediaErrRectCaja = Float.POSITIVE_INFINITY
+        if (rx >= 6f && ry >= 6f) {
+            var sumaErrElipse = 0f
+            var sumaSqElipse = 0f
+            var sumaErrRect = 0f
+            for (i in 0 until n) {
+                val px = puntosCrudos[i * 2]
+                val py = puntosCrudos[i * 2 + 1]
+                val nx = (px - cx) / rx
+                val ny = (py - cy) / ry
+                val dElipse = abs(hypot(nx, ny) - 1f)
+                sumaErrElipse += dElipse
+                sumaSqElipse += dElipse * dElipse
+
+                val dBorde = min(
+                    min(abs(px - minX), abs(maxX - px)),
+                    min(abs(py - minY), abs(maxY - py)),
+                )
+                sumaErrRect += dBorde / max(rx, ry)
             }
+            mediaErrElipse = sumaErrElipse / n
+            rmsErrElipse = sqrt(sumaSqElipse / n)
+            mediaErrRectCaja = sumaErrRect / n
         }
 
-        // Verificar si es triángulo limpio (3 vértices con área significativa)
-        if (vertices.size == 3) {
+        // 2a. Prueba de polígono simplificado (Triángulo / Rectángulo / Cuadrado) con RDP progresivo
+        // y limpieza de vértices colineales (p. ej. cuando el usuario inicia y cierra a mitad de un lado).
+        val vertices = extraerPoligonoLimpioCerrado(puntosCrudos, diag)
+
+        // Verificar si es triángulo limpio (3 vértices con área, aristas y ajuste real a sus 3 lados)
+        if (vertices != null && vertices.size == 3) {
             val area = areaPoligono(vertices)
-            val areaCaja = (maxX - minX) * (maxY - minY)
-            if (areaCaja > 1f && area / areaCaja in 0.22f..0.75f) {
-                val ajustados = vertices.map { ajustarPunto(it.first, it.second, imanCuadricula) }
+            val ladosOk = (0 until 3).all { i ->
+                val a = vertices[i]
+                val b = vertices[(i + 1) % 3]
+                hypot(b.first - a.first, b.second - a.second) >= diag * 0.16f
+            }
+            val errTri = errorMedioPoligonoNormalizado(puntosCrudos, vertices, diag)
+            if (ladosOk && areaCaja > 1f && area / areaCaja in 0.18f..0.78f && errTri <= 0.12f) {
+                val nivelados = if (imanAngulos) nivelarAristasTriangulo(vertices) else vertices
+                val ajustados = nivelados.map { ajustarPunto(it.first, it.second, imanCuadricula) }
                 val pts = floatArrayOf(
                     ajustados[0].first, ajustados[0].second,
                     ajustados[1].first, ajustados[1].second,
@@ -366,66 +397,48 @@ object MotorFormas {
             }
         }
 
-        // Verificar si es rectángulo (4 vértices con ángulos internos cercanos a 90°)
-        if (vertices.size == 4) {
+        // Verificar si es rectángulo o cuadrado (4 vértices a ~90° y mejor ajuste real que una elipse)
+        if (vertices != null && vertices.size == 4 && esCuadrilateroConvexo(vertices)) {
             var todosRectos = true
             for (i in 0 until 4) {
                 val prev = vertices[(i + 3) % 4]
                 val cur = vertices[i]
                 val next = vertices[(i + 1) % 4]
                 val ang = anguloGradosEnVertice(prev, cur, next)
-                if (abs(ang - 90f) > 25f) {
+                if (abs(ang - 90f) > 32f) {
                     todosRectos = false
                     break
                 }
             }
             if (todosRectos) {
-                // Si está casi alineado a los ejes (<= 10°), enderezar a rectángulo perfecto
-                val angLado0 = Math.toDegrees(
-                    atan2((vertices[1].second - vertices[0].second).toDouble(), (vertices[1].first - vertices[0].first).toDouble()),
-                ).toFloat()
-                val mod90 = abs(angLado0 % 90f)
-                val alineado = mod90 <= 12f || mod90 >= 78f
-                val pts = if (alineado) {
-                    val (l, t) = ajustarPunto(minX, minY, imanCuadricula)
-                    val (r, b) = ajustarPunto(maxX, maxY, imanCuadricula)
-                    floatArrayOf(l, t, r, t, r, b, l, b, l, t)
-                } else {
-                    val v = vertices.map { ajustarPunto(it.first, it.second, imanCuadricula) }
-                    floatArrayOf(
-                        v[0].first, v[0].second,
-                        v[1].first, v[1].second,
-                        v[2].first, v[2].second,
-                        v[3].first, v[3].second,
-                        v[0].first, v[0].second,
+                val errQuad = errorMedioPoligonoNormalizado(puntosCrudos, vertices, diag)
+                val mejorQueElipse = errQuad < mediaErrElipse * 0.85f || mediaErrElipse > 0.12f
+                if (errQuad <= 0.12f && mejorQueElipse) {
+                    val pts = construirRectanguloOrtogonal(vertices, minX, minY, maxX, maxY, imanCuadricula)
+                    return ResultadoAutoForma(
+                        tipo = TipoFormaReconocida.RECTANGULO,
+                        trazos = listOf(crearTrazo(pts, tool, colorArgb, anchoBasePt, estiloLinea, rellenoAlpha)),
                     )
                 }
+            }
+        }
+
+        // 2b. Comparar ajuste a Rectángulo/Cuadrado de esquinas suaves frente a Elipse/Círculo
+        if (rx >= 6f && ry >= 6f) {
+            val areaCruda = areaPoligonoCrudo(puntosCrudos)
+            val razonArea = if (areaCaja > 1f) areaCruda / areaCaja else 0f
+
+            // Cuadrado/rectángulo dibujado rápido con esquinas algo redondeadas: se pega más a la caja que a una elipse
+            if (mediaErrRectCaja <= 0.12f && razonArea >= 0.84f && mediaErrRectCaja < mediaErrElipse * 0.85f) {
+                val pts = construirRectanguloAlineado(minX, minY, maxX, maxY, imanCuadricula)
                 return ResultadoAutoForma(
                     tipo = TipoFormaReconocida.RECTANGULO,
                     trazos = listOf(crearTrazo(pts, tool, colorArgb, anchoBasePt, estiloLinea, rellenoAlpha)),
                 )
             }
-        }
 
-        // 2b. Prueba de círculo / elipse: todos los puntos cercanos a la frontera elíptica normalizada
-        val rx = (maxX - minX) * 0.5f
-        val ry = (maxY - minY) * 0.5f
-        if (rx >= 6f && ry >= 6f) {
-            val cx = (minX + maxX) * 0.5f
-            val cy = (minY + maxY) * 0.5f
-            var sumaErr = 0f
-            var sumaSq = 0f
-            for (i in 0 until n) {
-                val nx = (puntosCrudos[i * 2] - cx) / rx
-                val ny = (puntosCrudos[i * 2 + 1] - cy) / ry
-                val d = abs(hypot(nx, ny) - 1f)
-                sumaErr += d
-                sumaSq += d * d
-            }
-            val mediaErr = sumaErr / n
-            val rmsErr = sqrt(sumaSq / n)
-            // Un rectángulo tiene rmsErr ~0.18-0.21; una elipse o círculo a mano tiene mediaErr < 0.14
-            if (mediaErr <= 0.14f && rmsErr <= 0.17f) {
+            // Un rectángulo tiene rmsErr ~0.18-0.21; una elipse o círculo a mano tiene mediaErr <= 0.14
+            if (mediaErrElipse <= 0.14f && rmsErrElipse <= 0.17f) {
                 val esCasiCirculo = abs(rx - ry) / max(rx, ry) <= 0.14f
                 val rFinalX = if (esCasiCirculo) (rx + ry) * 0.5f else rx
                 val rFinalY = if (esCasiCirculo) rFinalX else ry
@@ -508,9 +521,14 @@ object MotorFormas {
         val dirY = if (ay <= oy) -1f else 1f
         val dirX = if (bx >= ox) 1f else -1f
 
-        val trazos = ArrayList<ElementoPagina.Trazo>(3)
-        // Ejes en L: (ox, ay) -> (ox, oy) -> (bx, oy)
-        trazos.add(crearTrazo(floatArrayOf(ox, ay, ox, oy, bx, oy), tool, colorArgb, anchoBasePt, estiloLinea, null))
+        val trazos = ArrayList<ElementoPagina.Trazo>(4)
+        // Dos ejes rectos independientes y exactamente perpendiculares (90°): Y vertical y X horizontal
+        if (alto >= 4f) {
+            trazos.add(crearTrazo(floatArrayOf(ox, oy, ox, ay), tool, colorArgb, anchoBasePt, estiloLinea, null))
+        }
+        if (ancho >= 4f) {
+            trazos.add(crearTrazo(floatArrayOf(ox, oy, bx, oy), tool, colorArgb, anchoBasePt, estiloLinea, null))
+        }
 
         // Punta de flecha eje Y en (ox, ay)
         if (alto >= 10f) {
@@ -606,6 +624,221 @@ object MotorFormas {
             if (conservar[i]) res.add(puntos[i * 2] to puntos[i * 2 + 1])
         }
         return res
+    }
+
+    private fun extraerPoligonoLimpioCerrado(puntosCrudos: FloatArray, diag: Float): List<Pair<Float, Float>>? {
+        val tolerancias = floatArrayOf(max(3.5f, diag * 0.06f), max(4.5f, diag * 0.09f), max(6f, diag * 0.125f))
+        for (eps in tolerancias) {
+            val simp = simplificarRdp(puntosCrudos, eps)
+            val verts = ArrayList<Pair<Float, Float>>(simp.size)
+            for (p in simp) verts.add(p)
+
+            // Quitar el punto de cierre si cae cerca del inicial
+            if (verts.size >= 2) {
+                val pri = verts.first()
+                val ult = verts.last()
+                if (hypot(ult.first - pri.first, ult.second - pri.second) <= max(18f, diag * 0.24f)) {
+                    verts.removeAt(verts.lastIndex)
+                }
+            }
+
+            // Fusionar vértices consecutivos demasiado cercanos y eliminar vértices casi colineales
+            val distMinVert = max(10f, diag * 0.13f)
+            var cambio = true
+            while (cambio && verts.size >= 3) {
+                cambio = false
+                // 1. Fusionar aristas muy cortas
+                for (i in verts.indices) {
+                    val a = verts[i]
+                    val b = verts[(i + 1) % verts.size]
+                    if (hypot(b.first - a.first, b.second - a.second) < distMinVert) {
+                        verts[i] = ((a.first + b.first) * 0.5f) to ((a.second + b.second) * 0.5f)
+                        verts.removeAt((i + 1) % verts.size)
+                        cambio = true
+                        break
+                    }
+                }
+                if (cambio || verts.size <= 3) continue
+
+                // 2. Eliminar vértice casi colineal (>= 148°) o micro-rebote (<= 22°)
+                var mejorIdx = -1
+                var maxAng = 148f
+                for (i in verts.indices) {
+                    val prev = verts[(i + verts.size - 1) % verts.size]
+                    val cur = verts[i]
+                    val next = verts[(i + 1) % verts.size]
+                    val ang = anguloGradosEnVertice(prev, cur, next)
+                    if (ang >= maxAng || ang <= 22f) {
+                        maxAng = ang
+                        mejorIdx = i
+                    }
+                }
+                if (mejorIdx >= 0) {
+                    verts.removeAt(mejorIdx)
+                    cambio = true
+                }
+            }
+
+            if (verts.size == 3 || verts.size == 4) {
+                return verts
+            }
+        }
+        return null
+    }
+
+    private fun esCuadrilateroConvexo(v: List<Pair<Float, Float>>): Boolean {
+        if (v.size != 4) return false
+        var signo = 0
+        for (i in 0 until 4) {
+            val a = v[i]
+            val b = v[(i + 1) % 4]
+            val c = v[(i + 2) % 4]
+            val cross = (b.first - a.first) * (c.second - b.second) - (b.second - a.second) * (c.first - b.first)
+            if (abs(cross) < 1e-3f) return false
+            val s = if (cross > 0f) 1 else -1
+            if (signo == 0) signo = s else if (signo != s) return false
+        }
+        return true
+    }
+
+    private fun construirRectanguloAlineado(
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        imanCuadricula: Boolean,
+    ): FloatArray {
+        val w = maxX - minX
+        val h = maxY - minY
+        val cx = (minX + maxX) * 0.5f
+        val cy = (minY + maxY) * 0.5f
+        val (rx, ry) = if (abs(w - h) / max(w, h).coerceAtLeast(1f) <= 0.15f) {
+            val semi = (w + h) * 0.25f
+            semi to semi
+        } else {
+            (w * 0.5f) to (h * 0.5f)
+        }
+        val (l, t) = ajustarPunto(cx - rx, cy - ry, imanCuadricula)
+        val (r, b) = ajustarPunto(cx + rx, cy + ry, imanCuadricula)
+        return floatArrayOf(l, t, r, t, r, b, l, b, l, t)
+    }
+
+    private fun construirRectanguloOrtogonal(
+        vertices: List<Pair<Float, Float>>,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        imanCuadricula: Boolean,
+    ): FloatArray {
+        // Calcular dirección principal promediando aristas opuestas (v1 - v0) y (v2 - v3)
+        val e0x = (vertices[1].first - vertices[0].first) + (vertices[2].first - vertices[3].first)
+        val e0y = (vertices[1].second - vertices[0].second) + (vertices[2].second - vertices[3].second)
+        val angDeg = Math.toDegrees(atan2(e0y.toDouble(), e0x.toDouble())).toFloat()
+        val mod90 = abs(((angDeg % 90f) + 90f) % 90f)
+        if (mod90 <= 16f || mod90 >= 74f) {
+            return construirRectanguloAlineado(minX, minY, maxX, maxY, imanCuadricula)
+        }
+
+        // Rectángulo rotado: ortogonalizar exactamente sobre la base ortonormal (u, v)
+        val lenE0 = hypot(e0x, e0y).coerceAtLeast(1e-4f)
+        val ux = e0x / lenE0
+        val uy = e0y / lenE0
+        val vx = -uy
+        val vy = ux
+
+        var minU = Float.POSITIVE_INFINITY
+        var maxU = Float.NEGATIVE_INFINITY
+        var minV = Float.POSITIVE_INFINITY
+        var maxV = Float.NEGATIVE_INFINITY
+        for ((px, py) in vertices) {
+            val pu = px * ux + py * uy
+            val pv = px * vx + py * vy
+            if (pu < minU) minU = pu
+            if (pu > maxU) maxU = pu
+            if (pv < minV) minV = pv
+            if (pv > maxV) maxV = pv
+        }
+        val lenU = maxU - minU
+        val lenV = maxV - minV
+        val cU = (minU + maxU) * 0.5f
+        val cV = (minV + maxV) * 0.5f
+        val (hU, hV) = if (abs(lenU - lenV) / max(lenU, lenV).coerceAtLeast(1f) <= 0.15f) {
+            val semi = (lenU + lenV) * 0.25f
+            semi to semi
+        } else {
+            (lenU * 0.5f) to (lenV * 0.5f)
+        }
+
+        val esquinas = listOf(
+            ((cU - hU) * ux + (cV - hV) * vx) to ((cU - hU) * uy + (cV - hV) * vy),
+            ((cU + hU) * ux + (cV - hV) * vx) to ((cU + hU) * uy + (cV - hV) * vy),
+            ((cU + hU) * ux + (cV + hV) * vx) to ((cU + hU) * uy + (cV + hV) * vy),
+            ((cU - hU) * ux + (cV + hV) * vx) to ((cU - hU) * uy + (cV + hV) * vy),
+        ).map { ajustarPunto(it.first, it.second, imanCuadricula) }
+
+        return floatArrayOf(
+            esquinas[0].first, esquinas[0].second,
+            esquinas[1].first, esquinas[1].second,
+            esquinas[2].first, esquinas[2].second,
+            esquinas[3].first, esquinas[3].second,
+            esquinas[0].first, esquinas[0].second,
+        )
+    }
+
+    private fun nivelarAristasTriangulo(verts: List<Pair<Float, Float>>): List<Pair<Float, Float>> {
+        val out = verts.toMutableList()
+        for (i in 0 until 3) {
+            val j = (i + 1) % 3
+            val a = out[i]
+            val b = out[j]
+            val dx = abs(b.first - a.first)
+            val dy = abs(b.second - a.second)
+            if (dx > 10f && dy / dx <= 0.14f) {
+                val yMed = (a.second + b.second) * 0.5f
+                out[i] = a.first to yMed
+                out[j] = b.first to yMed
+            } else if (dy > 10f && dx / dy <= 0.14f) {
+                val xMed = (a.first + b.first) * 0.5f
+                out[i] = xMed to a.second
+                out[j] = xMed to b.second
+            }
+        }
+        return out
+    }
+
+    private fun errorMedioPoligonoNormalizado(
+        puntosCrudos: FloatArray,
+        verts: List<Pair<Float, Float>>,
+        diag: Float,
+    ): Float {
+        val n = puntosCrudos.size / 2
+        if (n <= 0 || verts.size < 3 || diag <= 1e-3f) return Float.POSITIVE_INFINITY
+        var suma = 0f
+        for (i in 0 until n) {
+            val px = puntosCrudos[i * 2]
+            val py = puntosCrudos[i * 2 + 1]
+            var mejorSq = Float.POSITIVE_INFINITY
+            for (e in verts.indices) {
+                val a = verts[e]
+                val b = verts[(e + 1) % verts.size]
+                val dSq = IndiceEspacialPagina.distanciaPuntoASegmentoSq(px, py, a.first, a.second, b.first, b.second)
+                if (dSq < mejorSq) mejorSq = dSq
+            }
+            suma += sqrt(mejorSq)
+        }
+        return (suma / n) / (diag * 0.5f)
+    }
+
+    private fun areaPoligonoCrudo(puntos: FloatArray): Float {
+        val n = puntos.size / 2
+        if (n < 3) return 0f
+        var suma = 0f
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            suma += puntos[i * 2] * puntos[j * 2 + 1] - puntos[j * 2] * puntos[i * 2 + 1]
+        }
+        return abs(suma) * 0.5f
     }
 
     private fun areaPoligono(verts: List<Pair<Float, Float>>): Float {

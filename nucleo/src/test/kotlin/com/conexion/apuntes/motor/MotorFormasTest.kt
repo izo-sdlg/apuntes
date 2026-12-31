@@ -68,9 +68,14 @@ class MotorFormasTest {
         assertEquals(49, elipse[0].numPuntos)
         assertEquals(EstiloLinea.DASH, elipse[0].estiloLinea)
 
-        // 5. Ejes cartesianos X/Y
+        // 5. Ejes cartesianos X/Y (2 ejes rectos perpendiculares independientes + 2 flechas = 4 trazos)
         val ejes = MotorFormas.generarTrazosForma(ModoForma.EJES_XY, 80f, 120f, 280f, 260f)
-        assertEquals(3, ejes.size)
+        assertEquals(4, ejes.size)
+        // Eje Y vertical puro (x constante) y Eje X horizontal puro (y constante)
+        assertEquals(2, ejes[0].numPuntos)
+        assertEquals(ejes[0].x(0), ejes[0].x(1), 0.01f)
+        assertEquals(2, ejes[1].numPuntos)
+        assertEquals(ejes[1].y(0), ejes[1].y(1), 0.01f)
 
         // 6. Spline multinodo suave
         val spline = MotorFormas.generarSpline(listOf(20f to 200f, 100f to 120f, 200f to 220f, 300f to 140f))
@@ -147,5 +152,35 @@ class MotorFormasTest {
         val ajustado = MotorFormas.ajustarACuadricula(29.0f)
         assertTrue(abs(ajustado - 28.346457f) < 0.05f)
         assertTrue(hypot(rRecta.trazos[0].x(1) - rRecta.trazos[0].x(0), rRecta.trazos[0].y(1) - rRecta.trazos[0].y(0)) > 150f)
+    }
+
+    @Test
+    fun reconocedorAutoFormasManejaCuadradoIniciadoEnMedioDeLadoYTrianguloRapido() {
+        // 1. Cuadrado a mano iniciado y cerrado a mitad del lado superior (suele generar 5 vértices RDP sin limpieza colineal)
+        val ptsCuadroMedio = floatArrayOf(
+            130f, 60f, 170f, 62f, 200f, 63f,
+            202f, 110f, 198f, 160f,
+            145f, 162f, 98f, 159f,
+            96f, 110f, 100f, 61f,
+            128f, 60f,
+        )
+        val rCuadro = MotorFormas.reconocerForma(ptsCuadroMedio)
+        assertEquals(TipoFormaReconocida.RECTANGULO, rCuadro.tipo)
+        val tCuadro = rCuadro.trazos.first()
+        assertEquals(5, tCuadro.numPuntos)
+        // Cuadrado perfecto: ancho == alto
+        val cajaCuadro = tCuadro.boundingBox()
+        assertEquals(cajaCuadro.ancho, cajaCuadro.alto, 1.0f)
+
+        // 2. Triángulo iniciado a mitad de la base y ligeramente inclinado
+        val ptsTriMedio = floatArrayOf(
+            150f, 180f, 210f, 182f, 240f, 181f,
+            195f, 115f, 150f, 55f,
+            105f, 118f, 60f, 179f,
+            105f, 180f, 148f, 181f,
+        )
+        val rTri = MotorFormas.reconocerForma(ptsTriMedio)
+        assertEquals(TipoFormaReconocida.TRIANGULO, rTri.tipo)
+        assertEquals(4, rTri.trazos.first().numPuntos)
     }
 }

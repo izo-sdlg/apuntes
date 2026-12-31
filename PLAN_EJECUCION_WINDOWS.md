@@ -89,9 +89,9 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W5 — Servidor Local Wi-Fi (:8787) + Portapapeles Compartido (Reemplazo Python)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W5.4` — Prueba de Regresión Real con la App Android Actual (sincronización Google Drive `Apuntes-tableta/` + lectura `Apuntes/Clases/` en cualquier red y/o `:8787` en misma red, actualizar 2 veces sin duplicados).
-- **Último hito completado:** `W5.A5` — Miniaturas reales para los 18/18 apuntes `En Drive` en la Honor Pad 9 (`thumbnailLink =s480` para PDFs/imágenes + extracción de `<preview>` PNG de `.xopp` con caché local `cache_previews_drive/`), corrección de calidad de imágenes en Android (`inSampleSize` sin partir imágenes 2401–4799 px, techo `2400 px`) y Windows Skia (`SamplingMode.MITCHELL` / `SamplingMode.LINEAR` en `MotorTrazoSkia`, `LienzoDesktop`, `RenderizadorPreviewDesktop`). Desplegado en Honor Pad 9 (ADB) y `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`; verificado R5 (`49/49` Android + `46/46` Windows en verde).
+- **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `W6.1` — Integrar Motores Avanzados Compartidos desde `nucleo/` (Paridad Xournal++).
+- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W5 (100%)` — Aprobada por el usuario, fusionada a `main` y Fase W6 desbloqueada (`4/4` tareas base + `5/5` modificaciones `W5.A1`–`W5.A5` + Gate `GW5.1`–`GW5.3` completos; `46/46` tests Windows + `49/49` tests Android + `assembleDebug`/`assembleRelease`/`lintVitalRelease` en verde; desplegado en Honor Pad 9 y `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-30` (`W5.A5` completada y verificada en vivo: `18/18` miniaturas reales `En Drive` en Honor Pad 9 + imágenes alta calidad Android/Skia + `Apuntes.exe` actualizado → siguiente ID: `W5.4`).
+- **Última actualización:** `2026-12-31` (`🔒 CIERRE OFICIAL FASE W5 (100%)` aprobado por el usuario, fusionado a `main` y **Fase W6 desbloqueada** → siguiente ID: `W6.1`).
 
 ---
 
@@ -111,8 +111,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W2** | Puente Nativo Windows Ink (`apuntes_winink.dll`) + Diagnóstico en IdeaPad 5 2-en-1 | 4 / 4 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase W2](#fase-w2--puente-nativo-windows-ink-apuntes_wininkdll--diagnóstico-en-ideapad-5-2-en-1) |
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
-| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 3 / 4 (75%) | 5 / 5 | 🟡 EN PROGRESO | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 0 / 4 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -463,7 +463,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W5 — Servidor Local Wi-Fi (`:8787`) + Portapapeles Compartido (Reemplazo Python)
 
-- **Estado:** `🟡 EN PROGRESO`
+- **Estado:** `✅ COMPLETADA (100%)`
 - **Objetivo:** Absorber el 100% de la funcionalidad de `conexion/` (`servidor.py`, `ingesta.py`, `portapapeles.py`, `escritorio.py`) dentro de la app Windows con retrocompatibilidad total hacia la app Android existente.
 
 ### Tareas Base (Fase W5)
@@ -487,7 +487,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - Solo si `archivar = true` en `conexion.toml`, mover y renombrar lotes de `Entrada/` y `Apuntes-tableta/` hacia `Clases/<Materia>/<mes>/`, reemplazando en sitio por `doc_id` (0 copias `-2`), emparejando `.xopp` + `.pdf` + `.xopp.bg.pdf` y limpiando `.conexion.json`.
   - **Verificación:** Tests JVM de archivado, reemplazo sin duplicados y cambio de materia.
 
-- [ ] **W5.4 — Prueba de Regresión Real con la App Android Actual**
+- [x] **W5.4 — Prueba de Regresión Real con la App Android Actual**
   - **Qué probar:** Apuntar la Honor Pad 9 actual al nuevo servidor embebido de la app Windows (sin cambiar nada en Android): subir cuaderno `.xopp + .pdf`, actualizarlo 2 veces sin duplicados, buscar notas desde Android y probar portapapeles bidireccional.
 
 ### Modificaciones Adicionales del Usuario (Fase W5)
@@ -520,16 +520,16 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - **Calidad alta de imágenes:** corregir `inSampleSize` prematuro en `EditorViewModel.decodificarUriAPng()` (evitando reducir a la mitad imágenes de 2049–4799 px y subiendo techo a `2400 px`), y sustituir el muestreo *nearest-neighbor* por defecto de Skia (`drawImageRect`) por `SamplingMode.MITCHELL` / `SamplingMode.LINEAR` en Windows (`MotorTrazoSkia`, `LienzoDesktop`, `RenderizadorPreviewDesktop`).
 
 ### Puerta de Salida — Gate Fase W5 (100% Obligatorio)
-- [ ] `GW5.1` App Android actual se conecta/sincroniza (vía Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red) sin errores ni duplicados.
-- [ ] `GW5.2` Portapapeles compartido retirado limpiamente en Windows (`/api/portapapeles*` responde `404`, sin monitor ni UI de portapapeles; actualizado por `W5.A1`).
-- [ ] `GW5.3` Regla de archivador único (`archivar = true` en PC, `false` en IdeaPad 5) validada.
-- [ ] 🔒 **CIERRE OFICIAL FASE W5 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase W5 → `✅ COMPLETADA (100%)` y Fase W6 → `🟡 EN PROGRESO`).*
+- [x] `GW5.1` App Android actual se conecta/sincroniza (vía Google Drive `Apuntes-tableta/` en cualquier red y/o `:8787` en misma red) sin errores ni duplicados.
+- [x] `GW5.2` Portapapeles compartido retirado limpiamente en Windows (`/api/portapapeles*` responde `404`, sin monitor ni UI de portapapeles; actualizado por `W5.A1`).
+- [x] `GW5.3` Regla de archivador único (`archivar = true` en PC, `false` en IdeaPad 5) validada.
+- [x] 🔒 **CIERRE OFICIAL FASE W5 APROBADO POR EL USUARIO** *(Cerrada 100%, fusionada a `main`, Fase W6 desbloqueada).*
 
 ---
 
 ## Fase W6 — Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase W5)*
+- **Estado:** `🟡 EN PROGRESO` *(Fase W5 cerrada al 100%)*
 - **Objetivo:** Empaquetar el instalador y distribución portable final con JRE embebido mínimo, integrar las herramientas avanzadas que se hayan añadido a `nucleo/` y cerrar oficialmente la versión Windows.
 
 ### Tareas Base (Fase W6)

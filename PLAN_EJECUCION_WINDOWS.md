@@ -88,10 +88,10 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
-- **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
-- **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W6.3` (validación física final del usuario en los 3 dispositivos: IdeaPad 5 `archivar = false` ↔ PC Escritorio `archivar = true` ↔ Honor Pad 9) + Gate `GW6.1`–`GW6.5` y `🔒 CIERRE OFICIAL` *(el código de `W6.1`, `W6.2`, retiro limpio de Tkinter en `W6.3` y `W6.4` ya está completado y verificado)*.
-- **Último hito completado:** `W6.A3` (blindaje de sincronización 3 dispositivos: Android deja de generar/subir `.pdf` espejo duplicado y verifica Drive al abrir en Editor + emparejamiento alias `Arqui` ↔ `Arquitectura de Computadores`; `ArchivadorBandejas` unifica carpetas alias y resguarda copia PC ante subida divergente de tablet; `BibliotecaDesktopViewModel` oculta cualquier PDF espejo duplicado; `VigilanteDrive` incorpora linaje XML `<!-- apuntes-parent:... -->` 100 % válido en `Xournal++ 1.3.8` + respaldo local para materializar automáticamente conflictos offline reales tras reconexión Drive sin falsos positivos; `52/52` tests `windows/`, `42/42` `nucleo/`, R5 completo `tableta/`, APK instalado en Honor Pad 9 y Release `v1.0.0-w6-rc2` publicado en `izo-sdlg/descargas-personales`).
+- **Rama Git activa:** `main` *(monorepo `izo-sdlg/apuntes`; proyecto Windows completado al 100 % y fusionado limpiamente desde `windows` → `main`)*
+- **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`✅ COMPLETADA (100%)` — **Proyecto Windows cerrado oficialmente**)
+- **Siguiente tarea pendiente:** Ninguna en Windows — continuar el desarrollo de la app Android en [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md) (`Fase 3`: `F3.1` Calibración empírica del Honor Choice Pencil + `F3.9` + Gate `G3.1`–`G3.4` → `Fase 4`).
+- **Último hito completado:** `🔒 CIERRE OFICIAL FASE W6 Y PROYECTO WINDOWS` (`2026-12-31`) — todas las fases `W1`–`W6` y modificaciones `W6.A1`–`W6.A3` completadas y validadas en PC Escritorio (`archivar = true`), Lenovo IdeaPad 5 2-en-1 (`archivar = false`) y Honor Pad 9 (`42/42` tests `nucleo/`, `52/52` tests `windows/`, `50/50` tests + `assembleDebug`/`assembleRelease`/`lintVitalRelease` en `tableta/`, `3/3` tests Python headless, `Apuntes-1.0.0.msi` + `Apuntes-1.0.0-Windows-Portable.zip` publicados en `izo-sdlg/descargas-personales` como `v1.0.0-w6-rc2`, Tkinter retirado).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-31` (`W6.A3` completada, instalada en Honor Pad 9 y publicada como `v1.0.0-w6-rc2` en `izo-sdlg/descargas-personales` → pendiente re-verificación rápida del Bloque D por el usuario y aprobación explícita para `🔒 CIERRE OFICIAL FASE W6`).
+- **Última actualización:** `2026-12-31` (`🔒 CIERRE OFICIAL FASE W6 Y PROYECTO WINDOWS` aprobado por el usuario, `windows` fusionada a `main`).
 
 ---
 
@@ -112,7 +112,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 3 / 3 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 4 / 4 (100%) | 3 / 3 | ✅ COMPLETADA (100%) | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -529,7 +529,7 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
 
 ## Fase W6 — Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre
 
-- **Estado:** `🟡 EN PROGRESO` *(Fase W5 cerrada al 100%)*
+- **Estado:** `✅ COMPLETADA (100%)` *(Cerrada oficialmente y fusionada a `main` el `2026-12-31`)*
 - **Objetivo:** Empaquetar el instalador y distribución portable final con JRE embebido mínimo, integrar las herramientas avanzadas que se hayan añadido a `nucleo/` y cerrar oficialmente la versión Windows.
 
 ### Tareas Base (Fase W6)
@@ -544,9 +544,9 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué se implementó:** Icono oficial multi-resolución `.ico` (16–256 px PNG-in-ICO) generado 1:1 desde `ic_launcher_background.xml` + `ic_launcher_foreground.xml`, configuración de `packageMsi` (instalación por usuario, accesos directos Menú Inicio/Escritorio, asociación `.xopp`, `upgradeUuid` estable) + `createDistributable` con JRE `jlink` mínimo (`includeAllModules = false`, 11 módulos efectivos), `apuntes_winink.dll` verificada dentro del JAR empaquetado y script reproducible `empaquetar_release.ps1` (genera `Apuntes-1.0.0.msi`, `Apuntes-1.0.0-Windows-Portable.zip` con `conexion.toml.example` + `LEEME_PORTABLE.txt` y `SHA256SUMS.txt`).
   - **Verificación:** `Apuntes-1.0.0.msi` (`73.25 MB`) y `Apuntes-1.0.0-Windows-Portable.zip` (`71.98 MB`, `217` entradas, `0` archivos sensibles), arranque en frío de `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe` sin `JAVA_HOME` ni Java en `PATH` en **`1.77 s` (`< 2 s`)**, instalación local actualizada.
 
-- [ ] **W6.3 — Validación Final en los 3 Dispositivos y Retiro Limpio de Tkinter**
+- [x] **W6.3 — Validación Final en los 3 Dispositivos y Retiro Limpio de Tkinter**
   - **Retiro de Tkinter completado y verificado:** eliminados `conexion/escritorio.py`, `conexion/iconos.py`, `conexion/tema.py`, `arranque.py` y `construir_exe.py`; `conexion/cli.py::orden_app` redirige a `Apuntes.exe` nativo manteniendo íntegros los comandos CLI headless (`3/3` tests en `python -m unittest discover -s tests -v`).
-  - **Pendiente (pruebas del usuario):** ciclo completo de estudio y sincronización entre **Lenovo IdeaPad 5 2-en-1** (`archivar = false`) ↔ **PC Escritorio** (`archivar = true`) ↔ **Tablet Android**.
+  - **Validación física en los 3 dispositivos completada y aprobada:** ciclo completo de estudio y sincronización entre **Lenovo IdeaPad 5 2-en-1** (`archivar = false`) ↔ **PC Escritorio** (`archivar = true`) ↔ **Honor Pad 9** validado tras `W6.A1`–`W6.A3`.
 
 - [x] **W6.4 — Documentación Unificada (`README.md`)**
   - **Archivos modificados:** `README.md`.
@@ -576,9 +576,9 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
     - En Android (`tableta/`, cumpliendo **R5**): flexibilizar el emparejamiento de alias de materia (`Arqui` ↔ `Arquitectura de Computadores`) en `RepositorioApuntes.buscarParejaDriveParaLocal` y verificar actualización de Drive al abrir un cuaderno sin cambios locales en `EditorViewModel`.
 
 ### Puerta de Salida — Gate Fase W6 (100% Obligatorio)
-- [ ] `GW6.1` **IdeaPad 5 2-en-1:** cambio automático `Modo Tablet 2-en-1 ↔ Escritorio`, rechazo de palma perfecto, presión/inclinación, navegación táctil con dedos y 2 botones laterales verificados.
-- [ ] `GW6.2` **PC + Tableta gráfica:** cursor en hover, atajos de teclado y trazado fluido (Windows Ink + respaldo mouse) verificados.
-- [ ] `GW6.3` **Sincronización 3 dispositivos:** Android ↔ IdeaPad 5 ↔ PC Escritorio sin duplicados, sin corrupción de Drive y con conflicto offline manejado con seguridad.
-- [ ] `GW6.4` **Empaquetado Release:** `Apuntes.msi` / portable arranca en `< 2 s` sin dependencias externas.
-- [ ] `GW6.5` **Fidelidad visual 1:1 «Papel Calmo»** verificada en Día y Noche en ambos factores de forma Windows.
-- [ ] 🔒 **CIERRE OFICIAL FASE W6 Y PROYECTO WINDOWS APROBADO POR EL USUARIO.**
+- [x] `GW6.1` **IdeaPad 5 2-en-1:** cambio automático `Modo Tablet 2-en-1 ↔ Escritorio`, rechazo de palma perfecto, presión/inclinación y navegación táctil con dedos verificados *(botones laterales reservados por el driver del lápiz según hardware del usuario)*.
+- [x] `GW6.2` **PC + Tableta gráfica:** cursor en hover, atajos de teclado y trazado fluido (Windows Ink + respaldo mouse) verificados.
+- [x] `GW6.3` **Sincronización 3 dispositivos:** Android ↔ IdeaPad 5 ↔ PC Escritorio sin duplicados, sin corrupción de Drive y con conflicto offline manejado con seguridad (`W6.A2`–`W6.A3`).
+- [x] `GW6.4` **Empaquetado Release:** `Apuntes.msi` / portable arranca en `< 2 s` sin dependencias externas (`1.77 s` verificado sin Java/Python).
+- [x] `GW6.5` **Fidelidad visual 1:1 «Papel Calmo»** verificada en Día y Noche en ambos factores de forma Windows.
+- [x] 🔒 **CIERRE OFICIAL FASE W6 Y PROYECTO WINDOWS APROBADO POR EL USUARIO** (`2026-12-31`) *(Proyecto Windows completado 100 %, rama `windows` fusionada limpiamente a `main`).*

@@ -306,11 +306,20 @@ class ArchivadorBandejas(
             analisis.titulo
         }
 
-        val previa = baseDatos.porDocId(docId)
+        val previaPorDocId = baseDatos.porDocId(docId)
+        val previa = previaPorDocId ?: buscarNotaEquivalenteEnClases(cfg, titulo, materia, meta.materia)
         val fecha = previa?.fecha?.takeIf { it.isNotBlank() }
             ?: fechaDesdeModificado(modificado, analisis.fechaIso)
 
-        val carpetaDest = File(File(cfg.apuntes, seguro(materia)), fecha.take(7)).apply { mkdirs() }
+        val carpetaExistenteXopp = previa?.let { resolverArchivoExistente(it.rutaXopp, cfg.raiz)?.parentFile }
+            ?.takeIf { it.isDirectory && previaPorDocId == null }
+        val carpetaDest = carpetaExistenteXopp
+            ?: File(File(cfg.apuntes, seguro(materia)), fecha.take(7)).apply { mkdirs() }
+        val materiaFinal = if (carpetaExistenteXopp != null && !previa?.materia.isNullOrBlank()) {
+            previa!!.materia
+        } else {
+            materia
+        }
         val stemDest = "${fecha}_${seguro(titulo)}"
 
         // Si llegó un `bgpdf` suelto antes que el `.xopp`, esperar a la siguiente vuelta para emparejarlo
@@ -389,6 +398,21 @@ class ArchivadorBandejas(
                 "xopp" -> {
                     val bgBandeja = bgPdfDeXopp(ruta)
                     val bgBandejaMeta = rutaManifiestoDe(bgBandeja)
+
+                    // Protección anti-pérdida de trazos PC/Laptop:
+                    // Si el .xopp ya existente en Clases/ fue modificado localmente en PC/Laptop desde
+                    // la última base archivada y difiere del archivo entrante de la tablet, preservar
+                    // la versión de PC/Laptop como copia de conflicto antes de reemplazar.
+                    if (nuevoXoppPath.isFile && previa.sha256Base.isNotBlank()) {
+                        val shaEnDisco = VigilanteDrive.sha256Archivo(nuevoXoppPath)
+                        val shaEntrante = VigilanteDrive.sha256Archivo(ruta)
+                        if (!shaEnDisco.equals(previa.sha256Base, ignoreCase = true) &&
+                            !shaEnDisco.equals(shaEntrante, ignoreCase = true)
+                        ) {
+                            resguardarVersionPcAntesDeSobreescribir(nuevoXoppPath, titulo, materiaFinal, fecha)
+                        }
+                    }
+
                     moverReemplazandoSeguro(ruta, nuevoXoppPath)
                     manifiestoArchivo.delete()
                     if (bgBandeja.isFile) {
@@ -407,8 +431,9 @@ class ArchivadorBandejas(
                     val archivoPrincipal = File(rutaPrincipalFinal)
                     baseDatos.upsertNota(
                         previa.copy(
+                            docId = docId,
                             titulo = titulo,
-                            materia = materia,
+                            materia = materiaFinal,
                             fecha = fecha,
                             ruta = rutaPrincipalFinal,
                             rutaXopp = nuevoXoppPath.absolutePath,
@@ -430,7 +455,12 @@ class ArchivadorBandejas(
                 else -> {
                     // rol == "pdf" u otro formato principal
                     val ext = extensionConPunto(ruta.name).ifEmpty { ".pdf" }
-                    val destinoPrincipal = File(carpetaDest, "$stemDest$ext")
+                    val carpetaPdf = if (nuevaXoppStr.isNotBlank() && File(nuevaXoppStr).parentFile?.isDirectory == true) {
+                        File(nuevaXoppStr).parentFile!!
+                    } else {
+                        carpetaDest
+                    }
+                    val destinoPrincipal = File(carpetaPdf, "$stemDest$ext")
                     moverReemplazandoSeguro(ruta, destinoPrincipal)
                     manifiestoArchivo.delete()
                     val tipoFinal = tipoDe(destinoPrincipal)
@@ -458,10 +488,11 @@ class ArchivadorBandejas(
 
                     baseDatos.upsertNota(
                         previa.copy(
+                            docId = docId,
                             ruta = destinoPrincipal.absolutePath,
                             rutaXopp = nuevaXoppStr,
                             titulo = titulo,
-                            materia = materia,
+                            materia = materiaFinal,
                             fecha = fecha,
                             tipo = tipoFinal,
                             bytes = destinoPrincipal.length(),
@@ -556,6 +587,95 @@ class ArchivadorBandejas(
             ),
         )
         return true
+    }
+
+    /**
+     * Busca si ya existe un cuaderno `.xopp` en `Clases/` con el mismo título limpio y una materia
+     * equivalente (exacta, alias o prefijo como `Arqui` ↔ `Arquitectura de Computadores`) para
+     * actualizar en sitio en la misma carpeta y evitar separar `.xopp`/`.pdf` en dos carpetas.
+     */
+    private fun buscarNotaEquivalenteEnClases(
+        cfg: ConfigConexionDesktop,
+        titulo: String,
+        materiaCanonica: String,
+        materiaCruda: String,
+    ): NotaIndexada? {
+        val tObj = normalizarClaveSync(VigilanteDrive.limpiarPrefijoFechaArchivo(titulo))
+        if (tObj.isBlank()) return null
+        val mCan = normalizarClaveSync(materiaCanonica)
+        val mRaw = normalizarClaveSync(materiaCruda)
+        return baseDatos.todas().firstOrNull { n ->
+            if (n.rutaXopp.isBlank()) return@firstOrNull false
+            val fXopp = resolverArchivoExistente(n.rutaXopp, cfg.raiz) ?: return@firstOrNull false
+            if (!fXopp.isFile) return@firstOrNull false
+            val tN = normalizarClaveSync(VigilanteDrive.limpiarPrefijoFechaArchivo(n.titulo.ifBlank { fXopp.nameWithoutExtension }))
+            if (tN != tObj) return@firstOrNull false
+            val mN = normalizarClaveSync(n.materia)
+            materiasEquivalentesSync(mN, mCan) || (mRaw.isNotBlank() && materiasEquivalentesSync(mN, mRaw))
+        }
+    }
+
+    private fun normalizarClaveSync(s: String): String {
+        val sinAcentos = Normalizer.normalize(s.trim(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+        return sinAcentos.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun materiasEquivalentesSync(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        if (a.length >= 4 && b.startsWith(a)) return true
+        if (b.length >= 4 && a.startsWith(b)) return true
+        val p1 = a.substringBefore(' ')
+        val p2 = b.substringBefore(' ')
+        return p1.length >= 4 && p2.length >= 4 && (p1 == p2 || p1.startsWith(p2) || p2.startsWith(p1))
+    }
+
+    /** Preserva una copia local de `Clases/` antes de reemplazarla con un `.xopp` divergente de la tablet. */
+    private fun resguardarVersionPcAntesDeSobreescribir(
+        archivoExistente: File,
+        titulo: String,
+        materia: String,
+        fecha: String,
+    ) {
+        try {
+            val copiaConflicto = VigilanteDrive.construirArchivoConflicto(
+                archivoOriginal = archivoExistente,
+                tituloDocumento = titulo,
+                nombreEquipo = VigilanteDrive.obtenerNombreEquipoSeguro(),
+            )
+            archivoExistente.copyTo(copiaConflicto, overwrite = true)
+            val bgOrig = bgPdfDeXopp(archivoExistente)
+            if (bgOrig.isFile) {
+                bgOrig.copyTo(bgPdfDeXopp(copiaConflicto), overwrite = true)
+            }
+            val shaConf = VigilanteDrive.sha256Archivo(copiaConflicto)
+            val docIdConf = GeneradorIds.generarDocId()
+            val metaConf = extraerMetadatosXoppYPreview(copiaConflicto, docIdConf, copiaConflicto.nameWithoutExtension, "")
+            baseDatos.upsertNota(
+                NotaIndexada(
+                    docId = docIdConf,
+                    ruta = copiaConflicto.absolutePath,
+                    rutaXopp = copiaConflicto.absolutePath,
+                    titulo = copiaConflicto.nameWithoutExtension,
+                    materia = materia,
+                    fecha = fecha,
+                    tipo = "xopp",
+                    bytes = copiaConflicto.length(),
+                    huella = shaConf,
+                    sha256Base = shaConf,
+                    ocrEstado = "hecho",
+                    rol = "xopp",
+                    paginas = metaConf.paginas,
+                    estiloPapel = metaConf.estiloPapel,
+                    tienePdfFondo = metaConf.tienePdfFondo,
+                    rutaPreview = metaConf.rutaPreview,
+                    estadoSync = "conflicto",
+                    modificadoMs = copiaConflicto.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                ),
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     private fun registrarArchivoSinDocId(

@@ -385,4 +385,53 @@ class ArchivadorBandejasTest {
             }
         }
     }
+
+    @Test
+    fun w6A3ArchivadorUnificaCarpetasAliasYResguardaCambiosPcAnteSubidaDivergenteDeTablet() {
+        val (cfg, _, buzonDrive) = crearConfig(archivar = true)
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            val archivador = ArchivadorBandejas(cfg, bd, esperaEstableMs = 0L)
+
+            // 1. Existe en Clases/ un cuaderno en carpeta corta `Arqui/2026-12/2026-12-31_prueba sync.xopp`
+            val dirArqui = File(cfg.apuntes, "Arqui/2026-12").apply { mkdirs() }
+            val xoppExistente = File(dirArqui, "2026-12-31_prueba sync.xopp").apply {
+                writeBytes(crearXoppValidoBytes("prueba sync", conPdfFondo = false))
+            }
+            val shaOriginal = VigilanteDrive.sha256Archivo(xoppExistente)
+            bd.upsertNota(
+                NotaIndexada(
+                    docId = "doc_local_pc",
+                    ruta = xoppExistente.absolutePath,
+                    rutaXopp = xoppExistente.absolutePath,
+                    titulo = "prueba sync",
+                    materia = "Arqui",
+                    fecha = "2026-12-31",
+                    tipo = "xopp",
+                    bytes = xoppExistente.length(),
+                    huella = shaOriginal,
+                    sha256Base = "sha_version_anterior_conocida", // simula que la laptop/PC lo editó después
+                ),
+            )
+
+            // 2. La tablet sube `prueba sync.xopp` con alias `arqui` y distinto doc_id (contenido diferente)
+            val dirBuzon = File(buzonDrive, "arqui").apply { mkdirs() }
+            val xoppTablet = File(dirBuzon, "prueba sync.xopp").apply {
+                writeBytes(crearXoppValidoBytes("prueba sync tablet", conPdfFondo = false))
+            }
+            File(dirBuzon, "prueba sync.xopp.conexion.json").writeText(
+                """{"doc_id":"doc_tablet_1","rol":"xopp","titulo":"prueba sync","materia":"arqui","modificado":"2026-12-31T20:31:00Z"}""",
+                StandardCharsets.UTF_8,
+            )
+
+            archivador.archivarAhora()
+
+            // Debe haber quedado en la MISMA carpeta `Arqui/2026-12` (sin crear otra en `Arquitectura de Computadores`)
+            val dirArqComp = File(cfg.apuntes, "Arquitectura de Computadores")
+            assertFalse("No debe crear carpeta paralela duplicada", dirArqComp.exists())
+            val archivosArqui = dirArqui.listFiles().orEmpty().map { it.name }.sorted()
+            assertEquals("Debe conservar el archivo principal + copia conflicto de la edición PC/laptop", 2, archivosArqui.size)
+            assertTrue(archivosArqui.any { it == "2026-12-31_prueba sync.xopp" })
+            assertTrue(archivosArqui.any { it.contains("conflicto") && it.endsWith(".xopp") })
+        }
+    }
 }

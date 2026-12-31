@@ -418,8 +418,19 @@ class BibliotecaDesktopViewModel(
             limite = 400,
         )
 
-        val tarjetas = notasFiltradas.map { nota ->
+        val tarjetasCrudas = notasFiltradas.map { nota ->
             mapearTarjeta(nota, mapaColorPorClave, mapaCortoPorClave)
+        }
+        // Evitar tarjetas PDF espejo duplicadas cuando ya existe el mismo cuaderno editable `.xopp`
+        // (incluso si el .pdf heredado quedó en otra carpeta alias como Arqui vs Arquitectura).
+        val clavesXopp = tarjetasCrudas
+            .filter { !it.esPdfSolo }
+            .map { "${GestorMateriasPuro.normalizarClave(it.titulo)}|${GestorMateriasPuro.normalizarClave(it.materiaCortaVisible)}" }
+            .toSet()
+        val tarjetas = tarjetasCrudas.filter { t ->
+            if (!t.esPdfSolo) return@filter true
+            val clave = "${GestorMateriasPuro.normalizarClave(t.titulo)}|${GestorMateriasPuro.normalizarClave(t.materiaCortaVisible)}"
+            clave !in clavesXopp
         }
 
         _ui.update {

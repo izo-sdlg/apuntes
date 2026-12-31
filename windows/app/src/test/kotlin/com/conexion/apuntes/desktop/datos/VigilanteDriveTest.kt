@@ -288,6 +288,94 @@ class VigilanteDriveTest {
         }
     }
 
+    @Test
+    fun w6A3LinajeXmlDetectaConflictoOfflineRealTrasReconexionDriveSinFalsosPositivosYAbreEnXournalpp() {
+        val dirDrivePc = tempFolder.newFolder("drive_pc_w6a3")
+        val dirDriveLaptop = tempFolder.newFolder("drive_lap_w6a3")
+        val dirAppPc = tempFolder.newFolder("app_pc_w6a3")
+        val dirAppLaptop = tempFolder.newFolder("app_lap_w6a3")
+
+        val archivoPc = File(File(dirDrivePc, "Arquitectura/2026-12"), "prueba sync.xopp")
+        val archivoLap = File(File(dirDriveLaptop, "Arquitectura/2026-12"), "prueba sync.xopp")
+
+        BaseDatosDesktop(BaseDatosDesktop.rutaPorDefecto(dirAppPc)).use { bdPc ->
+            val vigPc = VigilanteDrive(
+                raizClases = dirDrivePc,
+                directorioStaging = VigilanteDrive.directorioStagingPorDefecto(dirAppPc),
+                baseDatos = bdPc,
+                nombreEquipo = "PC-Principal",
+            )
+            val vigLap = VigilanteDrive(
+                raizClases = dirDriveLaptop,
+                directorioStaging = VigilanteDrive.directorioStagingPorDefecto(dirAppLaptop),
+                nombreEquipo = "IdeaPad5",
+            )
+
+            // 1. Estado base v0 (1 trazo) sincronizado en ambos Windows
+            val g0 = vigPc.guardarCuadernoSeguro(
+                crearDocConTrazos("doc_sync", "prueba sync", 1),
+                archivoPc,
+                sha256Base = null,
+                hayCambiosLocales = true,
+            ) as ResultadoGuardadoDrive.GuardadoLimpio
+            archivoLap.parentFile.mkdirs()
+            archivoPc.copyTo(archivoLap, overwrite = true)
+            val shaBaseV0 = g0.nuevoSha256
+
+            // 2. Edición secuencial NORMAL ONLINE: Laptop edita desde shaBaseV0 -> Drive copia a PC -> CERO conflictos falsos
+            val gLapOnline = vigLap.guardarCuadernoSeguro(
+                crearDocConTrazos("doc_sync", "prueba sync", 2),
+                archivoLap,
+                sha256Base = shaBaseV0,
+                hayCambiosLocales = true,
+            ) as ResultadoGuardadoDrive.GuardadoLimpio
+            assertEquals(shaBaseV0, VigilanteDrive.leerParentShaDeXopp(archivoLap))
+            archivoLap.copyTo(archivoPc, overwrite = true)
+            val confFalso = vigPc.verificarYMaterializarConflictoOffline(archivoPc, gLapOnline.nuevoSha256)
+            assertEquals("Edición secuencial online NO debe crear conflicto falso", null, confFalso)
+
+            // 3. Conflicto OFFLINE real: ambos parten de gLapOnline; PC guarda 4 trazos online, Laptop guarda 6 trazos OFFLINE
+            val shaBaseV1 = gLapOnline.nuevoSha256
+            val gPcOnline = vigPc.guardarCuadernoSeguro(
+                crearDocConTrazos("doc_sync", "prueba sync", 4),
+                archivoPc,
+                sha256Base = shaBaseV1,
+                hayCambiosLocales = true,
+            ) as ResultadoGuardadoDrive.GuardadoLimpio
+            assertEquals(shaBaseV1, VigilanteDrive.leerParentShaDeXopp(archivoPc))
+
+            val gLapOffline = vigLap.guardarCuadernoSeguro(
+                crearDocConTrazos("doc_sync", "prueba sync", 6),
+                archivoLap,
+                sha256Base = shaBaseV1, // laptop estaba offline, aún tenía v1
+                hayCambiosLocales = true,
+            ) as ResultadoGuardadoDrive.GuardadoLimpio
+            assertEquals(shaBaseV1, VigilanteDrive.leerParentShaDeXopp(archivoLap))
+
+            // 4. Laptop reconecta -> Google Drive pisa archivoPc con la versión de la laptop (6 trazos)
+            archivoLap.copyTo(archivoPc, overwrite = true)
+            val archivoConf = vigPc.verificarYMaterializarConflictoOffline(archivoPc, gLapOffline.nuevoSha256)
+            assertNotNull("PC debe detectar conflicto offline por linaje y resguardar su versión", archivoConf)
+            assertTrue(archivoConf!!.isFile)
+            assertTrue(archivoConf.name.contains("conflicto PC-Principal"))
+            assertEquals("El archivo principal conserva los 6 trazos de la laptop", 6, CodecXopp.leerArchivo(archivoPc).totalTrazos())
+            assertEquals("La copia de conflicto preserva intactos los 4 trazos de la PC", 4, CodecXopp.leerArchivo(archivoConf).totalTrazos())
+            assertNotEquals(gPcOnline.nuevoSha256, gLapOffline.nuevoSha256)
+
+            // 5. Validar que el .xopp con comentario XML `<!-- apuntes-parent:... -->` abre limpio en Xournal++ 1.3.8
+            val xournalExe = File("C:\\Program Files\\Xournal++\\bin\\xournalpp.exe")
+            if (xournalExe.isFile) {
+                val outPdf = File(tempFolder.root, "linaje_xournalpp.pdf")
+                val proc = ProcessBuilder(xournalExe.absolutePath, "-p", outPdf.absolutePath, archivoPc.absolutePath)
+                    .redirectErrorStream(true).start()
+                assertTrue(proc.waitFor(25, TimeUnit.SECONDS))
+                val out = proc.inputStream.bufferedReader().readText()
+                assertEquals("Xournal++ 1.3.8 rechazó .xopp con comentario apuntes-parent: $out", 0, proc.exitValue())
+                assertTrue(outPdf.isFile && outPdf.length() > 500L)
+            }
+        }
+    }
+
     private fun crearDocConTrazos(docId: String, titulo: String, cantidadTrazos: Int): Documento {
         val pag = Pagina.crear(TamanoHojaPreset.A4)
         for (i in 0 until cantidadTrazos) {

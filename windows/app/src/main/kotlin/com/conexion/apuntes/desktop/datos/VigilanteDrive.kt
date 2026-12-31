@@ -9,12 +9,17 @@ import com.conexion.apuntes.documento.GeneradorIds
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.nio.charset.StandardCharsets
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.ClosedWatchServiceException
@@ -128,6 +133,8 @@ class VigilanteDrive(
     private val tareasDebounce = ConcurrentHashMap<String, ScheduledFuture<*>>()
     private val escriturasPropias = ConcurrentHashMap<String, RegistroEscrituraPropia>()
     private val estadoArchivosObservados = ConcurrentHashMap<String, EstadoStatArchivo>()
+    private val respaldosPorRuta = ConcurrentHashMap<String, RespaldoEscrituraLocal>()
+    private val dirRespaldosSync: File = File(directorioStaging.parentFile ?: directorioStaging, NOMBRE_DIR_RESPALDOS_SYNC)
 
     private var watchService: WatchService? = null
     private var hiloVigilante: Thread? = null
@@ -137,6 +144,14 @@ class VigilanteDrive(
     private data class RegistroEscrituraPropia(
         val sha256: String,
         val expiraMs: Long,
+    )
+
+    private data class RespaldoEscrituraLocal(
+        val shaEscrito: String,
+        val titulo: String,
+        val archivoRespaldo: File,
+        val archivoBgPdfRespaldo: File?,
+        val escritoEnMs: Long,
     )
 
     private data class EstadoStatArchivo(
@@ -372,6 +387,10 @@ class VigilanteDrive(
             return
         }
 
+        // Detectar conflicto offline real cuando Google Drive pisa nuestra escritura local reciente
+        // con una versión remota que partió de un ancestro anterior (`apuntes-parent != shaEscrito`).
+        verificarYMaterializarConflictoOffline(archivo, sha)
+
         val nota = indexarArchivoEnBd(archivo, sha)
         onEvento(EventoDrive.ArchivoActualizado(archivo, sha, nota))
     }
@@ -421,6 +440,8 @@ class VigilanteDrive(
             if (esEcoEscrituraPropia(entry, sha)) {
                 return@forEach
             }
+
+            verificarYMaterializarConflictoOffline(entry, sha)
 
             val nota = indexarArchivoEnBd(entry, sha)
             if (nota != null) {
@@ -661,8 +682,9 @@ class VigilanteDrive(
                     destinoXopp = archivoConflicto,
                     archivoBgPdfOrigen = archivoBgPdfOrigen,
                 )
-                val shaConflicto = escribirDocumentoAtomicoViaStaging(documento, archivoConflicto)
+                val shaConflicto = escribirDocumentoAtomicoViaStaging(documento, archivoConflicto, parentSha256 = sha256Base)
                 registrarEscrituraPropia(archivoConflicto, shaConflicto)
+                guardarRespaldoEscrituraLocal(archivoConflicto, shaConflicto, documento.titulo, bgConflicto)
                 indexarArchivoEnBd(archivoConflicto, shaConflicto)
 
                 ResultadoGuardadoDrive.GuardadoComoConflicto(
@@ -681,8 +703,9 @@ class VigilanteDrive(
                     destinoXopp = destinoXopp,
                     archivoBgPdfOrigen = archivoBgPdfOrigen,
                 )
-                val nuevoSha = escribirDocumentoAtomicoViaStaging(documento, destinoXopp)
+                val nuevoSha = escribirDocumentoAtomicoViaStaging(documento, destinoXopp, parentSha256 = sha256Base)
                 registrarEscrituraPropia(destinoXopp, nuevoSha)
+                guardarRespaldoEscrituraLocal(destinoXopp, nuevoSha, documento.titulo, bgFinal)
                 indexarArchivoEnBd(destinoXopp, nuevoSha)
 
                 ResultadoGuardadoDrive.GuardadoLimpio(
@@ -731,13 +754,130 @@ class VigilanteDrive(
     }
 
     @Throws(IOException::class)
-    private fun escribirDocumentoAtomicoViaStaging(documento: Documento, destinoXopp: File): String =
+    private fun escribirDocumentoAtomicoViaStaging(
+        documento: Documento,
+        destinoXopp: File,
+        parentSha256: String? = null,
+    ): String =
         escribirBytesAtomicoViaStaging(documento.docId, destinoXopp) { fos ->
-            BufferedOutputStream(fos, 32 * 1024).use { bos ->
-                CodecXopp.escribir(documento, bos)
-                bos.flush()
+            if (parentSha256.isNullOrBlank()) {
+                BufferedOutputStream(fos, 32 * 1024).use { bos ->
+                    CodecXopp.escribir(documento, bos)
+                    bos.flush()
+                }
+            } else {
+                // Inyectar comentario XML estándar `<!-- apuntes-parent:<sha256> -->` (100 % válido en
+                // XML 1.0 y Xournal++ 1.3.8) para detectar conflictos offline reales tras reconexión Drive.
+                val gzOriginal = ByteArrayOutputStream(32 * 1024).use { baos ->
+                    CodecXopp.escribir(documento, baos)
+                    baos.toByteArray()
+                }
+                val xmlTexto = GZIPInputStream(ByteArrayInputStream(gzOriginal)).use { gzi ->
+                    gzi.readBytes().toString(StandardCharsets.UTF_8)
+                }
+                val comentario = "<!-- $PREFIJO_COMENTARIO_PARENT$parentSha256 -->\n"
+                val xmlConLinaje = insertarComentarioParentEnXml(xmlTexto, comentario)
+                GZIPOutputStream(BufferedOutputStream(fos, 32 * 1024)).use { gzo ->
+                    gzo.write(xmlConLinaje.toByteArray(StandardCharsets.UTF_8))
+                    gzo.flush()
+                }
             }
         }
+
+    private fun guardarRespaldoEscrituraLocal(
+        destinoXopp: File,
+        shaEscrito: String,
+        titulo: String,
+        archivoBgPdf: File?,
+    ) {
+        try {
+            dirRespaldosSync.mkdirs()
+            val clave = rutaNormalizada(destinoXopp)
+            val nombreSeguro = sha256Texto(clave).take(24)
+            val archRespaldo = File(dirRespaldosSync, "$nombreSeguro.xopp")
+            val tmp = File(dirRespaldosSync, "$nombreSeguro.xopp.tmp")
+            destinoXopp.copyTo(tmp, overwrite = true)
+            if (archRespaldo.exists()) archRespaldo.delete()
+            if (!tmp.renameTo(archRespaldo)) {
+                tmp.copyTo(archRespaldo, overwrite = true)
+                tmp.delete()
+            }
+            val bgResp = if (archivoBgPdf != null && archivoBgPdf.isFile && archivoBgPdf.length() > 0L) {
+                val destBg = File(dirRespaldosSync, "$nombreSeguro.xopp.bg.pdf")
+                if (!destBg.isFile || destBg.length() != archivoBgPdf.length()) {
+                    archivoBgPdf.copyTo(destBg, overwrite = true)
+                }
+                destBg
+            } else {
+                null
+            }
+            respaldosPorRuta[clave] = RespaldoEscrituraLocal(
+                shaEscrito = shaEscrito,
+                titulo = titulo,
+                archivoRespaldo = archRespaldo,
+                archivoBgPdfRespaldo = bgResp,
+                escritoEnMs = System.currentTimeMillis(),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Comprueba si [archivo] recibido desde Google Drive pisó una escritura local propia sin
+     * descender de ella (típico cuando un segundo PC editó sin internet y al reconectar Drive
+     * sobrescribió por fecha más reciente). En ese caso materializa automáticamente el respaldo
+     * local como `<Título> (conflicto <Equipo> YYYY-MM-DD HH-mm).xopp` para 0 pérdida de datos.
+     */
+    fun verificarYMaterializarConflictoOffline(archivo: File, shaRemoto: String): File? {
+        if (!archivo.isFile || !archivo.name.endsWith(".xopp", ignoreCase = true)) return null
+        val clave = rutaNormalizada(archivo)
+        val respaldo = respaldosPorRuta[clave] ?: return null
+        if (respaldo.shaEscrito.equals(shaRemoto, ignoreCase = true)) return null
+
+        val parentRemoto = leerParentShaDeXopp(archivo)
+        // Si el archivo remoto declara explícitamente un ancestro diferente de nuestra última escritura,
+        // es una rama offline paralela -> preservar nuestra versión local como copia de conflicto.
+        if (parentRemoto != null &&
+            !parentRemoto.equals(respaldo.shaEscrito, ignoreCase = true) &&
+            respaldo.archivoRespaldo.isFile
+        ) {
+            respaldosPorRuta.remove(clave)
+            return try {
+                val archivoConflicto = construirArchivoConflicto(
+                    archivoOriginal = archivo,
+                    tituloDocumento = respaldo.titulo,
+                    nombreEquipo = nombreEquipo,
+                )
+                val shaConf = escribirBytesAtomicoViaStaging("conf_offline_${System.nanoTime()}", archivoConflicto) { fos ->
+                    FileInputStream(respaldo.archivoRespaldo).use { it.copyTo(fos, 64 * 1024) }
+                }
+                val bgResp = respaldo.archivoBgPdfRespaldo
+                if (bgResp != null && bgResp.isFile && bgResp.length() > 0L) {
+                    val destBg = File(
+                        archivoConflicto.parentFile ?: File("."),
+                        "${archivoConflicto.name}.${CodecXopp.FILENAME_PDF_ATTACH}",
+                    )
+                    escribirBytesAtomicoViaStaging("conf_offline_bg_${System.nanoTime()}", destBg) { fos ->
+                        FileInputStream(bgResp).use { it.copyTo(fos, 64 * 1024) }
+                    }
+                }
+                registrarEscrituraPropia(archivoConflicto, shaConf)
+                val notaConf = indexarArchivoEnBd(archivoConflicto, shaConf)?.let { n ->
+                    val marcada = n.copy(estadoSync = "conflicto")
+                    baseDatos?.upsertNota(marcada)
+                    marcada
+                }
+                onEvento(EventoDrive.ArchivoActualizado(archivoConflicto, shaConf, notaConf))
+                archivoConflicto
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        // Edición secuencial normal (el remoto partió de nuestra versión o vino de Xournal++/Android sin linaje)
+        respaldosPorRuta.remove(clave)
+        return null
+    }
 
     @Throws(IOException::class)
     private fun copiarSidecarPdfSiAplica(
@@ -818,6 +958,39 @@ class VigilanteDrive(
     companion object {
         const val DEBOUNCE_DEFECTO_MS = 1_500L
         const val NOMBRE_DIR_STAGING = "staging"
+        const val NOMBRE_DIR_RESPALDOS_SYNC = "respaldos_sync"
+        private const val PREFIJO_COMENTARIO_PARENT = "apuntes-parent:"
+        private val REGEX_COMENTARIO_PARENT = Regex("<!--\\s*apuntes-parent:([0-9a-fA-F]{64})\\s*-->")
+
+        internal fun insertarComentarioParentEnXml(xml: String, comentarioConSalto: String): String {
+            val finDecl = xml.indexOf("?>")
+            return if (finDecl >= 0) {
+                val pos = if (finDecl + 2 < xml.length && xml[finDecl + 2] == '\n') finDecl + 3 else finDecl + 2
+                xml.substring(0, pos) + comentarioConSalto + xml.substring(pos)
+            } else {
+                comentarioConSalto + xml
+            }
+        }
+
+        /** Lee el SHA-256 ancestro incrustado en el prólogo XML de un `.xopp`, o `null` si no existe. */
+        fun leerParentShaDeXopp(archivo: File): String? {
+            if (!archivo.isFile || archivo.length() <= 0L) return null
+            return try {
+                val cabecera = GZIPInputStream(FileInputStream(archivo)).use { gzi ->
+                    val buf = ByteArray(512)
+                    val leidos = gzi.read(buf)
+                    if (leidos <= 0) "" else String(buf, 0, leidos, StandardCharsets.UTF_8)
+                }
+                REGEX_COMENTARIO_PARENT.find(cabecera)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun sha256Texto(texto: String): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            return md.digest(texto.toByteArray(StandardCharsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        }
 
         private val FORMATO_CONFLICTO: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm", Locale.ROOT)

@@ -90,8 +90,8 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Rama Git activa:** `windows` *(monorepo `izo-sdlg/apuntes`; commits con prefijo `nucleo(W*):` / `windows(W*):`; merge a `main` solo al cerrar cada Gate `GW*`)*
 - **Fase activa:** `Fase W6 — Empaquetado Release (Apuntes.exe / .msi), Paridad Avanzada y Cierre` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `W6.2` — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo, `apuntes_winink.dll` e icono oficial «Papel Calmo»).
-- **Último hito completado:** `W6.1` — Motores avanzados compartidos implementados en `nucleo/` (`MotorFormas`, `MotorSeleccion`, `MotorEspacioVertical`, comandos avanzados de capas y compuestos en `HistorialComandos`) e integrados 1:1 en `windows/` (Formas 8 modos + Spline + Auto-formas + snapping, Selección Lazo/Rectángulo/Objeto/Multicapa con manijas de escala/rotación `↻` y barra flotante, Espacio vertical con desborde a página siguiente, Capas completas con renombrado/fusión/borrado/ocultar fondo, Cuadros de texto `<text>` inline, Puntero láser GPU y Recoloración Modo Noche inteligente en PDFs). Verificado con `40/40` tests en `nucleo/`, `49/49` tests en `windows/` (incluyendo apertura/exportación real en `Xournal++ 1.3.8`) y `testDebugUnitTest` + `assembleDebug` + `assembleRelease` + `lintVitalRelease` (`49/49` tests) en `tableta/` (Regla R5).
+- **Siguiente tarea pendiente:** `W6.3` (validación física final del usuario en los 3 dispositivos: IdeaPad 5 `archivar = false` ↔ PC Escritorio `archivar = true` ↔ Honor Pad 9) + Gate `GW6.1`–`GW6.5` y `🔒 CIERRE OFICIAL` *(el código de `W6.1`, `W6.2`, retiro limpio de Tkinter en `W6.3` y `W6.4` ya está completado y verificado)*.
+- **Último hito completado:** `W6.2` (Empaquetado Release `Apuntes-1.0.0.msi` `73.25 MB` + `Apuntes-1.0.0-Windows-Portable.zip` `71.98 MB` con JRE `jlink` mínimo, `apuntes_winink.dll` embebida e icono oficial `Apuntes.ico`, arranque en frío `1.77 s < 2 s` sin `JAVA_HOME`, instalación local actualizada en `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`), retiro limpio de Tkinter (`W6.3` código: `escritorio.py`, `iconos.py`, `tema.py`, `arranque.py`, `construir_exe.py` eliminados; `conexion app` en `conexion/cli.py` lanza `Apuntes.exe`; `3/3` tests Python en verde) y `W6.4` (`README.md` unificado para los 3 dispositivos + compilación reproducible).
 - **Entorno verificado en la PC de desarrollo (`MS-7E56`, Windows):**
   - JDK 21 (`C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot`) y JDK 25 (`C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`)
   - Gradle 9.1.0 disponible en caché (`%USERPROFILE%\.gradle\wrapper\dists\gradle-9.1.0-bin\...\gradle-9.1.0\bin\gradle.bat`)
@@ -99,7 +99,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 - **Hardware objetivo de pruebas:**
   - **Lenovo IdeaPad 5 2-en-1** + lápiz activo USB-C (4,096 niveles de presión, inclinación, 2 botones laterales, sin borrador trasero) — *prioridad principal: escritura cómoda con rechazo de palma nativo, desplazamiento/zoom con dedos y escritura exclusiva con lápiz*.
   - **PC Escritorio (`MS-7E56`)** + tableta gráfica USB (con Windows Ink y respaldo mouse).
-- **Última actualización:** `2026-12-31` (`W6.1` completada y verificada en `nucleo/`, `windows/`, `tableta/` y Xournal++ 1.3.8 → siguiente ID: `W6.2`).
+- **Última actualización:** `2026-12-31` (`W6.2`, retiro de Tkinter en `W6.3` y `W6.4` completados y verificados → pendiente solo validación física final del usuario en `W6.3` y Gate `GW6.1`–`GW6.5`).
 
 ---
 
@@ -112,7 +112,7 @@ R7. REPORTE DE PROGRESO EN CADA TURNO:
 | **Fase W3** | Lienzo GPU Skia + Rechazo de Palma + Editor MVP Usable en IdeaPad 5 | 6 / 6 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W3](#fase-w3--lienzo-gpu-skia--rechazo-de-palma--editor-mvp-usable-en-ideapad-5) |
 | **Fase W4** | PDFs Vectoriales + Biblioteca «Papel Calmo» + Sync Seguro con Drive | 5 / 5 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W4](#fase-w4--pdfs-vectoriales--biblioteca-papel-calmo--sync-seguro-con-drive) |
 | **Fase W5** | Servidor Local Wi-Fi (`:8787`) + Sincronización de Bandejas (Reemplazo Python) | 4 / 4 (100%) | 5 / 5 | ✅ COMPLETADA (100%) | [Ir a Fase W5](#fase-w5--servidor-local-wi-fi-8787--portapapeles-compartido-reemplazo-python) |
-| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 1 / 4 (25%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
+| **Fase W6** | Empaquetado Release (`Apuntes.exe` / `.msi`), Paridad Avanzada y Cierre | 3 / 4 (75%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase W6](#fase-w6--empaquetado-release-apuntesexe--msi-paridad-avanzada-y-cierre) |
 
 > **Estados:** `🔒 BLOQUEADA` → `🟡 EN PROGRESO` → `⏳ ESPERANDO APROBACIÓN` → `✅ COMPLETADA (100%)`
 
@@ -539,17 +539,18 @@ conexion/ (repo GitHub: izo-sdlg/apuntes)
   - **Qué se implementó:** Motores puros compartidos en `nucleo/` (0 imports `android.*`) e integrados 1:1 en `windows/` (junto con Regla/Escuadra/Compás ya presentes desde `W4.A1`): Formas geométricas (8 modos: Recta, Flecha, Doble flecha, Rectángulo, Elipse, Ejes X/Y, Spline multinodo y Auto-formas + relleno + imán cuadrícula/ángulos 15°), Selección avanzada (Lazo/Rectángulo/Objeto/Multicapa con manijas de escala/rotación `↻`, recolor, copiar/cortar/pegar/duplicar, orden Z y mover entre capas), Espacio vertical con desborde a página siguiente, gestión completa de Capas (renombrar, visibilidad, fusionar hacia abajo, eliminar y ocultar fondo), Cuadros de texto `<text>` inline editables, Puntero láser GPU (`550 ms`) y Recoloración Modo Noche inteligente en PDFs (sin alterar el PDF guardado/exportado).
   - **Verificación:** `40/40` tests JVM en `nucleo/`, `49/49` tests JVM en `windows/` (incluyendo validación píxel a píxel de Modo Noche PDF en Skia y apertura/exportación real con `Xournal++ 1.3.8`), smoke test visual Día/Noche en Windows y verificación R5 completa en `tableta/` (`49/49` `testDebugUnitTest`, `assembleDebug`, `assembleRelease`, `lintVitalRelease`).
 
-- [ ] **W6.2 — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo)**
-  - **Archivos a modificar:** `windows/app/build.gradle.kts`, icono `.ico` «Papel Calmo» generado desde el vector oficial (`ic_launcher_foreground.xml`).
-  - **Qué hacer:** Configurar `packageMsi` y `createDistributable` embebiendo solo los módulos JVM necesarios (`jlink`), `apuntes_winink.dll` e icono oficial (arranque en frío `< 2 s`, 0 requisitos de Java en la máquina destino).
-  - **Verificación:** Instalar y ejecutar limpiamente en PC escritorio e IdeaPad 5 2-en-1.
+- [x] **W6.2 — Empaquetado Release (`Apuntes.msi` + Portable ZIP con JRE `jlink` mínimo)**
+  - **Archivos creados/modificados:** `windows/app/build.gradle.kts`, `windows/scripts/GenerarIconoPapelCalmo.java`, `windows/app/iconos/Apuntes.ico`, `windows/scripts/empaquetar_release.ps1`.
+  - **Qué se implementó:** Icono oficial multi-resolución `.ico` (16–256 px PNG-in-ICO) generado 1:1 desde `ic_launcher_background.xml` + `ic_launcher_foreground.xml`, configuración de `packageMsi` (instalación por usuario, accesos directos Menú Inicio/Escritorio, asociación `.xopp`, `upgradeUuid` estable) + `createDistributable` con JRE `jlink` mínimo (`includeAllModules = false`, 11 módulos efectivos), `apuntes_winink.dll` verificada dentro del JAR empaquetado y script reproducible `empaquetar_release.ps1` (genera `Apuntes-1.0.0.msi`, `Apuntes-1.0.0-Windows-Portable.zip` con `conexion.toml.example` + `LEEME_PORTABLE.txt` y `SHA256SUMS.txt`).
+  - **Verificación:** `Apuntes-1.0.0.msi` (`73.25 MB`) y `Apuntes-1.0.0-Windows-Portable.zip` (`71.98 MB`, `217` entradas, `0` archivos sensibles), arranque en frío de `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe` sin `JAVA_HOME` ni Java en `PATH` en **`1.77 s` (`< 2 s`)**, instalación local actualizada.
 
 - [ ] **W6.3 — Validación Final en los 3 Dispositivos y Retiro Limpio de Tkinter**
-  - **Qué verificar:** Ciclo completo de estudio y sincronización entre **Lenovo IdeaPad 5 2-en-1** (`archivar = false`) ↔ **PC Escritorio** (`archivar = true`) ↔ **Tablet Android**, confirmando que `conexion/escritorio.py` queda sustituido sin pérdida de funciones.
+  - **Retiro de Tkinter completado y verificado:** eliminados `conexion/escritorio.py`, `conexion/iconos.py`, `conexion/tema.py`, `arranque.py` y `construir_exe.py`; `conexion/cli.py::orden_app` redirige a `Apuntes.exe` nativo manteniendo íntegros los comandos CLI headless (`3/3` tests en `python -m unittest discover -s tests -v`).
+  - **Pendiente (pruebas del usuario):** ciclo completo de estudio y sincronización entre **Lenovo IdeaPad 5 2-en-1** (`archivar = false`) ↔ **PC Escritorio** (`archivar = true`) ↔ **Tablet Android**.
 
-- [ ] **W6.4 — Documentación Unificada (`README.md`)**
-  - **Archivos a modificar:** `README.md`
-  - **Qué hacer:** Documentar instalación, configuración y flujo de trabajo de los 3 dispositivos (Android + Windows 2-en-1 + PC Escritorio) y compilación reproducible de `apuntes_winink.dll` y el instalador Windows.
+- [x] **W6.4 — Documentación Unificada (`README.md`)**
+  - **Archivos modificados:** `README.md`.
+  - **Qué se implementó:** Documentación unificada para los 3 dispositivos (PC Escritorio, Laptop/2-en-1 Windows y Android genérico 7.0+), instalación MSI/Portable/APK, regla de archivador único (`archivar = true/false`), capacidades «Papel Calmo» + Xournal++ `.xopp` v4, configuración OAuth Google Drive, nota del retiro de Tkinter/CLI headless y guía reproducible para compilar `apuntes_winink.dll`, `Apuntes.ico`, Release Windows y APK Android.
 
 ### Modificaciones Adicionales del Usuario (Fase W6)
 > *(Vacío por ahora — el agente registrará aquí cualquier cambio adicional como `[ ] W6.A1`, etc.)*

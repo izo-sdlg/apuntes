@@ -4,12 +4,15 @@ import com.conexion.apuntes.datos.EstadoSync
 import com.conexion.apuntes.datos.NotaRemotaPc
 import com.conexion.apuntes.datos.OrigenNotaRemota
 import com.conexion.apuntes.datos.RegistroCuaderno
+import com.conexion.apuntes.datos.RepositorioApuntes
 import com.conexion.apuntes.ui.biblioteca.BibliotecaViewModel
 import com.conexion.apuntes.ui.biblioteca.TipoEstadoCuaderno
 import com.sun.net.httpserver.HttpServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -459,6 +462,87 @@ class SincronizacionLotesYDriveTest {
         assertEquals(0, filtradasArqui.size)
         assertEquals("aña", BibliotecaViewModel.limpiarPrefijoFechaArchivo("2026-12-30_aña"))
         assertEquals("calculo 2", BibliotecaViewModel.limpiarPrefijoFechaArchivo("2026-12-30_calculo 2"))
+    }
+
+    @Test
+    fun sincronizacionBidireccionalDriveATabletDetectaVersionMasRecienteSinPisarCambiosLocales() {
+        val tViejo = RepositorioApuntes.parsearIsoUtcMs("2026-12-31T19:50:00Z")
+        val tNuevo = RepositorioApuntes.parsearIsoUtcMs("2026-12-31T20:04:15.250Z")
+        assertTrue("Timestamp nuevo debe ser mayor que el viejo", tNuevo > tViejo + 60_000L)
+
+        val regLocal = RegistroCuaderno(
+            docId = "doc_prueba_sync",
+            titulo = "prueba sync",
+            materiaCorta = "arq",
+            materiaNombre = "Arquitectura",
+            fechaIso = "2026-12-31",
+            paginas = 1,
+            formato = ".xopp + PDF",
+            tienePdfFondo = false,
+            modificadoMs = tViejo,
+            hashLocal = "sha_local_v1",
+            estadoSync = EstadoSync.SINCRONIZADO,
+            driveXoppId = "id_buzon_viejo",
+        )
+        val notaDriveNueva = NotaRemotaPc(
+            idPc = 0,
+            hostPc = "Google Drive",
+            ruta = "Apuntes/Clases/Arquitectura/2026-12/2026-12-31_prueba sync.xopp",
+            titulo = "2026-12-31_prueba sync",
+            materia = "Arquitectura",
+            fecha = "2026-12-31T20:04:15.250Z",
+            tipo = "xopp",
+            kb = 42,
+            huella = "md5_pc_v2",
+            etiquetas = emptyList(),
+            extracto = "",
+            origen = OrigenNotaRemota.GOOGLE_DRIVE,
+            driveFileId = "id_clases_nuevo",
+        )
+
+        val pareja = RepositorioApuntes.buscarParejaDriveParaLocal(regLocal, listOf(notaDriveNueva))
+        assertNotNull("Debe emparejar por materia+título ignorando prefijo YYYY-MM-DD_", pareja)
+        assertEquals("id_clases_nuevo", pareja!!.driveFileId)
+
+        // Drive más reciente con MD5 distinto y sin cambios pendientes en tablet -> debe actualizar
+        assertTrue(
+            RepositorioApuntes.debeActualizarLocalDesdeDrive(
+                reg = regLocal,
+                md5Local = "md5_tablet_v1",
+                notaDrive = pareja,
+                tienePendienteDrive = false,
+                tieneJournalPendiente = false,
+            ),
+        )
+        // Mismo MD5 -> no re-descargar
+        assertFalse(
+            RepositorioApuntes.debeActualizarLocalDesdeDrive(
+                reg = regLocal,
+                md5Local = "md5_pc_v2",
+                notaDrive = pareja,
+                tienePendienteDrive = false,
+                tieneJournalPendiente = false,
+            ),
+        )
+        // Si hay cambios locales en cola Drive o journal.bin -> jamás pisar
+        assertFalse(
+            RepositorioApuntes.debeActualizarLocalDesdeDrive(
+                reg = regLocal,
+                md5Local = "md5_tablet_v1",
+                notaDrive = pareja,
+                tienePendienteDrive = true,
+                tieneJournalPendiente = false,
+            ),
+        )
+        assertFalse(
+            RepositorioApuntes.debeActualizarLocalDesdeDrive(
+                reg = regLocal,
+                md5Local = "md5_tablet_v1",
+                notaDrive = pareja,
+                tienePendienteDrive = false,
+                tieneJournalPendiente = true,
+            ),
+        )
     }
 
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {

@@ -259,6 +259,7 @@ class MotorLienzoTest {
         assertEquals((14.0 * ConstantesXopp.PT_POR_CM).toFloat(), m3.heightPt, 0.05f)
 
         // Encuadre inicial en Honor Pad 9 horizontal (2560 × 1600 @ 249 dpi -> 3.46 px/pt)
+        // Respeta el límite mínimo de zoom 120% (1.20x) unificado con Windows.
         val layoutA4 = LayoutDocumento.calcular(listOf(Pagina.crear(TamanoHojaPreset.A4)))
         val camInicial = EstadoCamaraLienzo.calcularEncuadreInicial(
             layout = layoutA4,
@@ -269,9 +270,10 @@ class MotorLienzoTest {
             margenInferiorPx = 32f,
             margenHorizontalPx = 36f,
         )
-        assertEquals(1.0f, camInicial.zoom, 0.01f)
+        assertEquals(1.20f, EstadoCamaraLienzo.ZOOM_MIN, 0.0001f)
+        assertEquals(EstadoCamaraLienzo.ZOOM_MIN, camInicial.zoom, 0.01f)
 
-        // Encuadre inicial de A1 cabe en ancho y permite bajar hasta 0.15x para ver todo el póster
+        // Encuadre inicial de A1 también respeta el piso mínimo 1.20x unificado con PC
         val layoutA1 = LayoutDocumento.calcular(listOf(Pagina.crear(TamanoHojaPreset.A1)))
         val camA1 = EstadoCamaraLienzo.calcularEncuadreInicial(
             layout = layoutA1,
@@ -282,7 +284,7 @@ class MotorLienzoTest {
             margenInferiorPx = 32f,
             margenHorizontalPx = 36f,
         )
-        assertTrue("A1 debe abrir ajustado al ancho (< 0.5x), fue ${camA1.zoom}", camA1.zoom in 0.35f..0.50f)
+        assertEquals(EstadoCamaraLienzo.ZOOM_MIN, camA1.zoom, 0.01f)
 
         // Zoom con pellizco anclado al foco mantiene invariante el punto del documento bajo los dedos
         val focoX = 1280f
@@ -341,7 +343,7 @@ class MotorLienzoTest {
             margenHorizontalPx = margenHor,
         )
 
-        // 2. Rotar a Vertical (1600 × 2560): debe re-encuadrar al ancho vertical sin recortar bordes
+        // 2. Rotar a Vertical (1600 × 2560): respeta el límite mínimo unificado 1.20x y mantiene scroll acotado
         val camVert = EstadoCamaraLienzo.reajustarTrasCambioViewport(
             camaraActual = camHoriz,
             layout = layoutA4,
@@ -353,15 +355,8 @@ class MotorLienzoTest {
             margenInferiorPx = margenInf,
             margenHorizontalPx = margenHor,
         )
-        val anchoHojaVertPx = layoutA4.anchoMaximoPt * camVert.pxPorPt
-        assertTrue(
-            "La hoja en vertical ($anchoHojaVertPx px) debe caber dentro del ancho útil (<= ${1600 - 2 * margenHor})",
-            anchoHojaVertPx <= 1600f - margenHor * 2f + 1f,
-        )
-        val (leftPx, _) = camVert.docPtAPantalla(0f, 0f)
-        val (rightPx, _) = camVert.docPtAPantalla(layoutA4.anchoMaximoPt, 0f)
-        assertTrue("Margen izquierdo simétrico >= $margenHor (fue $leftPx)", leftPx >= margenHor - 1f)
-        assertTrue("Margen derecho sin recorte <= ${1600 - margenHor} (fue $rightPx)", rightPx <= 1600f - margenHor + 1f)
+        assertEquals(EstadoCamaraLienzo.ZOOM_MIN, camVert.zoom, 0.001f)
+        assertTrue(camVert.zoom >= 1.20f)
 
         // 3. Si el usuario tenía zoom profundo manual (3.5x), rotar conserva ese zoom centrado
         val camZoomManual = EstadoCamaraLienzo.aplicarZoomEnFoco(

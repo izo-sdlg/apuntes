@@ -204,8 +204,21 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                 if (notasDrive != null) {
+                    val actualizados = repositorio.sincronizarActualizacionesDesdeDrive(notasDrive)
+                    if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                     cacheNotasDrive = notasDrive
                     publicarEstadoLocalConCaches()
+                    if (actualizados > 0) {
+                        _ui.update {
+                            it.copy(
+                                mensajeEstado = if (actualizados == 1) {
+                                    "1 cuaderno actualizado desde Drive."
+                                } else {
+                                    "$actualizados cuadernos actualizados desde Drive."
+                                },
+                            )
+                        }
+                    }
                     lanzarDescargaPreviewsDrive(notasDrive)
                 }
 

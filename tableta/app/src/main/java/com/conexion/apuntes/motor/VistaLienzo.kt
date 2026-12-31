@@ -176,7 +176,7 @@ data class EstadoCamaraLienzo(
     }
 
     companion object {
-        const val ZOOM_MIN = 0.15f
+        const val ZOOM_MIN = 1.20f
         const val ZOOM_MAX = 10.0f
 
         /**

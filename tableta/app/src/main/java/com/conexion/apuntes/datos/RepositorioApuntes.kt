@@ -929,6 +929,126 @@ class RepositorioApuntes(private val context: Context) {
         }
     }
 
+    /**
+     * Sincronización bidireccional PC/Drive → Tablet:
+     * Para cada cuaderno local ya existente en SQLite que NO tenga cambios locales sin subir
+     * (cola Drive vacía y sin `journal.bin` pendiente), comprueba si `Apuntes/Clases/` en Drive
+     * tiene una versión `.xopp` más reciente y con MD5 distinto; si es así, la descarga de forma
+     * atómica, regenera su miniatura y actualiza SQLite para reflejar al instante los cambios de PC.
+     */
+    fun sincronizarActualizacionesDesdeDrive(notasDrive: List<NotaRemotaPc>): Int {
+        if (notasDrive.isEmpty()) return 0
+        val locales = bd.listarTodos()
+        if (locales.isEmpty()) return 0
+
+        var actualizados = 0
+        for (reg in locales) {
+            val pareja = buscarParejaDriveParaLocal(reg, notasDrive) ?: continue
+            val pendientes = Envio.destinosPendientesDeDoc(app, reg.docId)
+            val tienePendienteDrive = Envio.DRIVE in pendientes
+            val tieneJournal = journal.existeJournal(reg.docId)
+            val rutas = journal.rutas(reg.docId)
+            val md5Local = md5Archivo(rutas.archivoXopp)
+
+            if (!debeActualizarLocalDesdeDrive(reg, md5Local, pareja, tienePendienteDrive, tieneJournal)) {
+                continue
+            }
+
+            val tempXopp = File(carpetaCacheRemoto, "sync_drv_${reg.docId.take(16)}.xopp.part")
+            val tempBg = File(carpetaCacheRemoto, "sync_drv_bg_${reg.docId.take(16)}.pdf.part")
+            try {
+                Drive.descargarArchivo(app, pareja.driveFileId, tempXopp)
+                if (!tempXopp.isFile || tempXopp.length() == 0L) continue
+
+                // Validar integridad completa antes de reemplazar el archivo local
+                val doc = CodecXopp.leerArchivo(
+                    archivo = tempXopp,
+                    docId = reg.docId,
+                    tituloPorDefecto = reg.titulo,
+                    materiaCorta = reg.materiaCorta,
+                )
+
+                var bgPdfFinal: File? = rutas.archivoBgPdf.takeIf { it.isFile && it.length() > 0L }
+                if (pareja.driveBgPdfFileId.isNotBlank() &&
+                    (bgPdfFinal == null || pareja.driveBgPdfFileId != reg.driveBgId)
+                ) {
+                    try {
+                        Drive.descargarArchivo(app, pareja.driveBgPdfFileId, tempBg)
+                        if (tempBg.isFile && tempBg.length() > 0L) {
+                            rutas.asegurarDirectorio()
+                            if (rutas.archivoBgPdf.exists()) rutas.archivoBgPdf.delete()
+                            if (!tempBg.renameTo(rutas.archivoBgPdf)) {
+                                tempBg.copyTo(rutas.archivoBgPdf, overwrite = true)
+                                tempBg.delete()
+                            }
+                            bgPdfFinal = rutas.archivoBgPdf
+                        }
+                    } catch (_: Throwable) {
+                        tempBg.delete()
+                    }
+                }
+
+                // Reemplazo atómico del .xopp local
+                rutas.asegurarDirectorio()
+                if (rutas.archivoXopp.exists()) rutas.archivoXopp.delete()
+                if (!tempXopp.renameTo(rutas.archivoXopp)) {
+                    tempXopp.copyTo(rutas.archivoXopp, overwrite = true)
+                    tempXopp.delete()
+                }
+                journal.limpiarJournal(reg.docId)
+
+                // Regenerar miniatura real PNG para la Biblioteca
+                val previewBytes = doc.previewPng
+                    ?: RenderizadorPreview.renderizarDocumentoPng(doc, rutas.archivoXopp, bgPdfFinal)
+                val rutaPreviewNueva = if (previewBytes != null && previewBytes.isNotEmpty()) {
+                    journal.guardarPreviewPng(reg.docId, previewBytes).absolutePath
+                } else {
+                    reg.rutaPreview
+                }
+
+                val remotoMs = parsearIsoUtcMs(pareja.fecha).takeIf { it > 0L } ?: System.currentTimeMillis()
+                val tienePdf = doc.paginas.any { it.fondo is FondoPagina.Pdf } || bgPdfFinal != null
+                val estilo = (doc.paginas.firstOrNull()?.fondo as? FondoPagina.Solido)?.estilo?.valorXopp
+                    ?: if (tienePdf) "pdf" else reg.estiloPapel
+                val actualizado = reg.copy(
+                    paginas = doc.cantidadPaginas.coerceAtLeast(1),
+                    tienePdfFondo = tienePdf,
+                    formato = if (tienePdf) "PDF + .xopp" else ".xopp + PDF",
+                    modificadoMs = remotoMs,
+                    hashLocal = sha256Archivo(rutas.archivoXopp),
+                    driveXoppId = pareja.driveFileId,
+                    drivePdfId = pareja.drivePdfFileId.ifBlank { reg.drivePdfId },
+                    driveBgId = pareja.driveBgPdfFileId.ifBlank { reg.driveBgId },
+                    estadoSync = EstadoSync.SINCRONIZADO,
+                    rutaPreview = rutaPreviewNueva,
+                    estiloPapel = estilo,
+                    paginaActual = reg.paginaActual.coerceIn(1, doc.cantidadPaginas.coerceAtLeast(1)),
+                )
+                bd.guardar(actualizado)
+                actualizados++
+                try {
+                    android.util.Log.i(
+                        "ApuntesDrive",
+                        "Actualizado cuaderno local '${reg.titulo}' desde Drive (${pareja.fecha})",
+                    )
+                } catch (_: Throwable) {
+                }
+            } catch (e: Throwable) {
+                try {
+                    android.util.Log.w(
+                        "ApuntesDrive",
+                        "No se pudo actualizar '${reg.titulo}' desde Drive: ${e.message}",
+                    )
+                } catch (_: Throwable) {
+                }
+            } finally {
+                tempXopp.delete()
+                tempBg.delete()
+            }
+        }
+        return actualizados
+    }
+
     /** Devuelve la ruta de miniatura cacheada localmente para una nota de Drive, o `""` si aún no existe. */
     fun rutaPreviewDriveCacheada(nota: NotaRemotaPc): String {
         if (nota.origen != OrigenNotaRemota.GOOGLE_DRIVE || nota.driveFileId.isBlank()) return ""
@@ -1359,6 +1479,122 @@ class RepositorioApuntes(private val context: Context) {
                 }
             }
             return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        fun md5Archivo(archivo: File): String {
+            if (!archivo.isFile) return ""
+            val md = MessageDigest.getInstance("MD5")
+            FileInputStream(archivo).use { fis ->
+                val buf = ByteArray(32 * 1024)
+                var n: Int
+                while (fis.read(buf).also { n = it } > 0) {
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** Parsea un timestamp ISO-8601 UTC de Google Drive (p. ej. `2026-12-31T20:04:15.123Z`) a milisegundos epoch. */
+        fun parsearIsoUtcMs(iso: String): Long {
+            val limpio = iso.trim()
+            if (limpio.isEmpty()) return 0L
+            // Quitar fracción de segundos variable y sufijo Z / offset para compatibilidad desde API 24
+            val regex = Regex("^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{2}:?\\d{2})?$")
+            val m = regex.matchEntire(limpio) ?: return 0L
+            val base = m.groupValues[1]
+            val frac = m.groupValues[2]
+            val zona = m.groupValues[3]
+            val msFrac = if (frac.isNotEmpty()) {
+                frac.padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+            } else {
+                0L
+            }
+            return try {
+                val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val epochBase = sdf.parse(base)?.time ?: return 0L
+                val offsetMs = if (zona.isNotEmpty() && zona != "Z") {
+                    val signo = if (zona.startsWith("-")) -1 else 1
+                    val dig = zona.substring(1).replace(":", "")
+                    val hh = dig.take(2).toLongOrNull() ?: 0L
+                    val mm = dig.drop(2).take(2).toLongOrNull() ?: 0L
+                    signo * (hh * 3_600_000L + mm * 60_000L)
+                } else {
+                    0L
+                }
+                epochBase - offsetMs + msFrac
+            } catch (_: Throwable) {
+                0L
+            }
+        }
+
+        private fun quitarPrefijoFechaTitulo(titulo: String): String {
+            val limpio = titulo.trim().replace(Regex("^\\d{4}-\\d{2}-\\d{2}[ _-]+"), "").trim()
+            return limpio.ifBlank { titulo.trim() }
+        }
+
+        /**
+         * Empareja un cuaderno local con su archivo `.xopp` correspondiente en `Apuntes/Clases/` de Drive
+         * por `docId`, `driveFileId` o `(materia, título sin prefijo YYYY-MM-DD_)`.
+         */
+        fun buscarParejaDriveParaLocal(
+            reg: RegistroCuaderno,
+            notasDrive: List<NotaRemotaPc>,
+        ): NotaRemotaPc? {
+            val xopps = notasDrive.filter {
+                it.origen == OrigenNotaRemota.GOOGLE_DRIVE &&
+                    it.tipo.equals("xopp", ignoreCase = true) &&
+                    it.driveFileId.isNotBlank()
+            }
+            if (xopps.isEmpty()) return null
+
+            if (reg.docId.isNotBlank()) {
+                xopps.filter { it.docIdRemoto == reg.docId }
+                    .maxByOrNull { parsearIsoUtcMs(it.fecha) }
+                    ?.let { return it }
+            }
+            if (reg.driveXoppId.isNotBlank()) {
+                xopps.firstOrNull { it.driveFileId == reg.driveXoppId }?.let { return it }
+            }
+
+            val tituloLocal = BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(reg.titulo))
+            if (tituloLocal.isBlank()) return null
+            val matNombreLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaNombre)
+            val matCortaLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaCorta)
+
+            return xopps.filter { n ->
+                val tRem = BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(n.titulo))
+                if (tRem != tituloLocal) return@filter false
+                val mRem = BaseDatosApuntes.normalizarSinAcentos(n.materia)
+                (matNombreLocal.isNotBlank() && mRem == matNombreLocal) ||
+                    (matCortaLocal.isNotBlank() && mRem == matCortaLocal)
+            }.maxByOrNull { parsearIsoUtcMs(it.fecha) }
+        }
+
+        /**
+         * Decide de forma segura si un cuaderno local debe actualizarse desde Google Drive:
+         * nunca sobreescribe cambios locales pendientes en cola o `journal.bin`, ignora copias
+         * con el mismo MD5 y solo actualiza cuando Drive es más reciente (`> 2 s`).
+         */
+        fun debeActualizarLocalDesdeDrive(
+            reg: RegistroCuaderno,
+            md5Local: String,
+            notaDrive: NotaRemotaPc,
+            tienePendienteDrive: Boolean,
+            tieneJournalPendiente: Boolean,
+        ): Boolean {
+            if (tienePendienteDrive || tieneJournalPendiente) return false
+            if (notaDrive.origen != OrigenNotaRemota.GOOGLE_DRIVE) return false
+            if (notaDrive.driveFileId.isBlank() || !notaDrive.tipo.equals("xopp", ignoreCase = true)) return false
+            if (notaDrive.huella.isNotBlank() && md5Local.isNotBlank() &&
+                notaDrive.huella.equals(md5Local, ignoreCase = true)
+            ) {
+                return false
+            }
+            val remotoMs = parsearIsoUtcMs(notaDrive.fecha)
+            if (remotoMs <= 0L) return false
+            return remotoMs > reg.modificadoMs + 2_000L
         }
     }
 }

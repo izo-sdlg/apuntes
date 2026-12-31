@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from . import __version__, ocr
 from .almacen import Almacen
@@ -179,11 +182,39 @@ def orden_vigilar(args) -> int:
     return 0
 
 
-def orden_app(_args) -> int:
-    """La ventana. Lleva dentro el vigilante y el servidor de la tableta."""
-    from .escritorio import lanzar
+def _localizar_apuntes_exe() -> Path | None:
+    """Busca el ejecutable nativo de Apuntes Windows («Papel Calmo»)."""
+    candidatos: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA")
+    if local_app:
+        candidatos.append(Path(local_app) / "Apuntes" / "app" / "Apuntes.exe")
+        candidatos.append(Path(local_app) / "Programs" / "Apuntes" / "Apuntes.exe")
+    prog_files = os.environ.get("ProgramFiles")
+    if prog_files:
+        candidatos.append(Path(prog_files) / "Apuntes" / "Apuntes.exe")
+    raiz_repo = Path(__file__).resolve().parent.parent
+    candidatos.append(
+        raiz_repo / "windows" / "app" / "build" / "compose" / "binaries" / "main" / "app" / "Apuntes" / "Apuntes.exe"
+    )
+    for ruta in candidatos:
+        if ruta.is_file():
+            return ruta
+    return None
 
-    return lanzar()
+
+def orden_app(_args) -> int:
+    """Lanza la aplicación nativa Windows de Apuntes «Papel Calmo» (reemplazo de Tkinter)."""
+    exe = _localizar_apuntes_exe()
+    if exe is not None:
+        subprocess.Popen([str(exe)], cwd=str(exe.parent))
+        return 0
+    print(
+        "\n  La interfaz legada Tkinter fue sustituida por la app nativa Apuntes Windows («Papel Calmo»).\n"
+        "  No se encontró Apuntes.exe instalado en %LOCALAPPDATA%\\Apuntes\\app\\.\n"
+        "  Instala Apuntes-1.0.0.msi o compílalo con:\n"
+        "    powershell -ExecutionPolicy Bypass -File windows\\scripts\\empaquetar_release.ps1 -InstalarLocal\n"
+    )
+    return 1
 
 
 def _preparar_portapapeles(cfg):

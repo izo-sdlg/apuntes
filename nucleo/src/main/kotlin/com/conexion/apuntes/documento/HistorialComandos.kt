@@ -358,6 +358,230 @@ sealed interface ComandoDocumento {
             )
         }
     }
+
+    /** Elimina una capa existente conservando todos sus elementos para Undo/Redo atómico. */
+    data class EliminarCapa(
+        val paginaIndice: Int,
+        val capaIndice: Int,
+        val capaEliminada: Capa,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando {
+            val pagina = documento.paginas.getOrNull(paginaIndice) ?: return EfectoComando()
+            if (capaIndice !in pagina.capas.indices || pagina.capas.size <= 1) return EfectoComando()
+            pagina.capas.removeAt(capaIndice)
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                requiereReindexarPagina = true,
+                operacionesJournal = listOf(OperacionJournal.EliminarCapa(paginaIndice, capaIndice)),
+            )
+        }
+
+        override fun revertir(documento: Documento): EfectoComando {
+            val pagina = documento.paginas.getOrNull(paginaIndice) ?: return EfectoComando()
+            val pos = capaIndice.coerceIn(0, pagina.capas.size)
+            val restaurada = capaEliminada.copiarProfundo()
+            pagina.capas.add(pos, restaurada)
+            documento.modificadoUtc = System.currentTimeMillis()
+            val ops = ArrayList<OperacionJournal>(2)
+            ops.add(OperacionJournal.AgregarCapa(paginaIndice, pos, restaurada.nombre, restaurada.visible))
+            if (restaurada.elementos.isNotEmpty()) {
+                ops.add(OperacionJournal.ReemplazarCapa(paginaIndice, pos, restaurada.elementos.toList()))
+            }
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                requiereReindexarPagina = true,
+                operacionesJournal = ops,
+            )
+        }
+    }
+
+    /** Renombra o cambia la visibilidad de una capa con soporte completo de Undo/Redo. */
+    data class ActualizarCapa(
+        val paginaIndice: Int,
+        val capaIndice: Int,
+        val nombreAnterior: String?,
+        val visibleAnterior: Boolean,
+        val nombreNuevo: String?,
+        val visibleNuevo: Boolean,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando =
+            aplicarEstado(documento, nombreNuevo, visibleNuevo)
+
+        override fun revertir(documento: Documento): EfectoComando =
+            aplicarEstado(documento, nombreAnterior, visibleAnterior)
+
+        private fun aplicarEstado(documento: Documento, nombre: String?, visible: Boolean): EfectoComando {
+            val capa = documento.paginas.getOrNull(paginaIndice)?.capas?.getOrNull(capaIndice)
+                ?: return EfectoComando()
+            capa.nombre = nombre
+            capa.visible = visible
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                requiereReindexarPagina = false,
+                operacionesJournal = listOf(OperacionJournal.ActualizarCapa(paginaIndice, capaIndice, nombre, visible)),
+            )
+        }
+    }
+
+    /**
+     * Fusiona la capa [capaIndiceSuperior] (`>= 1`) sobre la capa inmediatamente inferior (`idx - 1`)
+     * conservando el orden Z y eliminando la capa superior en un único paso reversible.
+     */
+    data class FusionarCapaAbajo(
+        val paginaIndice: Int,
+        val capaIndiceSuperior: Int,
+        val capaSuperiorOriginal: Capa,
+        val elementosInferiorAntes: List<ElementoPagina>,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando {
+            val pagina = documento.paginas.getOrNull(paginaIndice) ?: return EfectoComando()
+            if (capaIndiceSuperior <= 0 || capaIndiceSuperior !in pagina.capas.indices) return EfectoComando()
+            val inferiorIdx = capaIndiceSuperior - 1
+            val inferior = pagina.capas[inferiorIdx]
+            inferior.elementos.clear()
+            elementosInferiorAntes.forEach { inferior.elementos.add(it.copiarProfundo()) }
+            capaSuperiorOriginal.elementos.forEach { inferior.elementos.add(it.copiarProfundo()) }
+            pagina.capas.removeAt(capaIndiceSuperior)
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                requiereReindexarPagina = true,
+                operacionesJournal = listOf(
+                    OperacionJournal.ReemplazarCapa(paginaIndice, inferiorIdx, inferior.elementos.toList()),
+                    OperacionJournal.EliminarCapa(paginaIndice, capaIndiceSuperior),
+                ),
+            )
+        }
+
+        override fun revertir(documento: Documento): EfectoComando {
+            val pagina = documento.paginas.getOrNull(paginaIndice) ?: return EfectoComando()
+            val inferiorIdx = capaIndiceSuperior - 1
+            if (inferiorIdx !in pagina.capas.indices) return EfectoComando()
+            val inferior = pagina.capas[inferiorIdx]
+            inferior.elementos.clear()
+            elementosInferiorAntes.forEach { inferior.elementos.add(it.copiarProfundo()) }
+            val restaurada = capaSuperiorOriginal.copiarProfundo()
+            val pos = capaIndiceSuperior.coerceIn(0, pagina.capas.size)
+            pagina.capas.add(pos, restaurada)
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                requiereReindexarPagina = true,
+                operacionesJournal = listOf(
+                    OperacionJournal.ReemplazarCapa(paginaIndice, inferiorIdx, inferior.elementos.toList()),
+                    OperacionJournal.AgregarCapa(paginaIndice, pos, restaurada.nombre, restaurada.visible),
+                    OperacionJournal.ReemplazarCapa(paginaIndice, pos, restaurada.elementos.toList()),
+                ),
+            )
+        }
+    }
+
+    /**
+     * Reemplaza atómicamente los elementos de una o varias capas de una página (ideal para
+     * selección multicapa, movimiento entre capas, reordenamiento Z y espacio vertical).
+     */
+    data class ModificarMultiplesCapas(
+        val paginaIndice: Int,
+        val antesPorCapa: Map<Int, List<ElementoPagina>>,
+        val despuesPorCapa: Map<Int, List<ElementoPagina>>,
+        val regionSuciaPt: RectanguloPt? = null,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando =
+            aplicarMapa(documento, despuesPorCapa)
+
+        override fun revertir(documento: Documento): EfectoComando =
+            aplicarMapa(documento, antesPorCapa)
+
+        private fun aplicarMapa(
+            documento: Documento,
+            mapa: Map<Int, List<ElementoPagina>>,
+        ): EfectoComando {
+            val pagina = documento.paginas.getOrNull(paginaIndice) ?: return EfectoComando()
+            val ops = ArrayList<OperacionJournal>(mapa.size)
+            for ((capaIdx, nuevos) in mapa.entries.sortedBy { it.key }) {
+                val capa = pagina.capas.getOrNull(capaIdx) ?: continue
+                capa.elementos.clear()
+                nuevos.forEach { capa.elementos.add(it.copiarProfundo()) }
+                ops.add(OperacionJournal.ReemplazarCapa(paginaIndice, capaIdx, capa.elementos.toList()))
+            }
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = paginaIndice,
+                regionSuciaPt = regionSuciaPt,
+                requiereReindexarPagina = true,
+                operacionesJournal = ops,
+            )
+        }
+    }
+
+    /** Agrupa múltiples comandos en una única operación atómica de Undo/Redo (ej. espacio vertical con desborde a página siguiente). */
+    data class Compuesto(
+        val comandos: List<ComandoDocumento>,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando {
+            val ops = ArrayList<OperacionJournal>()
+            var layout = false
+            var invalidarTodo = false
+            var reindexar = false
+            var paginaUnica: Int? = null
+            var multiplesPaginas = false
+            var region: RectanguloPt? = null
+            for (cmd in comandos) {
+                val ef = cmd.aplicar(documento)
+                ops.addAll(ef.operacionesJournal)
+                layout = layout || ef.requiereReconstruirLayout
+                invalidarTodo = invalidarTodo || ef.requiereInvalidarTodasLasPaginas
+                reindexar = reindexar || ef.requiereReindexarPagina
+                val p = ef.paginaAfectada
+                if (p != null) {
+                    if (paginaUnica == null) paginaUnica = p else if (paginaUnica != p) multiplesPaginas = true
+                }
+                val r = ef.regionSuciaPt
+                if (r != null) region = if (region == null) r else unirRectangulos(region, r)
+            }
+            return EfectoComando(
+                paginaAfectada = if (multiplesPaginas) null else paginaUnica,
+                regionSuciaPt = if (multiplesPaginas) null else region,
+                requiereReindexarPagina = reindexar,
+                requiereReconstruirLayout = layout,
+                requiereInvalidarTodasLasPaginas = invalidarTodo || multiplesPaginas,
+                operacionesJournal = ops,
+            )
+        }
+
+        override fun revertir(documento: Documento): EfectoComando {
+            val ops = ArrayList<OperacionJournal>()
+            var layout = false
+            var invalidarTodo = false
+            var reindexar = false
+            var paginaUnica: Int? = null
+            var multiplesPaginas = false
+            var region: RectanguloPt? = null
+            for (cmd in comandos.asReversed()) {
+                val ef = cmd.revertir(documento)
+                ops.addAll(ef.operacionesJournal)
+                layout = layout || ef.requiereReconstruirLayout
+                invalidarTodo = invalidarTodo || ef.requiereInvalidarTodasLasPaginas
+                reindexar = reindexar || ef.requiereReindexarPagina
+                val p = ef.paginaAfectada
+                if (p != null) {
+                    if (paginaUnica == null) paginaUnica = p else if (paginaUnica != p) multiplesPaginas = true
+                }
+                val r = ef.regionSuciaPt
+                if (r != null) region = if (region == null) r else unirRectangulos(region, r)
+            }
+            return EfectoComando(
+                paginaAfectada = if (multiplesPaginas) null else paginaUnica,
+                regionSuciaPt = if (multiplesPaginas) null else region,
+                requiereReindexarPagina = reindexar,
+                requiereReconstruirLayout = layout,
+                requiereInvalidarTodasLasPaginas = invalidarTodo || multiplesPaginas,
+                operacionesJournal = ops,
+            )
+        }
+    }
 }
 
 /**

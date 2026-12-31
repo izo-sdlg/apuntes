@@ -15,6 +15,7 @@ object GestorMaterias {
 
     const val PREF_MATERIAS_LOCALES = "materias_locales"
     const val PREF_MATERIAS_OCULTAS = "materias_ocultas"
+    const val PREF_MATERIAS_SYNC_UTC = "materias_sync_utc"
 
     fun normalizarClave(texto: String): String = GestorMateriasPuro.normalizarClave(texto)
 
@@ -61,10 +62,50 @@ object GestorMaterias {
     }
 
     fun estaOculta(context: Context, nombre: String, corto: String = ""): Boolean {
-        val ocultas = leerOcultas(context)
-        val kN = normalizarClave(nombre)
-        val kC = normalizarClave(corto)
-        return (kN.isNotEmpty() && kN in ocultas) || (kC.isNotEmpty() && kC in ocultas)
+        val ocultas = ManifiestoSincronizacionDrive.expandirOcultasConAliases(leerOcultas(context))
+        val eq = ManifiestoSincronizacionDrive.clavesEquivalentesMateria(nombre, corto)
+        return eq.any { it in ocultas }
+    }
+
+    fun leerSyncUtc(context: Context): Long =
+        Envio.prefs(context).getLong(PREF_MATERIAS_SYNC_UTC, 0L)
+
+    fun exportarManifiesto(
+        context: Context,
+        baseAdicional: List<Pair<String, String>> = emptyList(),
+    ): ManifiestoMateriasDrive {
+        val base = leerBaseCrudaEnCache(context) + baseAdicional
+        val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(leerOcultas(context))
+        val combinadas = combinar(
+            base = base,
+            locales = leerLocales(context),
+            ocultas = ocultasExp,
+        )
+        val ts = leerSyncUtc(context).takeIf { it > 0L } ?: System.currentTimeMillis()
+        return ManifiestoMateriasDrive(
+            actualizadoUtc = ts,
+            materias = combinadas,
+            ocultas = ocultasExp,
+        )
+    }
+
+    /**
+     * Aplica un [ManifiestoMateriasDrive] leído desde Google Drive si es más reciente que el estado
+     * local, actualizando `materias_locales` y `materias_ocultas` para reflejar altas, ediciones y
+     * bajas de materias hechas en PC o Laptop.
+     */
+    fun aplicarManifiestoDesdeDrive(context: Context, remoto: ManifiestoMateriasDrive): Boolean {
+        val localUtc = leerSyncUtc(context)
+        if (remoto.actualizadoUtc <= localUtc && localUtc > 0L) {
+            return false
+        }
+        val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(remoto.ocultas)
+        Envio.prefs(context).edit()
+            .putString(PREF_MATERIAS_LOCALES, codificarLocales(remoto.materias))
+            .putString(PREF_MATERIAS_OCULTAS, codificarOcultas(ocultasExp))
+            .putLong(PREF_MATERIAS_SYNC_UTC, remoto.actualizadoUtc.coerceAtLeast(1L))
+            .apply()
+        return true
     }
 
     fun colorPersonalizadoDe(context: Context, nombre: String, corto: String = ""): Int? {
@@ -81,7 +122,7 @@ object GestorMaterias {
         val clave = normalizarClave(nombre)
 
         val ocultas = leerOcultas(context).toMutableSet()
-        ocultas.remove(clave)
+        ocultas.removeAll(ManifiestoSincronizacionDrive.clavesEquivalentesMateria(nombre, nombre))
         for (par in Envio.MATERIAS_POR_DEFECTO) {
             if (normalizarClave(par[0]) == clave || normalizarClave(par[1]) == clave) {
                 ocultas.remove(normalizarClave(par[0]))
@@ -103,28 +144,26 @@ object GestorMaterias {
         Envio.prefs(context).edit()
             .putString(PREF_MATERIAS_LOCALES, codificarLocales(locales))
             .putString(PREF_MATERIAS_OCULTAS, codificarOcultas(ocultas))
+            .putLong(PREF_MATERIAS_SYNC_UTC, System.currentTimeMillis())
             .apply()
         return nueva
     }
 
     fun eliminarMateria(context: Context, nombre: String, corto: String = ""): Boolean {
         if (esNombreReservado(nombre)) return false
-        val kN = normalizarClave(nombre)
-        val kC = normalizarClave(corto)
+        val equivalentes = ManifiestoSincronizacionDrive.clavesEquivalentesMateria(nombre, corto)
 
         val locales = leerLocales(context).filterNot {
-            val lkN = normalizarClave(it.nombre)
-            val lkC = normalizarClave(it.corto)
-            lkN == kN || (kC.isNotEmpty() && (lkC == kC || lkN == kC))
+            normalizarClave(it.nombre) in equivalentes || normalizarClave(it.corto) in equivalentes
         }
 
         val ocultas = leerOcultas(context).toMutableSet()
-        if (kN.isNotEmpty()) ocultas.add(kN)
-        if (kC.isNotEmpty()) ocultas.add(kC)
+        ocultas.addAll(equivalentes)
 
         Envio.prefs(context).edit()
             .putString(PREF_MATERIAS_LOCALES, codificarLocales(locales))
             .putString(PREF_MATERIAS_OCULTAS, codificarOcultas(ocultas))
+            .putLong(PREF_MATERIAS_SYNC_UTC, System.currentTimeMillis())
             .apply()
         return true
     }
@@ -151,6 +190,7 @@ object GestorMaterias {
             Envio.prefs(context).edit()
                 .putString(PREF_MATERIAS_LOCALES, codificarLocales(resultado.localesActualizadas))
                 .putString(PREF_MATERIAS_OCULTAS, codificarOcultas(resultado.ocultasActualizadas))
+                .putLong(PREF_MATERIAS_SYNC_UTC, System.currentTimeMillis())
                 .apply()
         }
         return resultado

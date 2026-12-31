@@ -291,6 +291,39 @@ public final class Envio {
         }
     }
 
+    /**
+     * Cancela y borra de la cola local cualquier entrega pendiente del cuaderno [docId]
+     * (evita que un cuaderno recién eliminado vuelva a subirse a PC o Drive).
+     */
+    public static int cancelarPendientesDeDoc(Context c, String docId) {
+        if (docId == null || docId.trim().isEmpty()) return 0;
+        String objetivo = docId.trim();
+        int borradas = 0;
+        synchronized (LOCK_COLA) {
+            for (File ficha : fichas(c)) {
+                if (ficha.getName().equals(fichaEnCurso)) continue;
+                try {
+                    JSONObject datos = leerFicha(ficha);
+                    if (objetivo.equals(datos.optString("doc_id", "").trim())) {
+                        String nombreDat = datos.optString("archivo", "");
+                        if (!nombreDat.isEmpty()) {
+                            new File(cola(c), nombreDat).delete();
+                        }
+                        if (ficha.delete()) {
+                            borradas++;
+                        }
+                    }
+                } catch (Exception ignorada) {
+                    // Ignorar fichas corruptas.
+                }
+            }
+        }
+        if (borradas > 0) {
+            notificarObservadoresCola();
+        }
+        return borradas;
+    }
+
     public static String nombreDe(Context c, Uri uri) {
         String nombre = null;
         try (Cursor cur = c.getContentResolver().query(uri, null, null, null, null)) {

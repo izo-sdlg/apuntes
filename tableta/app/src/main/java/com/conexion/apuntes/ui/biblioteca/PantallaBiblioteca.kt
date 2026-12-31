@@ -127,6 +127,7 @@ private sealed interface ModalBiblioteca {
     data class EditarMateria(val materia: MateriaUi) : ModalBiblioteca
     data class EliminarMateria(val materia: MateriaUi) : ModalBiblioteca
     data class OpcionesCuaderno(val cuaderno: CuadernoUi) : ModalBiblioteca
+    data class ConfirmarEliminarCuadernos(val cuadernos: List<CuadernoUi>) : ModalBiblioteca
     data class AccionesRemoto(val cuaderno: CuadernoUi, val nota: NotaRemotaPc) : ModalBiblioteca
 }
 
@@ -154,8 +155,27 @@ fun PantallaBiblioteca(
     var menuOrdenAbierto by remember { mutableStateOf(false) }
     var sidebarColapsada by remember { mutableStateOf(false) }
     var editandoMaterias by remember { mutableStateOf(false) }
+    var modoSeleccion by remember { mutableStateOf(false) }
+    var seleccionadosIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var materiaParaImportPdf by remember { mutableStateOf<MateriaUi?>(null) }
     var tituloParaImportPdf by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(estado.cuadernos) {
+        if (modoSeleccion) {
+            val vigentes = estado.cuadernos.map { it.id }.toSet()
+            val filtrados = seleccionadosIds.intersect(vigentes)
+            if (filtrados != seleccionadosIds) seleccionadosIds = filtrados
+            if (estado.cuadernos.isEmpty()) {
+                modoSeleccion = false
+                seleccionadosIds = emptySet()
+            }
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = modoSeleccion) {
+        modoSeleccion = false
+        seleccionadosIds = emptySet()
+    }
 
     val selectorPdf = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -257,6 +277,32 @@ fun PantallaBiblioteca(
                         estado = estado,
                         esHorizontal = true,
                         mostrarBotonAbrirSidebar = sidebarColapsada,
+                        modoSeleccion = modoSeleccion,
+                        seleccionadosIds = seleccionadosIds,
+                        onAlternarModoSeleccion = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modoSeleccion = !modoSeleccion
+                            if (!modoSeleccion) seleccionadosIds = emptySet()
+                        },
+                        onAlternarSeleccionCuaderno = { id ->
+                            seleccionadosIds = if (id in seleccionadosIds) seleccionadosIds - id else seleccionadosIds + id
+                        },
+                        onSeleccionarTodos = {
+                            val todos = estado.cuadernos.map { it.id }.toSet()
+                            seleccionadosIds = if (seleccionadosIds.size == todos.size) emptySet() else todos
+                        },
+                        onSolicitarEliminarSeleccionados = {
+                            val lista = estado.cuadernos.filter { it.id in seleccionadosIds }
+                            if (lista.isNotEmpty()) {
+                                modalActivo = ModalBiblioteca.ConfirmarEliminarCuadernos(lista)
+                            }
+                        },
+                        onSolicitarEliminarCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modalActivo = ModalBiblioteca.ConfirmarEliminarCuadernos(listOf(cuaderno))
+                        },
                         onAbrirSidebar = { sidebarColapsada = false },
                         onAbrirMenuOrden = {
                             menuMasAbierto = false
@@ -293,6 +339,15 @@ fun PantallaBiblioteca(
                             modalActivo = ModalBiblioteca.NuevoCuaderno
                         },
                         onCerrarMensaje = { viewModel.limpiarMensaje() },
+                        onInstalarActualizacion = {
+                            viewModel.descargarEInstalarActualizacion { intent ->
+                                try {
+                                    contexto.startActivity(intent)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        },
+                        onDescartarActualizacion = { viewModel.descartarAvisoActualizacion() },
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -323,6 +378,32 @@ fun PantallaBiblioteca(
                         estado = estado,
                         esHorizontal = false,
                         mostrarBotonAbrirSidebar = false,
+                        modoSeleccion = modoSeleccion,
+                        seleccionadosIds = seleccionadosIds,
+                        onAlternarModoSeleccion = {
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modoSeleccion = !modoSeleccion
+                            if (!modoSeleccion) seleccionadosIds = emptySet()
+                        },
+                        onAlternarSeleccionCuaderno = { id ->
+                            seleccionadosIds = if (id in seleccionadosIds) seleccionadosIds - id else seleccionadosIds + id
+                        },
+                        onSeleccionarTodos = {
+                            val todos = estado.cuadernos.map { it.id }.toSet()
+                            seleccionadosIds = if (seleccionadosIds.size == todos.size) emptySet() else todos
+                        },
+                        onSolicitarEliminarSeleccionados = {
+                            val lista = estado.cuadernos.filter { it.id in seleccionadosIds }
+                            if (lista.isNotEmpty()) {
+                                modalActivo = ModalBiblioteca.ConfirmarEliminarCuadernos(lista)
+                            }
+                        },
+                        onSolicitarEliminarCuaderno = { cuaderno ->
+                            menuMasAbierto = false
+                            menuOrdenAbierto = false
+                            modalActivo = ModalBiblioteca.ConfirmarEliminarCuadernos(listOf(cuaderno))
+                        },
                         onAbrirSidebar = {},
                         onAbrirMenuOrden = {
                             menuMasAbierto = false
@@ -359,6 +440,15 @@ fun PantallaBiblioteca(
                             modalActivo = ModalBiblioteca.NuevoCuaderno
                         },
                         onCerrarMensaje = { viewModel.limpiarMensaje() },
+                        onInstalarActualizacion = {
+                            viewModel.descargarEInstalarActualizacion { intent ->
+                                try {
+                                    contexto.startActivity(intent)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        },
+                        onDescartarActualizacion = { viewModel.descartarAvisoActualizacion() },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
@@ -620,6 +710,20 @@ fun PantallaBiblioteca(
                         onEliminar = {
                             viewModel.eliminarCuaderno(m.cuaderno.id)
                             modalActivo = null
+                        },
+                        onCerrar = { modalActivo = null },
+                    )
+
+                    is ModalBiblioteca.ConfirmarEliminarCuadernos -> ModalConfirmarEliminarCuadernos(
+                        hazeState = hazeState,
+                        cuadernos = m.cuadernos,
+                        onConfirmar = {
+                            viewModel.eliminarCuadernos(m.cuadernos)
+                            modalActivo = null
+                            if (modoSeleccion) {
+                                modoSeleccion = false
+                                seleccionadosIds = emptySet()
+                            }
                         },
                         onCerrar = { modalActivo = null },
                     )
@@ -1132,6 +1236,13 @@ private fun AreaPrincipalBiblioteca(
     estado: EstadoBibliotecaUi,
     esHorizontal: Boolean,
     mostrarBotonAbrirSidebar: Boolean,
+    modoSeleccion: Boolean,
+    seleccionadosIds: Set<String>,
+    onAlternarModoSeleccion: () -> Unit,
+    onAlternarSeleccionCuaderno: (String) -> Unit,
+    onSeleccionarTodos: () -> Unit,
+    onSolicitarEliminarSeleccionados: () -> Unit,
+    onSolicitarEliminarCuaderno: (CuadernoUi) -> Unit,
     onAbrirSidebar: () -> Unit,
     onAbrirMenuOrden: () -> Unit,
     onRefrescarRemoto: () -> Unit,
@@ -1141,6 +1252,8 @@ private fun AreaPrincipalBiblioteca(
     onOpcionesCuaderno: (CuadernoUi) -> Unit,
     onNuevoCuaderno: () -> Unit,
     onCerrarMensaje: () -> Unit,
+    onInstalarActualizacion: () -> Unit,
+    onDescartarActualizacion: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalPapelCalmo.current
@@ -1214,67 +1327,138 @@ private fun AreaPrincipalBiblioteca(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val interRefrescar = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .applePressScale(interRefrescar)
-                            .clip(CircleShape)
-                            .background(if (estado.refrescandoRemoto) c.accentSoft else c.card)
-                            .border(1.dp, if (estado.refrescandoRemoto) c.accent.copy(alpha = 0.4f) else c.border, CircleShape)
-                            .clickable(
-                                interactionSource = interRefrescar,
-                                indication = null,
-                                onClick = onRefrescarRemoto,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        IconoCalmo(
-                            IconosPapelCalmo.Sync,
-                            tint = if (estado.refrescandoRemoto) c.accent else c.muted,
-                            tamano = 16.dp,
-                        )
-                    }
-
-                    if (mostrarBotonAbrirSidebar) {
+                    if (modoSeleccion) {
+                        val todosMarcados = estado.cuadernos.isNotEmpty() && seleccionadosIds.size == estado.cuadernos.size
                         Row(
                             modifier = Modifier
                                 .height(38.dp)
                                 .clip(CircleShape)
                                 .background(c.card)
                                 .border(1.dp, c.border, CircleShape)
-                                .clickable(onClick = onAbrirTransferencia)
-                                .padding(horizontal = 12.dp),
+                                .clickable(onClick = onSeleccionarTodos)
+                                .padding(horizontal = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextoCalmo(
+                                texto = if (todosMarcados) "Ninguno" else "Todo",
+                                estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
+                            )
+                        }
+                        val haySel = seleccionadosIds.isNotEmpty()
+                        Row(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(if (haySel) c.peligro else c.peligroSuave)
+                                .clickable(enabled = haySel, onClick = onSolicitarEliminarSeleccionados)
+                                .padding(horizontal = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconoCalmo(
+                                IconosPapelCalmo.Trash,
+                                tint = if (haySel) Color.White else c.peligro.copy(alpha = 0.55f),
+                                tamano = 15.dp,
+                            )
+                            TextoCalmo(
+                                texto = if (haySel) "Eliminar (${seleccionadosIds.size})" else "Eliminar",
+                                estilo = TipografiaPapelCalmo.subtitulo11(
+                                    if (haySel) Color.White else c.peligro.copy(alpha = 0.55f),
+                                    FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(c.accentSoft)
+                                .clickable(onClick = onAlternarModoSeleccion)
+                                .padding(horizontal = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextoCalmo("Listo", TipografiaPapelCalmo.subtitulo11(c.accent, FontWeight.SemiBold))
+                        }
+                    } else {
+                        if (estado.cuadernos.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(CircleShape)
+                                    .background(c.card)
+                                    .border(1.dp, c.border, CircleShape)
+                                    .clickable(onClick = onAlternarModoSeleccion)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                IconoCalmo(IconosPapelCalmo.Check, tint = c.muted, tamano = 14.dp)
+                                TextoCalmo("Seleccionar", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium))
+                            }
+                        }
+
+                        val interRefrescar = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .applePressScale(interRefrescar)
+                                .clip(CircleShape)
+                                .background(if (estado.refrescandoRemoto) c.accentSoft else c.card)
+                                .border(1.dp, if (estado.refrescandoRemoto) c.accent.copy(alpha = 0.4f) else c.border, CircleShape)
+                                .clickable(
+                                    interactionSource = interRefrescar,
+                                    indication = null,
+                                    onClick = onRefrescarRemoto,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconoCalmo(
+                                IconosPapelCalmo.Sync,
+                                tint = if (estado.refrescandoRemoto) c.accent else c.muted,
+                                tamano = 16.dp,
+                            )
+                        }
+
+                        if (mostrarBotonAbrirSidebar) {
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(CircleShape)
+                                    .background(c.card)
+                                    .border(1.dp, c.border, CircleShape)
+                                    .clickable(onClick = onAbrirTransferencia)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 16.dp)
+                                TextoCalmo("PC + Drive", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .height(38.dp)
+                                .applePressScale(interOrden)
+                                .clip(CircleShape)
+                                .background(c.card)
+                                .border(1.dp, c.border, CircleShape)
+                                .clickable(
+                                    interactionSource = interOrden,
+                                    indication = null,
+                                    onClick = onAbrirMenuOrden,
+                                )
+                                .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
-                            IconoCalmo(IconosPapelCalmo.Pc, tint = c.ink, tamano = 16.dp)
-                            TextoCalmo("PC + Drive", TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium))
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .applePressScale(interOrden)
-                            .clip(CircleShape)
-                            .background(c.card)
-                            .border(1.dp, c.border, CircleShape)
-                            .clickable(
-                                interactionSource = interOrden,
-                                indication = null,
-                                onClick = onAbrirMenuOrden,
+                            IconoCalmo(IconosPapelCalmo.Sort, tint = c.muted, tamano = 16.dp)
+                            TextoCalmo(
+                                texto = estado.orden.etiqueta,
+                                estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
+                                maxLines = 1,
                             )
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    ) {
-                        IconoCalmo(IconosPapelCalmo.Sort, tint = c.muted, tamano = 16.dp)
-                        TextoCalmo(
-                            texto = estado.orden.etiqueta,
-                            estilo = TipografiaPapelCalmo.subtitulo11(c.ink, FontWeight.Medium),
-                            maxLines = 1,
-                        )
+                        }
                     }
                 }
             }
@@ -1318,6 +1502,113 @@ private fun AreaPrincipalBiblioteca(
                         contentAlignment = Alignment.Center,
                     ) {
                         IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+                    }
+                }
+            }
+        }
+
+        val actUi = estado.actualizacion
+        val pkgAct = actUi.disponible
+        if (pkgAct != null && (!actUi.avisoDescartado || actUi.descargando)) {
+            val tamanoTxt = com.conexion.apuntes.datos.ManifiestoActualizaciones.formatearTamanoMb(pkgAct.bytes)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accent.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(c.accent),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val tituloAct = buildString {
+                                append("Actualización v${pkgAct.versionName} disponible")
+                                if (tamanoTxt.isNotBlank()) append(" · $tamanoTxt")
+                            }
+                            TextoCalmo(
+                                texto = tituloAct,
+                                estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
+                                maxLines = 1,
+                            )
+                            val detalleAct = actUi.progresoTexto
+                                ?: actUi.error
+                                ?: pkgAct.notas.takeIf { it.isNotBlank() }
+                            if (!detalleAct.isNullOrBlank()) {
+                                TextoCalmo(
+                                    texto = detalleAct,
+                                    estilo = TipografiaPapelCalmo.subtitulo11(
+                                        if (actUi.error != null) c.peligro else c.muted,
+                                    ),
+                                    maxLines = 2,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (actUi.descargando) c.accent.copy(alpha = 0.55f) else c.accent)
+                                .clickable(enabled = !actUi.descargando, onClick = onInstalarActualizacion)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            TextoCalmo(
+                                texto = when {
+                                    actUi.descargando -> "Descargando…"
+                                    actUi.apkListo -> "Instalar"
+                                    else -> "Actualizar"
+                                },
+                                estilo = TipografiaPapelCalmo.subtitulo11(Color.White, FontWeight.SemiBold),
+                            )
+                        }
+                        if (!actUi.descargando) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDescartarActualizacion),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 12.dp)
+                            }
+                        }
+                    }
+                }
+                if (actUi.descargando) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(c.border),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(actUi.progreso.coerceIn(0.05f, 1f))
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(c.accent),
+                        )
                     }
                 }
             }
@@ -1399,10 +1690,16 @@ private fun AreaPrincipalBiblioteca(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(estado.cuadernos, key = { it.id }) { cuaderno ->
+                    val seleccionado = cuaderno.id in seleccionadosIds
                     TarjetaCuaderno(
                         cuaderno = cuaderno,
-                        onClick = { onAbrirCuaderno(cuaderno) },
+                        modoSeleccion = modoSeleccion,
+                        seleccionado = seleccionado,
+                        onClick = {
+                            if (modoSeleccion) onAlternarSeleccionCuaderno(cuaderno.id) else onAbrirCuaderno(cuaderno)
+                        },
                         onOpcionesClick = { onOpcionesCuaderno(cuaderno) },
+                        onEliminarClick = { onSolicitarEliminarCuaderno(cuaderno) },
                     )
                 }
             }
@@ -1414,12 +1711,16 @@ private fun AreaPrincipalBiblioteca(
 @Composable
 private fun TarjetaCuaderno(
     cuaderno: CuadernoUi,
+    modoSeleccion: Boolean,
+    seleccionado: Boolean,
     onClick: () -> Unit,
     onOpcionesClick: () -> Unit,
+    onEliminarClick: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     val interaccion = remember { MutableInteractionSource() }
     val interOpciones = remember { MutableInteractionSource() }
+    val interEliminar = remember { MutableInteractionSource() }
 
     var previewBitmap by remember(cuaderno.rutaPreview, cuaderno.modificadoMs) {
         mutableStateOf<ImageBitmap?>(null)
@@ -1445,12 +1746,16 @@ private fun TarjetaCuaderno(
             .applePressScale(interaccion)
             .clip(RoundedCornerShape(16.dp))
             .background(c.card)
-            .border(1.dp, c.border, RoundedCornerShape(16.dp))
+            .border(
+                width = if (seleccionado) 2.dp else 1.dp,
+                color = if (seleccionado) c.accent else c.border,
+                shape = RoundedCornerShape(16.dp),
+            )
             .combinedClickable(
                 interactionSource = interaccion,
                 indication = null,
                 onClick = onClick,
-                onLongClick = onOpcionesClick,
+                onLongClick = if (modoSeleccion) null else onOpcionesClick,
             ),
     ) {
         Box(
@@ -1500,25 +1805,67 @@ private fun TarjetaCuaderno(
                     maxLines = 1,
                 )
             }
-            // Botón discreto de renombrado / opciones en 1 toque (sin depender solo de pulsación larga)
-            if (!cuaderno.esRemoto) {
+            // Esquina superior derecha: checkbox en modo selección, o botones directos `✎` + `🗑` en 1 toque
+            val puedeEliminar = !cuaderno.esRemoto || cuaderno.notaRemota?.origen == OrigenNotaRemota.GOOGLE_DRIVE
+            if (modoSeleccion) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 8.dp, end = 8.dp)
-                        .size(32.dp)
-                        .applePressScale(interOpciones)
+                        .size(28.dp)
                         .clip(CircleShape)
-                        .background(c.card.copy(alpha = 0.90f))
-                        .border(1.dp, c.border, CircleShape)
-                        .clickable(
-                            interactionSource = interOpciones,
-                            indication = null,
-                            onClick = onOpcionesClick,
-                        ),
+                        .background(if (seleccionado) c.accent else c.card.copy(alpha = 0.92f))
+                        .border(1.5.dp, if (seleccionado) c.accent else c.muted.copy(alpha = 0.55f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    IconoCalmo(IconosPapelCalmo.Edit, tint = c.muted, tamano = 14.dp)
+                    if (seleccionado) {
+                        IconoCalmo(IconosPapelCalmo.Check, tint = Color.White, tamano = 14.dp)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!cuaderno.esRemoto) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .applePressScale(interOpciones)
+                                .clip(CircleShape)
+                                .background(c.card.copy(alpha = 0.90f))
+                                .border(1.dp, c.border, CircleShape)
+                                .clickable(
+                                    interactionSource = interOpciones,
+                                    indication = null,
+                                    onClick = onOpcionesClick,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconoCalmo(IconosPapelCalmo.Edit, tint = c.muted, tamano = 14.dp)
+                        }
+                    }
+                    if (puedeEliminar) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .applePressScale(interEliminar)
+                                .clip(CircleShape)
+                                .background(c.card.copy(alpha = 0.90f))
+                                .border(1.dp, c.border, CircleShape)
+                                .clickable(
+                                    interactionSource = interEliminar,
+                                    indication = null,
+                                    onClick = onEliminarClick,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            IconoCalmo(IconosPapelCalmo.Trash, tint = c.peligro, tamano = 14.dp)
+                        }
+                    }
                 }
             }
         }
@@ -2456,6 +2803,76 @@ private fun ModalOpcionesCuaderno(
                 fondo = c.rowHover,
                 textoColor = c.ink,
                 onClick = onCerrar,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModalConfirmarEliminarCuadernos(
+    hazeState: HazeState,
+    cuadernos: List<CuadernoUi>,
+    onConfirmar: () -> Unit,
+    onCerrar: () -> Unit,
+) {
+    val c = LocalPapelCalmo.current
+    val n = cuadernos.size
+    Column(
+        modifier = Modifier
+            .padding(24.dp)
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .appleGlass(hazeState, RoundedCornerShape(20.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextoCalmo(
+                texto = if (n == 1) "Eliminar apunte" else "Eliminar $n apuntes",
+                estilo = TipografiaPapelCalmo.titulo14(c.ink),
+            )
+            Box(
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable(onClick = onCerrar),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconoCalmo(IconosPapelCalmo.Close, tint = c.muted, tamano = 13.dp)
+            }
+        }
+        TextoCalmo(
+            texto = if (n == 1) {
+                "¿Eliminar «${cuadernos.first().titulo}»? Se eliminará de la tableta y de Google Drive para sincronizarlo con tus PCs."
+            } else {
+                "¿Eliminar los $n apuntes seleccionados? Se eliminarán de la tableta y de Google Drive para sincronizarlo con tus PCs."
+            },
+            estilo = TipografiaPapelCalmo.cuerpo12(c.ink),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotonModalCalmo(
+                texto = "Cancelar",
+                fondo = c.rowHover,
+                textoColor = c.ink,
+                onClick = onCerrar,
+            )
+            Spacer(Modifier.width(8.dp))
+            BotonModalCalmo(
+                texto = if (n == 1) "Eliminar" else "Eliminar ($n)",
+                fondo = c.peligro,
+                textoColor = Color.White,
+                peso = FontWeight.SemiBold,
+                onClick = onConfirmar,
             )
         }
     }

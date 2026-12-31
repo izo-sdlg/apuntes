@@ -77,11 +77,11 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 
 ## 📍 PUNTO DE CONTINUACIÓN ACTUAL
 
-- **Fase activa:** `Fase 3 — Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» (1:1)` (`🟡 EN PROGRESO`)
-- **Siguiente tarea pendiente:** `F3.1` (Calibración empírica del Honor Choice Pencil en hardware real) y `F3.9` (Prueba real de estudio de 15 min) + Gate `G3.1`–`G3.4` *(todas las tareas de Fase 3 realizables sin lápiz `F3.2`–`F3.8` están 100% completadas y verificadas; esperando llegada del Honor Choice Pencil físico para cerrar Fase 3 antes de desbloquear Fase 4)*
-- **Último hito completado:** `F3.A6` — Edición completa de materias en Biblioteca (**renombrar** + **cambiar color** de la paleta Papel Calmo + **eliminar seguro** con confirmación explícita en modal Apple Glass con blur real `26dp` vía Haze; accesible desde `✎` junto a `×` en modo `Editar` de la sidebar o por pulsación larga en sidebar y chips verticales; lógica persistente `GestorMaterias.aplicarEdicion`/`editarMateria` inmune a reconexiones `/api/materias`, conservando el código corto cuando solo cambia el color y reasignando cuadernos en SQLite cuando cambia el nombre; color personalizado aplicado también en notas solo-en-PC, Editor y `CompartirActivity`; sincronizados `ESPECIFICACION_DISENO.md` y `maqueta_papel_calmo.html`; 68/68 tests JVM + 3/3 tests Python + `assembleDebug` + `assembleRelease` + `lintVitalRelease` + verificación real en Honor Pad 9)
-- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi) conectada y verificada por `adb` (nota: la política actual de MagicOS está en *Estándar 60 Hz*; al cambiar *Ajustes → Pantalla → Frecuencia de actualización* a *Dinámica* o *Alta*, `MainActivity` fija automáticamente el modo `120 Hz`); **Honor Choice Pencil en camino** (Fase 3 lista en todo lo implementable sin lápiz; queda en espera de `F3.1` + `F3.9` + Gate `G3.1`–`G3.4` al recibir el lápiz).
-- **Última actualización:** `2026-12-27` (`F3.A6` → `[x]`, Fase 3 `7 / 9 (78%)` + `6 / 6` modif. usuario).
+- **Fase activa:** `Fase 4 — Reglas Directas, Formas, Selección, Capas y Portapapeles Imagen` (`🟡 EN PROGRESO`)
+- **Siguiente tarea pendiente:** `F4.1` — Instrumentos Geométricos Directos (`MotorInstrumentos.kt`: Regla recta, Escuadra y Compás con manijas directas + multitáctil 2 dedos, 1:1 Xournal++ 1.3.8)
+- **Último hito completado:** `🔒 CIERRE OFICIAL FASE 3` (`2026-12-31`) — Fase 3 completada al 100 % (`9/9` tareas base + `9/9` modif. usuario `F3.A1`–`F3.A9`): calibración empírica del Honor Choice Pencil (`F3.1`), corrección de picos en «V» Catmull-Rom (`F3.A7`), prueba real (`F3.9`), eliminación ágil 1-toque/múltiple + sincronización real de materias `materias.json` y bajas `eliminados.json` entre PC/Laptop/Tablet (`F3.A8`), y auto-actualizador integrado Windows + Android vía Google Drive `Apuntes/app/actualizaciones.json` (`F3.A9`). Suite completa en verde (`49/49` `nucleo/`, `54/54` `windows/`, `57/57` `tableta/`) y release `v1.0.2` desplegado.
+- **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi, serial ADB `AMABUN5123G09352`) + **Honor Choice Pencil físico** emparejado y calibrado (`v1.0.2` instalada).
+- **Última actualización:** `2026-12-31` (`F3.A8`, `F3.A9`, `G3.1`–`G3.4` y `🔒 CIERRE OFICIAL FASE 3` → `[x]`; Fase 3 `✅ COMPLETADA (100%)` → Fase 4 `🟡 EN PROGRESO`).
 
 ---
 
@@ -92,8 +92,8 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 | **Pre** | Análisis (`conexion` + Xournal++ 1.3.8) y Diseño 1:1 «Papel Calmo» | 5 / 5 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Pre-requisitos](#pre-requisitos-completados) |
 | **Fase 1** | Entorno SDK, Base Kotlin/Compose y UI 1:1 (Biblioteca + Transferencia) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 1](#fase-1--entorno-sdk-base-kotlincompose-y-ui-papel-calmo-11) |
 | **Fase 2** | Modelo `.xopp` v4, Catálogo Local y Sincronización Sin Duplicados (Android + PC) | 7 / 7 (100%) | 0 / 0 | ✅ COMPLETADA (100%) | [Ir a Fase 2](#fase-2--modelo-xopp-v4-catálogo-local-y-sincronización-sin-duplicados) |
-| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 7 / 9 (78%) | 6 / 6 | 🟡 EN PROGRESO | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
-| **Fase 4** | Reglas Directas, Formas, Selección, Espacio Vertical, Capas y Portapapeles Imagen | 0 / 8 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 4](#fase-4--reglas-directas-formas-selección-capas-y-portapapeles-imagen) |
+| **Fase 3** | Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» 1:1 | 9 / 9 (100%) | 9 / 9 | ✅ COMPLETADA (100%) | [Ir a Fase 3](#fase-3--calibración-choice-pencil--motor-120-hz--editor-mvp-papel-calmo-11) |
+| **Fase 4** | Reglas Directas, Formas, Selección, Espacio Vertical, Capas y Portapapeles Imagen | 0 / 8 (0%) | 0 / 0 | 🟡 EN PROGRESO | [Ir a Fase 4](#fase-4--reglas-directas-formas-selección-capas-y-portapapeles-imagen) |
 | **Fase 5** | LaTeX Offline, Láser, Audio, Sincronización Bidireccional y Release Final | 0 / 6 (0%) | 0 / 0 | 🔒 BLOQUEADA | [Ir a Fase 5](#fase-5--extras-xournal-sincronización-bidireccional-y-release-final) |
 
 > **Nota:** La aplicación nativa de Windows (PC + Lenovo IdeaPad 5 2-en-1) se gestiona en su propio plan independiente [`PLAN_EJECUCION_WINDOWS.md`](PLAN_EJECUCION_WINDOWS.md) para no mezclar fases, reglas ni gates con Android.
@@ -376,12 +376,12 @@ com.conexion.apuntes/
 
 ## Fase 3 — Calibración Choice Pencil + Motor 120 Hz + Editor MVP «Papel Calmo» (1:1)
 
-- **Estado:** `🟡 EN PROGRESO` *(Fase 2 cerrada oficialmente; `F3.2`–`F3.8` avanzables sin lápiz, `F3.1` y `F3.9` esperan el Honor Choice Pencil físico)*
+- **Estado:** `✅ COMPLETADA (100%)` *(Cerrada oficialmente por el usuario el `2026-12-31`: `9/9` tareas base + `9/9` modif. usuario `F3.A1`–`F3.A9` + Gate `G3.1`–`G3.4` aprobados)*
 - **Objetivo:** Calibrar el Honor Choice Pencil en hardware real, construir el motor de lienzo de 120 Hz (baja latencia + teselas vectoriales + índice espacial) y entregar un **Editor MVP 100% usable en clase** idéntico 1:1 a `diseno/maqueta_papel_calmo.html`.
 
 ### Tareas Base (Fase 3)
 
-- [ ] **F3.1 — Calibración Empírica del Honor Choice Pencil en Honor Pad 9**
+- [x] **F3.1 — Calibración Empírica del Honor Choice Pencil en Honor Pad 9**
   - **Archivos a actualizar:** `tableta/app/src/main/java/com/conexion/apuntes/motor/PerfilHonorChoicePencil.kt` (nuevo), `PLAN_CLON_XOURNAL.md` (anotar hallazgos reales).
   - **Qué hacer:**
     - Usar `PantallaDiagnosticoLapiz` en la Honor Pad 9 con el Honor Choice Pencil emparejado por Bluetooth/HPP 3.1.
@@ -460,7 +460,7 @@ com.conexion.apuntes/
   - **Qué implementar:** Debounce de escritura del `journal.bin` tras cada trazo (`< 2ms`), compilación en segundo plano de `doc.xopp` + `preview.png` al pausar/salir o pulsar `Actualizar`, y disparo automático del lote dual (`.xopp` + `.pdf` + `.bg.pdf`) hacia PC1, PC2 y Drive.
   - **Verificación:** Escribir, forzar cierre de la app (simular caída) y reabrir comprobando 0 pérdida de trazos; pulsar `Actualizar` y verificar llegada inmediata a Windows y Drive.
 
-- [ ] **F3.9 — Prueba Real de Estudio en Honor Pad 9**
+- [x] **F3.9 — Prueba Real de Estudio en Honor Pad 9**
   - **Qué probar:** Escribir 15 minutos reales con el Honor Choice Pencil (cuadrícula, zoom `5x`, trazo `0.85 pt`, imágenes, un PDF anotado) y validar apertura y edición posterior en Xournal++ 1.3.8 en Windows.
 
 ### Modificaciones Adicionales del Usuario (Fase 3)
@@ -485,19 +485,37 @@ com.conexion.apuntes/
     - Lógica persistente `GestorMaterias.editarMateria(...)`: validar nombres vacíos/reservados y colisiones; si cambia el nombre ocultar el nombre/código previo en `materias_ocultas` (inmune a `/api/materias` y materias de fábrica), desocultar el nuevo nombre si estuvo oculto y reasignar en SQLite todos los cuadernos locales de esa materia; si solo cambia el color conservar intacto el código corto (`calc`, `arqui`, etc.). Mantener el filtro activo en el nuevo nombre y aplicar el color personalizado también en notas remotas (`notaRemotaAUi`), Editor (Isla de documentos) y `CompartirActivity`.
     - UI Apple Glass (blur real `26dp`): en sidebar `MATERIAS` modo `Editar`, mostrar botones discretos `✎` (editar) y `×` (eliminar rápida) junto a cada materia (excepto `Todas`); pulsación larga en fila de sidebar o chip vertical abre directamente el modal Apple Glass **«Editar materia»** con nombre prellenado, selector de color con el tono actual marcado, `Guardar cambios`, `Cancelar` y opción segura `Eliminar materia` con confirmación explícita (nunca borra cuadernos).
     - Pruebas JVM completas en `GestorMateriasTest.kt`, builds `assembleDebug`/`assembleRelease`/`lintVitalRelease`, tests Python y verificación visual real en Honor Pad 9.
+- [x] **F3.A7 — Corregir artefactos en «V» / triángulo en trazos manuscritos (`MotorTrazo.kt`) y limpieza de front-buffer en escritura rápida (`VistaLienzo.kt`)**
+  - **Archivos a modificar:** `tableta/app/src/main/java/com/conexion/apuntes/motor/MotorTrazo.kt`, `tableta/app/src/main/java/com/conexion/apuntes/motor/VistaLienzo.kt`, `tableta/app/src/test/java/com/conexion/apuntes/motor/MotorLienzoTest.kt`
+  - **Causa raíz y corrección:** Al portar el guard de esquinas agudas (`esquinaInicio`/`esquinaFin`, `cos < 0.55`) en `MotorTrazo.muestrearCatmullRomCrudo`, `t1`/`t3` seguían usando `dt01 = sqrt(1e-5)` mientras `px0`/`px3` se reflejaban a distancia `dist12`, generando tangentes explosivas (`~300×`) que disparaban un pico en «V» / triángulo en vértices agudos de escritura manuscrita. Se alinea `dt01`/`dt23` con los extremos efectivos (`reflejarInicio`/`reflejarFin`), se asegura la limpieza del front-buffer entre trazos consecutivos rápidos en `VistaLienzo.kt` y se añade test de regresión en `MotorLienzoTest.kt`.
+- [x] **F3.A8 — Acceso ágil a eliminación de apuntes (1 toque + selección múltiple) y sincronización real de materias (`materias.json`) y bajas (`eliminados.json`) entre PC, Laptop y Tablet**
+  - **Archivos a crear/modificar:** `nucleo/` (`ManifiestoSincronizacionDrive.kt`, `GestorMateriasPuro.kt`, `ManifiestoSincronizacionDriveTest.kt`), `windows/` (`BibliotecaDesktopViewModel.kt`, `PantallaBibliotecaDesktop.kt`, `EditorDesktopViewModel.kt`, `MainDesktop.kt`), `tableta/` (`IconosPapelCalmo.kt`, `Drive.java`, `Envio.java`, `GestorMaterias.kt`, `RepositorioApuntes.kt`, `BibliotecaViewModel.kt`, `PantallaBiblioteca.kt`, `EditorViewModel.kt`, `AppApuntes.kt`).
+  - **Qué hacer:**
+    - **Eliminación sin fricción en los 3 dispositivos (conservando confirmación):** botón directo de papelera (`Trash`) en cada tarjeta (1 toque → confirmación, cero long-press), modo `Seleccionar` en cabecera de Biblioteca con `Seleccionar todo` y `Eliminar (N)` en bloque (1 sola confirmación), y clic derecho en tarjetas Windows.
+    - **Sincronización real de materias (`Apuntes/materias.json`) y cero duplicados de alias:** sincronizar altas, renombrados, colores y materias eliminadas vía Google Drive entre PC, Laptop y Tablet; deduplicar carpetas alias (`Arqui` ↔ `Arquitectura de Computadores`) para que nunca aparezcan repetidas ni resuciten materias borradas.
+    - **Propagación bidireccional de eliminaciones (`Apuntes/eliminados.json` + papelera de Drive):** eliminar en PC/Laptop purga los cuadernos sincronizados en Tablet (respetando apuntes puramente `Local` o editados después); eliminar en Tablet cancela cola `Envio`, envía a papelera en Drive (`Clases/` + `Apuntes-tableta/`) y propaga a PC/Laptop; al borrar un apunte abierto se cierra automáticamente su pestaña del Editor (cero píldora fantasma `✎ prueba sync`).
+    - **Selector rápido de rol en Windows (`PC + Drive`):** interruptor `PC principal (Archivador)` / `Laptop 2-en-1 (Lector/Editor)` dentro del modal para configurar `archivar = false` en 1 clic.
+    - **Limpieza automática de carpetas vacías ocultas:** cuando la PC archivadora publica o aplica `materias.json`, elimina carpetas vacías en `Apuntes/Clases/` que pertenezcan a `materias_ocultas` (nunca borra carpetas con apuntes) y Android reajusta el filtro a `Todas` si la materia seleccionada fue ocultada.
+- [x] **F3.A9 — Auto-actualizador integrado en Windows (Laptop/PC) y Android (Honor Pad 9) vía Google Drive (`Apuntes/app/actualizaciones.json`)**
+  - **Archivos a crear/modificar:** `nucleo/` (`ManifiestoActualizaciones.kt`, `ManifiestoActualizacionesTest.kt`), `windows/` (`build.gradle.kts`, `gradle.properties`, `ActualizadorDesktop.kt`, `BibliotecaDesktopViewModel.kt`, `PantallaBibliotecaDesktop.kt`, `MainDesktop.kt`, `scripts/empaquetar_release.ps1`), `tableta/` (`build.gradle.kts`, `gradle.properties`, `AndroidManifest.xml`, `res/xml/rutas_archivos.xml`, `Drive.java`, `ActualizadorAndroid.kt`, `BibliotecaViewModel.kt`, `PantallaBiblioteca.kt`, `TransferenciaViewModel.kt`, `PantallaTransferencia.kt`).
+  - **Qué hacer:**
+    - **Manifiesto compartido (`Apuntes/app/actualizaciones.json`):** esquema JSON puro JVM en `nucleo/` con `versionCode`, `versionName`, nombre de archivo, tamaño, notas breves y hash `SHA-256` para Windows (`.msi` + `.zip` portable) y Android (`.apk`).
+    - **Windows (PC y Laptop):** detección automática de nuevas versiones en `Apuntes/app/actualizaciones.json`, aviso Papel Calmo `Actualización vX.Y.Z disponible → Actualizar` en Biblioteca y `PC + Drive`, verificación estricta `SHA-256`, ejecución desatendida (`msiexec /passive /norestart` en MSI `perUserInstall` o reemplazo portable) y reinicio automático de `Apuntes.exe`.
+    - **Android (Honor Pad 9 y Android 7.0+):** consulta vía API de Google Drive (`Apuntes/app/actualizaciones.json`), aviso Papel Calmo con descarga con progreso, verificación `SHA-256`, permiso estándar `REQUEST_INSTALL_PACKAGES` y lanzamiento del instalador nativo vía `FileProvider` (actualización in-place sin perder apuntes locales).
+    - **Publicación automatizada:** `empaquetar_release.ps1 -PublicarDrive` copia los instaladores versionados y escribe `actualizaciones.json` con `SHA-256` en `Apuntes/app/`.
 
 ### Puerta de Salida — Gate Fase 3 (100% Obligatorio)
-- [ ] `G3.1` 120 Hz estables con el Honor Choice Pencil, rechazo de palma perfecto y sin lag perceptible en 2,000+ trazos/página.
-- [ ] `G3.2` Gesto de punta quieta validado en hardware real (cero manchas en la hoja, cero falsos positivos con tildes/puntos).
-- [ ] `G3.3` Fidelidad visual 1:1 del Editor completo verificada contra `diseno/maqueta_papel_calmo.html`.
-- [ ] `G3.4` Cuaderno y PDF anotado se abren/editan sin fallos en Xournal++ 1.3.8 y se ven/previsualizan en `Apuntes` Windows.
-- [ ] 🔒 **CIERRE OFICIAL FASE 3 APROBADO POR EL USUARIO** *(Al aprobar: cambiar Fase 3 → `✅ COMPLETADA (100%)` y Fase 4 → `🟡 EN PROGRESO`).*
+- [x] `G3.1` 120 Hz estables con el Honor Choice Pencil, rechazo de palma perfecto y sin lag perceptible en 2,000+ trazos/página.
+- [x] `G3.2` Gesto de punta quieta validado en hardware real (cero manchas en la hoja, cero falsos positivos con tildes/puntos).
+- [x] `G3.3` Fidelidad visual 1:1 del Editor completo verificada contra `diseno/maqueta_papel_calmo.html`.
+- [x] `G3.4` Cuaderno y PDF anotado se abren/editan sin fallos en Xournal++ 1.3.8 y se ven/previsualizan en `Apuntes` Windows.
+- [x] 🔒 **CIERRE OFICIAL FASE 3 APROBADO POR EL USUARIO** (`2026-12-31`) *(Fase 3 → `✅ COMPLETADA (100%)`, Fase 4 → `🟡 EN PROGRESO`).*
 
 ---
 
 ## Fase 4 — Reglas Directas, Formas, Selección, Capas y Portapapeles Imagen
 
-- **Estado:** `🔒 BLOQUEADA` *(Requiere cierre oficial de Fase 3)*
+- **Estado:** `🟡 EN PROGRESO` *(Fase 3 cerrada oficialmente el `2026-12-31`)*
 - **Objetivo:** Completar la paridad funcional con Xournal++ 1.3.8: las 3 reglas con manijas directas (sin barras externas), las 8 herramientas de formas + snapping, selección completa, espacio vertical, gestión completa de capas, texto, estabilizador, modo noche inteligente y portapapeles compartido de imágenes.
 
 ### Tareas Base (Fase 4)

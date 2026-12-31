@@ -11,8 +11,8 @@ android {
         applicationId = "com.conexion.apuntes"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 2
+        versionName = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.2"
     }
 
     buildTypes {

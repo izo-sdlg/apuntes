@@ -38,9 +38,11 @@ import com.conexion.apuntes.documento.OperacionJournal
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.RectanguloPt
 import com.conexion.apuntes.motor.ConfiguracionTrazoActivo
+import com.conexion.apuntes.motor.AccionBotonLapiz
 import com.conexion.apuntes.motor.CurvaPresion
 import com.conexion.apuntes.motor.EstadoHaloPuntaQuieta
 import com.conexion.apuntes.motor.LoteBorradoFinalizado
+import com.conexion.apuntes.motor.PerfilHonorChoicePencil
 import com.conexion.apuntes.ui.sync.TransferenciaViewModel
 import com.conexion.apuntes.ui.tema.ColoresMaterias
 import com.conexion.apuntes.ui.tema.ColoresPapelCalmo
@@ -217,6 +219,8 @@ data class EstadoEditorUi(
     val umbralPuntaQuietaMs: Long = 460L,
     val touchDrawing: Boolean = false,
     val autoAgregarPaginaFinal: Boolean = true,
+    val curvaPresionActiva: CurvaPresion = PerfilHonorChoicePencil.curvaPorDefectoDispositivoActual(),
+    val accionBotonLapiz: AccionBotonLapiz = AccionBotonLapiz.ALTERNAR_BORRADOR,
     // Hoja de gestión y configuración de página (`F3.6`)
     val mostrarHojaPagina: Boolean = false,
     // Imagen actualmente seleccionada para mover / redimensionar (`F3.6`)
@@ -283,7 +287,7 @@ data class EstadoEditorUi(
                     anchoBasePt = grosorBoligrafoPt,
                     estiloLinea = estiloLineaBoligrafo,
                     rellenoAlpha = rellenoAlpha,
-                    curvaPresion = if (presionHabilitada) CurvaPresion.POR_DEFECTO else CurvaPresion.SIN_PRESION,
+                    curvaPresion = if (presionHabilitada) curvaPresionActiva else CurvaPresion.SIN_PRESION,
                     capaActiva = capaActivaIndice,
                 )
             }
@@ -316,6 +320,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
     private var jobCompactacionLarga: Job? = null
     private var versionCarga = 0L
+    private var herramientaAntesDeBorrador: HerramientaEditor = HerramientaEditor.PEN
 
     /** Callbacks hacia el `VistaLienzo` activo para sincronizar deshacer/rehacer, borrador, páginas e imágenes. */
     var onRefrescarRegionLienzo: ((paginaIndice: Int, region: RectanguloPt) -> Unit)? = null
@@ -340,6 +345,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val holdMs = prefs.getInt(TransferenciaViewModel.PREF_PUNTA_QUIETA_MS, 460).toLong()
         val touchDraw = prefs.getBoolean(TransferenciaViewModel.PREF_TOUCH_DRAWING, false)
         val autoAppend = prefs.getBoolean(PREF_AUTO_AGREGAR_PAGINA_FINAL, true)
+        val accionBoton = AccionBotonLapiz.desdeCodigo(
+            prefs.getString(TransferenciaViewModel.PREF_ACCION_BOTON_LAPIZ, AccionBotonLapiz.ALTERNAR_BORRADOR.codigo),
+        )
         val pc1 = Envio.direccion(app, Envio.PC1)
         val pc2 = Envio.direccion(app, Envio.PC2)
         val driveOk = Drive.autorizado(app)
@@ -380,11 +388,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 umbralPuntaQuietaMs = holdMs,
                 touchDrawing = touchDraw,
                 autoAgregarPaginaFinal = autoAppend,
+                accionBotonLapiz = accionBoton,
                 resumenPcPrincipal = pc1Txt,
                 resumenPcSecundaria = pc2Txt,
                 resumenDrive = driveTxt,
                 estadoSync = indSync,
                 etiquetaEstadoSync = etiqSync,
+            )
+        }
+    }
+
+    /** Cierra en el Editor cualquier pestaña abierta cuyos cuadernos fueron eliminados (local o Drive). */
+    fun cerrarPestanasSiExisten(docIds: Set<String>) {
+        if (docIds.isEmpty()) return
+        for (id in docIds) {
+            escritorJournal.cerrarSesion(id)
+            historialesPorDoc.remove(id)
+            paginaCompiladaPorDoc.remove(id)
+        }
+        _ui.update { st ->
+            val restantes = st.pestanasAbiertas.filterNot { it.docId in docIds }
+            val eraActivo = st.docActivoId in docIds
+            st.copy(
+                pestanasAbiertas = restantes,
+                docActivoId = if (eraActivo) restantes.firstOrNull()?.docId.orEmpty() else st.docActivoId,
+                documento = if (eraActivo) null else st.documento,
+                archivoXopp = if (eraActivo) null else st.archivoXopp,
             )
         }
     }
@@ -747,9 +776,65 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Adapta dinámicamente la curva de presión al lápiz físico detectado (Honor Choice Pencil o universal). */
+    fun alDetectarDispositivoLapiz(nombreDispositivo: String) {
+        val curva = PerfilHonorChoicePencil.curvaParaDispositivo(
+            nombreDispositivoStylus = nombreDispositivo,
+            fabricante = android.os.Build.MANUFACTURER,
+            modelo = android.os.Build.MODEL,
+        )
+        if (_ui.value.curvaPresionActiva != curva) {
+            _ui.update { it.copy(curvaPresionActiva = curva) }
+        }
+    }
+
+    /** Ejecuta la acción configurada al hacer doble toque / pulsar el botón físico del lápiz (`F3.1`). */
+    fun alPulsarBotonFisicoLapiz() {
+        val st = _ui.value
+        when (st.accionBotonLapiz) {
+            AccionBotonLapiz.ALTERNAR_BORRADOR -> {
+                if (st.herramientaActiva == HerramientaEditor.ERASER) {
+                    val volver = herramientaAntesDeBorrador.takeUnless { it == HerramientaEditor.ERASER }
+                        ?: HerramientaEditor.PEN
+                    _ui.update {
+                        it.copy(
+                            herramientaActiva = volver,
+                            popoverAbierto = PopoverEditor.NINGUNO,
+                        )
+                    }
+                    val etiqueta = when (volver) {
+                        HerramientaEditor.PEN -> "Bolígrafo"
+                        HerramientaEditor.HIGHLIGHTER -> "Resaltador"
+                        HerramientaEditor.LASSO -> "Selección"
+                        HerramientaEditor.SHAPES -> "Formas"
+                        HerramientaEditor.VSPACE -> "Espacio vertical"
+                        HerramientaEditor.INSERT -> "Insertar"
+                        HerramientaEditor.ERASER -> "Bolígrafo"
+                    }
+                    mostrarAvisoTemporal(etiqueta)
+                } else {
+                    herramientaAntesDeBorrador = st.herramientaActiva
+                    _ui.update {
+                        it.copy(
+                            herramientaActiva = HerramientaEditor.ERASER,
+                            popoverAbierto = PopoverEditor.NINGUNO,
+                        )
+                    }
+                    mostrarAvisoTemporal("Borrador")
+                }
+            }
+            AccionBotonLapiz.INVOCAR_BARRA -> alternarMicroPildoraInferior()
+            AccionBotonLapiz.DESHACER -> deshacer()
+            AccionBotonLapiz.DESACTIVADO -> Unit
+        }
+    }
+
     // --- Selección de herramientas y propiedades ---
 
     fun seleccionarHerramienta(herramienta: HerramientaEditor) {
+        if (herramienta != HerramientaEditor.ERASER) {
+            herramientaAntesDeBorrador = herramienta
+        }
         _ui.update { st ->
             val popoverHerramienta = when (herramienta) {
                 HerramientaEditor.PEN -> PopoverEditor.PEN

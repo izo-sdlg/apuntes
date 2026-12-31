@@ -2,6 +2,7 @@ package com.conexion.apuntes.ui.sync
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.wifi.WifiManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +10,9 @@ import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.Portapapeles
 import com.conexion.apuntes.ServicioPortapapeles
+import com.conexion.apuntes.datos.ActualizadorAndroid
+import com.conexion.apuntes.datos.PaqueteActualizacion
+import com.conexion.apuntes.motor.AccionBotonLapiz
 import com.conexion.apuntes.ui.tema.ModoTema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +72,15 @@ data class EstadoTransferenciaUi(
     val ultimoFallo: String = "",
     val puntaQuietaMs: Int = 460,
     val touchDrawing: Boolean = false,
+    val accionBotonLapiz: AccionBotonLapiz = AccionBotonLapiz.ALTERNAR_BORRADOR,
     val modoTema: ModoTema = ModoTema.PAPEL_CALIDO,
+    val versionInstalada: String = "",
+    val actualizacionDisponible: PaqueteActualizacion? = null,
+    val buscandoActualizacion: Boolean = false,
+    val descargandoActualizacion: Boolean = false,
+    val progresoActualizacion: Float = 0f,
+    val textoProgresoActualizacion: String = "",
+    val apkActualizacionListo: Boolean = false,
 )
 
 class TransferenciaViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,6 +88,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
     companion object {
         const val PREF_PUNTA_QUIETA_MS = "punta_quieta_ms"
         const val PREF_TOUCH_DRAWING = "touch_drawing_habilitado"
+        const val PREF_ACCION_BOTON_LAPIZ = "accion_boton_lapiz"
         const val PREF_MODO_TEMA = "modo_tema_papel_calmo"
     }
 
@@ -90,6 +103,7 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
         Envio.registrarObservadorCola(observadorCola)
         refrescar()
         comprobarPcsSilencioso()
+        buscarActualizacion(manual = false)
     }
 
     override fun onCleared() {
@@ -109,9 +123,13 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
         val fallo = prefs.getString(ServicioPortapapeles.FALLO, "") ?: ""
         val holdMs = prefs.getInt(PREF_PUNTA_QUIETA_MS, 460)
         val dibujoDedo = prefs.getBoolean(PREF_TOUCH_DRAWING, false)
+        val accionBoton = AccionBotonLapiz.desdeCodigo(
+            prefs.getString(PREF_ACCION_BOTON_LAPIZ, AccionBotonLapiz.ALTERNAR_BORRADOR.codigo),
+        )
         val tema = ModoTema.desdeCodigo(prefs.getString(PREF_MODO_TEMA, ModoTema.PAPEL_CALIDO.codigo))
 
         val driveConf = Drive.configurado(app)
+        val versionActual = ActualizadorAndroid.versionInstalada(app).versionName
         val driveAuth = Drive.autorizado(app)
         val driveLecturaClases = Drive.tieneAccesoLecturaClases(app)
         val diasDrive = Drive.diasConectado(app)
@@ -200,7 +218,9 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
                 ultimoFallo = fallo,
                 puntaQuietaMs = holdMs,
                 touchDrawing = dibujoDedo,
+                accionBotonLapiz = accionBoton,
                 modoTema = tema,
+                versionInstalada = versionActual,
             )
         }
     }
@@ -425,6 +445,11 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
         _ui.update { it.copy(touchDrawing = habilitado) }
     }
 
+    fun guardarAccionBotonLapiz(accion: AccionBotonLapiz) {
+        Envio.prefs(app).edit().putString(PREF_ACCION_BOTON_LAPIZ, accion.codigo).apply()
+        _ui.update { it.copy(accionBotonLapiz = accion) }
+    }
+
     fun guardarModoTema(modo: ModoTema) {
         Envio.prefs(app).edit().putString(PREF_MODO_TEMA, modo.codigo).apply()
         _ui.update { it.copy(modoTema = modo) }
@@ -432,6 +457,91 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
 
     fun limpiarMensaje() {
         _ui.update { it.copy(mensajeEstado = "") }
+    }
+
+    fun buscarActualizacion(manual: Boolean) {
+        if (_ui.value.descargandoActualizacion) return
+        val versionActual = ActualizadorAndroid.versionInstalada(app).versionName
+        _ui.update { it.copy(versionInstalada = versionActual, buscandoActualizacion = true) }
+        viewModelScope.launch {
+            val pkg = withContext(Dispatchers.IO) {
+                ActualizadorAndroid.buscarActualizacion(app)
+            }
+            val listo = pkg != null && ActualizadorAndroid.apkVerificadoEnCache(app, pkg) != null
+            _ui.update { st ->
+                st.copy(
+                    versionInstalada = versionActual,
+                    actualizacionDisponible = pkg,
+                    buscandoActualizacion = false,
+                    apkActualizacionListo = listo,
+                    mensajeEstado = when {
+                        !manual -> st.mensajeEstado
+                        pkg != null -> "Actualización v${pkg.versionName} disponible en Drive."
+                        !Drive.tieneAccesoLecturaClases(app) -> "Conecta Google Drive para buscar actualizaciones."
+                        else -> "Ya tienes la última versión (v$versionActual)."
+                    },
+                )
+            }
+        }
+    }
+
+    fun descargarEInstalarActualizacion(onLanzarIntent: (Intent) -> Unit) {
+        val pkg = _ui.value.actualizacionDisponible ?: return
+        if (_ui.value.descargandoActualizacion) return
+        viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    descargandoActualizacion = true,
+                    progresoActualizacion = 0f,
+                    textoProgresoActualizacion = "Descargando v${pkg.versionName}…",
+                )
+            }
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    ActualizadorAndroid.descargarYVerificarApk(app, pkg) { pct, msg ->
+                        _ui.update {
+                            it.copy(
+                                progresoActualizacion = pct,
+                                textoProgresoActualizacion = msg,
+                            )
+                        }
+                    }
+                }
+                val requierePermiso = ActualizadorAndroid.necesitaPermisoFuentesDesconocidas(app)
+                _ui.update {
+                    it.copy(
+                        descargandoActualizacion = false,
+                        progresoActualizacion = 1f,
+                        apkActualizacionListo = true,
+                        textoProgresoActualizacion = if (requierePermiso) {
+                            "Activa «Permitir desde esta fuente» y toca «Instalar»"
+                        } else {
+                            ""
+                        },
+                        mensajeEstado = if (requierePermiso) {
+                            "Activa «Permitir desde esta fuente» para Apuntes, vuelve atrás y toca «Instalar»."
+                        } else {
+                            it.mensajeEstado
+                        },
+                    )
+                }
+                val intent = if (requierePermiso) {
+                    ActualizadorAndroid.crearIntentPermisoFuentesDesconocidas(app)
+                } else {
+                    ActualizadorAndroid.crearIntentInstalarApk(app, apk)
+                }
+                onLanzarIntent(intent)
+            } catch (e: Exception) {
+                val msg = e.message ?: "No se pudo descargar la actualización."
+                _ui.update {
+                    it.copy(
+                        descargandoActualizacion = false,
+                        textoProgresoActualizacion = "",
+                        mensajeEstado = msg,
+                    )
+                }
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

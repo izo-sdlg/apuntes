@@ -940,6 +940,340 @@ public final class Drive {
         return agruparCandidatosClases(candidatos);
     }
 
+    // --- Sincronización de manifiestos (`materias.json` / `eliminados.json`) y papelera en Drive ---
+
+    private static String encontrarOCrearCarpetaApuntesConToken(
+            String bearerToken, boolean crearSiNoExiste) throws IOException {
+        List<String> candidatas = new ArrayList<>();
+        candidatas.addAll(buscarCarpetasPorNombreConToken(bearerToken, CARPETA_APUNTES, "root"));
+        for (String id : buscarCarpetasPorNombreConToken(bearerToken, CARPETA_APUNTES, null)) {
+            if (!candidatas.contains(id)) {
+                candidatas.add(id);
+            }
+        }
+        for (String apuntesId : candidatas) {
+            if (!buscarCarpetasPorNombreConToken(bearerToken, CARPETA_CLASES, apuntesId).isEmpty()) {
+                return apuntesId;
+            }
+        }
+        if (!candidatas.isEmpty()) {
+            return candidatas.get(0);
+        }
+        if (!crearSiNoExiste) {
+            return "";
+        }
+        JSONObject meta = new JSONObject();
+        try {
+            meta.put("name", CARPETA_APUNTES);
+            meta.put("mimeType", CARPETA);
+            meta.put("parents", new JSONArray().put("root"));
+        } catch (Exception e) {
+            throw new IOException("No pude preparar carpeta Apuntes");
+        }
+        byte[] resp = peticionConToken(
+                bearerToken,
+                "POST",
+                ARCHIVOS + "?fields=id",
+                meta.toString().getBytes(StandardCharsets.UTF_8),
+                "application/json; charset=UTF-8");
+        return json(resp).optString("id", "");
+    }
+
+    private static String buscarArchivoPorNombreEnCarpetaConToken(
+            String bearerToken, String nombreArchivo, String carpetaId) throws IOException {
+        if (carpetaId == null || carpetaId.isEmpty()) return "";
+        String q = "name='" + escaparConsulta(nombreArchivo) + "'"
+                + " and '" + escaparConsulta(carpetaId) + "' in parents"
+                + " and mimeType != '" + CARPETA + "'"
+                + " and trashed=false";
+        String url = ARCHIVOS + "?q=" + codificar(q)
+                + "&fields=" + codificar("files(id,modifiedTime)")
+                + "&orderBy=" + codificar("modifiedTime desc")
+                + "&pageSize=1";
+        JSONObject obj = json(peticionConToken(bearerToken, "GET", url, null, null));
+        JSONArray arr = obj.optJSONArray("files");
+        if (arr != null && arr.length() > 0) {
+            return arr.optJSONObject(0).optString("id", "");
+        }
+        return "";
+    }
+
+    /** Callback de progreso para descargas grandes desde Drive (ej. actualizaciones `.apk`). */
+    public interface ProgresoDescarga {
+        void onProgreso(long descargados, long total);
+    }
+
+    private static String buscarSubcarpetaEnApuntesConToken(
+            String bearerToken, String nombreSubcarpeta) throws IOException {
+        if (nombreSubcarpeta == null || nombreSubcarpeta.trim().isEmpty()) {
+            return "";
+        }
+        String apuntesId = encontrarOCrearCarpetaApuntesConToken(bearerToken, false);
+        if (apuntesId.isEmpty()) {
+            return "";
+        }
+        List<String> sub = buscarCarpetasPorNombreConToken(bearerToken, nombreSubcarpeta.trim(), apuntesId);
+        return sub.isEmpty() ? "" : sub.get(0);
+    }
+
+    /** Lee un archivo de texto UTF-8 dentro de `Mi unidad/Apuntes/<subcarpeta>/` (ej. `app/actualizaciones.json`). */
+    public static String leerTextoEnSubcarpetaApuntes(
+            Context c, String subcarpeta, String nombreArchivo) throws IOException {
+        if (!autorizado(c) || nombreArchivo == null || nombreArchivo.trim().isEmpty()) {
+            return null;
+        }
+        String bearer = token(c);
+        String subId = buscarSubcarpetaEnApuntesConToken(bearer, subcarpeta);
+        if (subId.isEmpty()) {
+            return null;
+        }
+        String fileId = buscarArchivoPorNombreEnCarpetaConToken(bearer, nombreArchivo.trim(), subId);
+        if (fileId.isEmpty()) {
+            return null;
+        }
+        byte[] bytes = peticionConToken(
+                bearer, "GET", ARCHIVOS + "/" + codificar(fileId) + "?alt=media", null, null);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Descarga atómicamente un archivo ubicado en `Mi unidad/Apuntes/<subcarpeta>/<nombreArchivo>`
+     * reportando progreso en bloques de 64 KB.
+     */
+    public static boolean descargarArchivoEnSubcarpetaApuntes(
+            Context c,
+            String subcarpeta,
+            String nombreArchivo,
+            File destino,
+            long tamanoEsperado,
+            ProgresoDescarga progreso) throws IOException {
+        if (!autorizado(c) || nombreArchivo == null || nombreArchivo.trim().isEmpty() || destino == null) {
+            return false;
+        }
+        String bearer = token(c);
+        String subId = buscarSubcarpetaEnApuntesConToken(bearer, subcarpeta);
+        if (subId.isEmpty()) {
+            return false;
+        }
+        String fileId = buscarArchivoPorNombreEnCarpetaConToken(bearer, nombreArchivo.trim(), subId);
+        if (fileId.isEmpty()) {
+            return false;
+        }
+        File padre = destino.getParentFile();
+        if (padre != null) {
+            padre.mkdirs();
+        }
+        File temporal = new File(padre, destino.getName() + ".part");
+        HttpURLConnection con = null;
+        try {
+            URL url = new URL(ARCHIVOS + "/" + codificar(fileId) + "?alt=media");
+            con = (HttpURLConnection) url.openConnection();
+            con.setRequestMethod("GET");
+            con.setConnectTimeout(15_000);
+            con.setReadTimeout(60_000);
+            con.setRequestProperty("Authorization", "Bearer " + bearer);
+            int codigo = con.getResponseCode();
+            if (codigo < 200 || codigo >= 300) {
+                throw new IOException("Google Drive respondió HTTP " + codigo + " al descargar " + nombreArchivo);
+            }
+            long total = con.getContentLengthLong();
+            if (total <= 0L) {
+                total = tamanoEsperado;
+            }
+            long leidos = 0L;
+            long ultimoAviso = 0L;
+            try (InputStream in = con.getInputStream();
+                 OutputStream out = new FileOutputStream(temporal)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    leidos += n;
+                    if (progreso != null && (leidos - ultimoAviso >= 256 * 1024 || (total > 0L && leidos >= total))) {
+                        ultimoAviso = leidos;
+                        progreso.onProgreso(leidos, total);
+                    }
+                }
+            }
+            if (leidos <= 0L) {
+                temporal.delete();
+                return false;
+            }
+            if (progreso != null) {
+                progreso.onProgreso(leidos, total > 0L ? total : leidos);
+            }
+            if (destino.exists()) {
+                destino.delete();
+            }
+            if (!temporal.renameTo(destino)) {
+                try (InputStream in = new FileInputStream(temporal);
+                     OutputStream out = new FileOutputStream(destino)) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                }
+                temporal.delete();
+            }
+            return true;
+        } catch (IOException e) {
+            temporal.delete();
+            throw e;
+        } finally {
+            if (con != null) {
+                con.disconnect();
+            }
+        }
+    }
+
+    /** Lee un archivo de texto UTF-8 (ej. `materias.json` o `eliminados.json`) dentro de `Mi unidad/Apuntes/`. */
+    public static String leerTextoEnCarpetaApuntes(Context c, String nombreArchivo) throws IOException {
+        if (!autorizado(c) || nombreArchivo == null || nombreArchivo.trim().isEmpty()) {
+            return null;
+        }
+        String bearer = token(c);
+        String apuntesId = encontrarOCrearCarpetaApuntesConToken(bearer, false);
+        if (apuntesId.isEmpty()) {
+            return null;
+        }
+        String fileId = buscarArchivoPorNombreEnCarpetaConToken(bearer, nombreArchivo.trim(), apuntesId);
+        if (fileId.isEmpty()) {
+            return null;
+        }
+        byte[] bytes = peticionConToken(bearer, "GET", ARCHIVOS + "/" + codificar(fileId) + "?alt=media", null, null);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** Escribe o actualiza en sitio (`PATCH` si existe, `POST` si no) un JSON dentro de `Mi unidad/Apuntes/`. */
+    public static boolean escribirTextoEnCarpetaApuntes(
+            Context c, String nombreArchivo, String contenidoJson) throws IOException {
+        if (!autorizado(c) || nombreArchivo == null || nombreArchivo.trim().isEmpty() || contenidoJson == null) {
+            return false;
+        }
+        String bearer = token(c);
+        String apuntesId = encontrarOCrearCarpetaApuntesConToken(bearer, true);
+        if (apuntesId.isEmpty()) {
+            return false;
+        }
+        String fileId = buscarArchivoPorNombreEnCarpetaConToken(bearer, nombreArchivo.trim(), apuntesId);
+        String idFinal = subirOActualizarBytesConToken(
+                bearer,
+                contenidoJson.getBytes(StandardCharsets.UTF_8),
+                nombreArchivo.trim(),
+                apuntesId,
+                "",
+                "",
+                fileId,
+                "application/json; charset=UTF-8");
+        return idFinal != null && !idFinal.isEmpty();
+    }
+
+    /** Envía un archivo de Google Drive a la papelera (`trashed = true`, seguro y sin error si ya no existe). */
+    public static boolean enviarAPapelera(Context c, String fileId) throws IOException {
+        if (!autorizado(c) || fileId == null || fileId.trim().isEmpty()) {
+            return false;
+        }
+        return enviarAPapeleraConToken(token(c), fileId.trim());
+    }
+
+    static boolean enviarAPapeleraConToken(String bearerToken, String fileId) throws IOException {
+        try {
+            byte[] cuerpo = "{\"trashed\":true}".getBytes(StandardCharsets.UTF_8);
+            peticionConToken(
+                    bearerToken,
+                    "PATCH",
+                    ARCHIVOS + "/" + codificar(fileId) + "?fields=id,trashed",
+                    cuerpo,
+                    "application/json; charset=UTF-8");
+            return true;
+        } catch (HttpStatusException e) {
+            if (e.codigo == 404) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
+    /** Envía a papelera cualquier copia pendiente de un cuaderno en `Apuntes-tableta/` (por `doc_id` o nombre). */
+    public static int eliminarEnBuzonPorDocONombre(Context c, String docId, String tituloBase) {
+        if (!autorizado(c)) return 0;
+        int borrados = 0;
+        try {
+            String bearer = token(c);
+            if (docId != null && !docId.trim().isEmpty()) {
+                String q = "appProperties has { key='doc_id' and value='" + escaparConsulta(docId.trim()) + "' } and trashed=false";
+                for (EntradaCrudaDrive item : listarPorConsultaConToken(bearer, q)) {
+                    try {
+                        if (enviarAPapeleraConToken(bearer, item.id)) borrados++;
+                    } catch (IOException ignorada) {
+                    }
+                }
+            }
+            List<String> buzones = buscarCarpetasPorNombreConToken(bearer, RAIZ, "root");
+            if (!buzones.isEmpty() && tituloBase != null && !tituloBase.trim().isEmpty()) {
+                String titNorm = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
+                        .normalizarTituloNota(tituloBase);
+                List<EntradaCrudaDrive> hijos = listarHijosDeCarpetasConToken(bearer, buzones, false);
+                List<String> subCarpetas = new ArrayList<>();
+                List<EntradaCrudaDrive> candidatos = new ArrayList<>();
+                for (EntradaCrudaDrive e : hijos) {
+                    if (e.esCarpeta()) subCarpetas.add(e.id);
+                    else candidatos.add(e);
+                }
+                if (!subCarpetas.isEmpty()) {
+                    candidatos.addAll(listarHijosDeCarpetasConToken(bearer, subCarpetas, true));
+                }
+                for (EntradaCrudaDrive cand : candidatos) {
+                    String nNorm = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
+                            .normalizarTituloNota(cand.name);
+                    if (!titNorm.isEmpty() && titNorm.equals(nNorm)) {
+                        try {
+                            if (enviarAPapeleraConToken(bearer, cand.id)) borrados++;
+                        } catch (IOException ignorada) {
+                        }
+                    }
+                }
+            }
+        } catch (IOException ignorada) {
+        }
+        return borrados;
+    }
+
+    /** Lista los títulos normalizados actualmente en espera en el buzón `Apuntes-tableta/`. */
+    public static java.util.Set<String> listarNombresEnBuzonTableta(Context c) {
+        java.util.Set<String> nombres = new java.util.HashSet<>();
+        if (!autorizado(c)) return nombres;
+        try {
+            String bearer = token(c);
+            List<String> buzones = buscarCarpetasPorNombreConToken(bearer, RAIZ, "root");
+            if (buzones.isEmpty()) return nombres;
+            List<EntradaCrudaDrive> hijos = listarHijosDeCarpetasConToken(bearer, buzones, false);
+            List<String> subCarpetas = new ArrayList<>();
+            for (EntradaCrudaDrive e : hijos) {
+                if (e.esCarpeta()) {
+                    subCarpetas.add(e.id);
+                } else if (!esNombreOcultoOInterno(e.name)) {
+                    String n = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
+                            .normalizarTituloNota(e.name);
+                    if (!n.isEmpty()) nombres.add(n);
+                    if (!e.docId.isEmpty()) nombres.add("id:" + e.docId.toLowerCase(Locale.ROOT));
+                }
+            }
+            if (!subCarpetas.isEmpty()) {
+                for (EntradaCrudaDrive e : listarHijosDeCarpetasConToken(bearer, subCarpetas, true)) {
+                    if (esNombreOcultoOInterno(e.name)) continue;
+                    String n = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
+                            .normalizarTituloNota(e.name);
+                    if (!n.isEmpty()) nombres.add(n);
+                    if (!e.docId.isEmpty()) nombres.add("id:" + e.docId.toLowerCase(Locale.ROOT));
+                }
+            }
+        } catch (IOException ignorada) {
+        }
+        return nombres;
+    }
+
     /** Descarga un archivo de Google Drive al disco de forma atómica (`.part` → destino). */
     public static void descargarArchivo(Context c, String fileId, File destino) throws IOException {
         descargarArchivoConToken(token(c), fileId, destino);

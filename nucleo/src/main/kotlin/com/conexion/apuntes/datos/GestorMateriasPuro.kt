@@ -72,6 +72,8 @@ object GestorMateriasPuro {
         locales: List<MateriaGuardada>,
         ocultas: Set<String>,
     ): List<MateriaGuardada> {
+        val ocultasRaw = ocultas.map { normalizarClave(it) }.filter { it.isNotEmpty() }.toSet()
+        val ocultasExpand = ManifiestoSincronizacionDrive.expandirOcultasConAliases(ocultasRaw)
         val porClave = LinkedHashMap<String, MateriaGuardada>()
 
         for ((nombreRaw, cortoRaw) in base) {
@@ -80,8 +82,19 @@ object GestorMateriasPuro {
             val corto = limpiarNombreMateria(cortoRaw).ifEmpty { nombre }
             val kNombre = normalizarClave(nombre)
             val kCorto = normalizarClave(corto)
-            if (kNombre in ocultas || (kCorto.isNotEmpty() && kCorto in ocultas)) continue
-            porClave[kNombre] = MateriaGuardada(nombre = nombre, corto = corto, colorArgb = null)
+            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nombre)
+            if (kNombre in ocultasExpand || kCanon in ocultasExpand ||
+                (kCorto.isNotEmpty() && kCorto in ocultasExpand)
+            ) {
+                continue
+            }
+            val existente = porClave[kCanon]
+            if (existente == null) {
+                porClave[kCanon] = MateriaGuardada(nombre = nombre, corto = corto, colorArgb = null)
+            } else if (nombre.length > existente.nombre.length) {
+                // Preferir el nombre completo ("Arquitectura de Computadores") sobre la carpeta alias ("Arqui")
+                porClave[kCanon] = existente.copy(nombre = nombre)
+            }
         }
 
         for (loc in locales) {
@@ -90,11 +103,17 @@ object GestorMateriasPuro {
             val corto = limpiarNombreMateria(loc.corto).ifEmpty { nombre }
             val kNombre = normalizarClave(nombre)
             val kCorto = normalizarClave(corto)
-            if (kNombre in ocultas || (kCorto.isNotEmpty() && kCorto in ocultas)) continue
-            val existente = porClave[kNombre]
-            porClave[kNombre] = if (existente != null) {
+            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nombre)
+            // Las materias explícitamente guardadas por el usuario en `locales` solo se ocultan
+            // si su clave exacta está en `ocultasRaw` (permite renombrar "Arquitectura..." -> "Arqui").
+            if (kNombre in ocultasRaw || (kCorto.isNotEmpty() && kCorto in ocultasRaw)) {
+                continue
+            }
+            val existente = porClave[kCanon]
+            porClave[kCanon] = if (existente != null) {
                 existente.copy(
                     nombre = nombre,
+                    corto = corto,
                     colorArgb = loc.colorArgb ?: existente.colorArgb,
                 )
             } else {

@@ -28,7 +28,9 @@ import java.io.StringWriter
 class MainActivity : ComponentActivity() {
 
     private var escuchaTeclasDiagnostico: ((KeyEvent) -> Unit)? = null
+    private var escuchaBotonLapizEditor: ((KeyEvent) -> Boolean)? = null
     private val solicitudAbrirDocId = mutableStateOf<String?>(null)
+    private val solicitudAbrirDiagnostico = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,9 +44,12 @@ class MainActivity : ComponentActivity() {
             AppApuntes(
                 docIdSolicitudExterna = solicitudAbrirDocId.value,
                 onConsumirSolicitudExterna = { solicitudAbrirDocId.value = null },
+                abrirDiagnosticoExterno = solicitudAbrirDiagnostico.value,
+                onConsumirAbrirDiagnostico = { solicitudAbrirDiagnostico.value = false },
                 onActualizarBarrasSistema = { oscuro -> aplicarBarrasSistema(oscuro) },
                 onPedirPermisoNotificaciones = { pedirNotificaciones() },
                 registrarEscuchaTeclas = { escucha -> escuchaTeclasDiagnostico = escucha },
+                registrarEscuchaBotonLapiz = { escucha -> escuchaBotonLapizEditor = escucha },
             )
         }
     }
@@ -60,10 +65,14 @@ class MainActivity : ComponentActivity() {
         if (docId != null) {
             solicitudAbrirDocId.value = docId
         }
+        if (intent?.getBooleanExtra(EXTRA_ABRIR_DIAGNOSTICO, false) == true) {
+            solicitudAbrirDiagnostico.value = true
+        }
     }
 
     companion object {
         const val EXTRA_ABRIR_DOC_ID = "com.conexion.apuntes.EXTRA_ABRIR_DOC_ID"
+        const val EXTRA_ABRIR_DIAGNOSTICO = "com.conexion.apuntes.EXTRA_ABRIR_DIAGNOSTICO"
     }
 
     override fun onResume() {
@@ -112,14 +121,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         escuchaTeclasDiagnostico?.invoke(event)
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        escuchaTeclasDiagnostico?.invoke(event)
-        return super.onKeyUp(keyCode, event)
+        if (escuchaBotonLapizEditor?.invoke(event) == true) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun aplicarBarrasSistema(esOscuro: Boolean) {

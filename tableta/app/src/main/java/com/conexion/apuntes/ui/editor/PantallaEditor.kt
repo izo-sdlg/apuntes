@@ -1,6 +1,9 @@
 package com.conexion.apuntes.ui.editor
 
 import android.net.Uri
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -54,7 +57,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.conexion.apuntes.motor.CallbacksGestorEntrada
 import com.conexion.apuntes.motor.EstadoHaloPuntaQuieta
+import com.conexion.apuntes.motor.FiltroDebounceBotonLapiz
 import com.conexion.apuntes.motor.GestorEntradaStylus
+import com.conexion.apuntes.motor.PerfilHonorChoicePencil
 import com.conexion.apuntes.motor.VistaLienzo
 import com.conexion.apuntes.ui.tema.IconoCalmo
 import com.conexion.apuntes.ui.tema.IconosPapelCalmo
@@ -87,6 +92,7 @@ fun PantallaEditor(
     onVolverBiblioteca: () -> Unit,
     onAbrirTransferencia: () -> Unit,
     onDocumentoRenombrado: () -> Unit = {},
+    registrarEscuchaBotonLapiz: (((KeyEvent) -> Boolean)?) -> Unit = {},
 ) {
     val c = LocalPapelCalmo.current
     val context = LocalContext.current
@@ -165,6 +171,7 @@ fun PantallaEditor(
         estado.grosorBoligrafoPt,
         estado.estiloLineaBoligrafo,
         estado.presionHabilitada,
+        estado.curvaPresionActiva,
         estado.rellenoAlpha,
         estado.grosorResaltadorPt,
         estado.opacidadResaltador,
@@ -178,6 +185,33 @@ fun PantallaEditor(
         c.esOscuro,
     ) {
         estado.aConfiguracionTrazo(c)
+    }
+
+    // Escucha del botón físico / doble toque del lápiz activo (Honor Choice Pencil keyCode=755 y Android 14+ stylus keys)
+    DisposableEffect(viewModel, registrarEscuchaBotonLapiz) {
+        val debounce = FiltroDebounceBotonLapiz()
+        registrarEscuchaBotonLapiz { keyEvent ->
+            val esBoton = PerfilHonorChoicePencil.esEventoBotonPrimarioLapiz(
+                keyCode = keyEvent.keyCode,
+                scanCode = keyEvent.scanCode,
+                deviceName = keyEvent.device?.name,
+                sources = keyEvent.source or (keyEvent.device?.sources ?: 0),
+            )
+            if (!esBoton) {
+                false
+            } else {
+                if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                    if (debounce.aceptar(SystemClock.uptimeMillis())) {
+                        vistaLienzoRef?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        viewModel.alPulsarBotonFisicoLapiz()
+                    }
+                }
+                true
+            }
+        }
+        onDispose {
+            registrarEscuchaBotonLapiz(null)
+        }
     }
 
     DisposableEffect(viewModel) {
@@ -296,6 +330,14 @@ fun PantallaEditor(
 
                                 override fun alRehacerPorGesto() {
                                     viewModel.rehacer()
+                                }
+
+                                override fun alPulsarBotonLapiz() {
+                                    viewModel.alPulsarBotonFisicoLapiz()
+                                }
+
+                                override fun alDetectarDispositivoLapiz(nombreDispositivo: String) {
+                                    viewModel.alDetectarDispositivoLapiz(nombreDispositivo)
                                 }
 
                                 override fun interceptarEntradaLapiz(

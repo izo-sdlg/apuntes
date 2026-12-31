@@ -37,14 +37,26 @@ sealed interface RutaApuntes {
 fun AppApuntes(
     docIdSolicitudExterna: String? = null,
     onConsumirSolicitudExterna: () -> Unit = {},
+    abrirDiagnosticoExterno: Boolean = false,
+    onConsumirAbrirDiagnostico: () -> Unit = {},
     onActualizarBarrasSistema: (esOscuro: Boolean) -> Unit,
     onPedirPermisoNotificaciones: () -> Unit,
     registrarEscuchaTeclas: (((KeyEvent) -> Unit)?) -> Unit,
+    registrarEscuchaBotonLapiz: (((KeyEvent) -> Boolean)?) -> Unit = {},
 ) {
     val contexto = LocalContext.current
     val bibliotecaVm: BibliotecaViewModel = viewModel()
     val editorVm: EditorViewModel = viewModel()
     val transferenciaVm: TransferenciaViewModel = viewModel()
+
+    androidx.compose.runtime.DisposableEffect(bibliotecaVm, editorVm) {
+        bibliotecaVm.onCuadernosEliminados = { ids ->
+            editorVm.cerrarPestanasSiExisten(ids)
+        }
+        onDispose {
+            bibliotecaVm.onCuadernosEliminados = null
+        }
+    }
 
     var ruta by remember { mutableStateOf<RutaApuntes>(RutaApuntes.Biblioteca) }
     var origenTransferencia by remember { mutableStateOf<RutaApuntes>(RutaApuntes.Biblioteca) }
@@ -56,6 +68,13 @@ fun AppApuntes(
             docAbiertoId = docIdSolicitudExterna
             ruta = RutaApuntes.Editor(docIdSolicitudExterna)
             onConsumirSolicitudExterna()
+        }
+    }
+
+    LaunchedEffect(abrirDiagnosticoExterno) {
+        if (abrirDiagnosticoExterno) {
+            ruta = RutaApuntes.DiagnosticoLapiz
+            onConsumirAbrirDiagnostico()
         }
     }
 
@@ -134,6 +153,7 @@ fun AppApuntes(
                     ruta = RutaApuntes.Transferencia
                 },
                 onDocumentoRenombrado = { bibliotecaVm.recargar() },
+                registrarEscuchaBotonLapiz = registrarEscuchaBotonLapiz,
             )
 
             RutaApuntes.Transferencia -> PantallaTransferencia(

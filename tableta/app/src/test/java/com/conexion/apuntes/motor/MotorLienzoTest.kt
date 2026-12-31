@@ -384,4 +384,45 @@ class MotorLienzoTest {
         )
         assertEquals(3.5f, camZoomRotada.zoom, 0.01f)
     }
+
+    @Test
+    fun catmullRomNoDisparaPicosEnVAnteEsquinasAgudasDeEscrituraManuscrita() {
+        // Trazo manuscrito con giro agudo > 56° seguido de curva suave (caso esquinaInicio != esquinaFin
+        // que antes desalineaba t1/t3 con px0/px3 y disparaba un pico gigante en «V» / triángulo).
+        val puntos = floatArrayOf(
+            10f, 10f,
+            20f, 10f, // esquina aguda (90°) hacia abajo
+            20f, 22f, // seguido de segmento suave
+            26f, 30f, // curva suave
+            34f, 34f, // esquina aguda hacia arriba
+            34f, 20f,
+        )
+        val anchos = FloatArray(puntos.size / 2) { 0.85f }
+        val muestras = MotorTrazo.muestrearCatmullRomCrudo(
+            puntos = puntos,
+            anchosPorPunto = anchos,
+            numPuntos = puntos.size / 2,
+            subdivisionesMax = 6,
+            pasoObjetivoPt = 0.5f,
+        )
+
+        assertTrue("Debe generar muestras suavizadas", muestras.cantidad > puntos.size / 2)
+        for (i in 0 until muestras.cantidad) {
+            val mx = muestras.x(i)
+            val my = muestras.y(i)
+            assertTrue("Muestra x=$mx fuera de rango [8..36] (pico en V detectado)", mx in 8f..36f)
+            assertTrue("Muestra y=$my fuera de rango [8..36] (pico en V detectado)", my in 8f..36f)
+        }
+
+        // También preservar aristas 100 % rectas en polígonos (ej. rectángulo cerrado)
+        val rect = floatArrayOf(10f, 10f, 60f, 10f, 60f, 40f, 10f, 40f, 10f, 10f)
+        val mRect = MotorTrazo.muestrearCatmullRomCrudo(
+            puntos = rect,
+            anchosPorPunto = FloatArray(5) { 1f },
+            numPuntos = 5,
+            subdivisionesMax = 6,
+            pasoObjetivoPt = 0.5f,
+        )
+        assertEquals("Aristas de rectángulo deben permanecer rectas sin nodos curvos extra", 5, mRect.cantidad)
+    }
 }

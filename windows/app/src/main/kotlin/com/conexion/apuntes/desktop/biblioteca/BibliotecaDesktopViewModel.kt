@@ -2,8 +2,15 @@ package com.conexion.apuntes.desktop.biblioteca
 
 import androidx.compose.ui.graphics.Color
 import com.conexion.apuntes.datos.GestorMateriasPuro
+import com.conexion.apuntes.datos.ManifiestoActualizaciones
+import com.conexion.apuntes.datos.ManifiestoEliminadosDrive
+import com.conexion.apuntes.datos.ManifiestoMateriasDrive
+import com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
 import com.conexion.apuntes.datos.MateriaGuardada
+import com.conexion.apuntes.datos.PaqueteActualizacion
+import com.conexion.apuntes.datos.RegistroBajaNota
 import com.conexion.apuntes.datos.ResultadoEdicionMateria
+import com.conexion.apuntes.desktop.datos.ActualizadorDesktop
 import com.conexion.apuntes.desktop.datos.ArchivadorBandejas
 import com.conexion.apuntes.desktop.datos.BaseDatosDesktop
 import com.conexion.apuntes.desktop.datos.ConfigConexionDesktop
@@ -44,6 +51,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -89,6 +98,16 @@ data class CuadernoDesktopUi(
     val extractoBusqueda: String = "",
 )
 
+data class EstadoActualizacionDesktopUi(
+    val versionActual: String = ActualizadorDesktop.versionActual.versionName,
+    val disponible: PaqueteActualizacion? = null,
+    val avisoDescartado: Boolean = false,
+    val verificando: Boolean = false,
+    val enCurso: Boolean = false,
+    val progresoTexto: String? = null,
+    val error: String? = null,
+)
+
 data class EstadoBibliotecaDesktopUi(
     val materias: List<MateriaDesktopUi> = emptyList(),
     val cuadernos: List<CuadernoDesktopUi> = emptyList(),
@@ -108,6 +127,7 @@ data class EstadoBibliotecaDesktopUi(
     val escaneando: Boolean = false,
     val totalNotas: Int = 0,
     val mensajeEstado: String? = null,
+    val actualizacion: EstadoActualizacionDesktopUi = EstadoActualizacionDesktopUi(),
 ) {
     companion object {
         const val TODAS = "Todas"
@@ -132,6 +152,8 @@ class BibliotecaDesktopViewModel(
     iniciarVigilanteAlCrear: Boolean = true,
     iniciarServiciosRedAlCrear: Boolean = false,
     private val onArchivoRemotoActualizado: (File, String) -> Unit = { _, _ -> },
+    private val onArchivosEliminados: (Set<File>, Set<String>) -> Unit = { _, _ -> },
+    private val onSolicitarCierreParaActualizar: () -> Unit = {},
 ) : Closeable {
 
     private val lock = ReentrantLock()
@@ -152,6 +174,18 @@ class BibliotecaDesktopViewModel(
     private var materiasOcultas: MutableSet<String> = LinkedHashSet()
     private var materiasCortas: MutableMap<String, String> = LinkedHashMap()
 
+    private var ultimoMtimeManifiestoMaterias: Long = 0L
+    private var ultimoUtcManifiestoMaterias: Long = 0L
+    private var ultimoMtimeManifiestoEliminados: Long = 0L
+    private var ultimoMtimeManifiestoActualizacion: Long = 0L
+    private var vigilanteManifiestos: ScheduledExecutorService? = null
+
+    private val archivoManifiestoMaterias: File
+        get() = File(config.raiz, ManifiestoSincronizacionDrive.ARCHIVO_MATERIAS)
+
+    private val archivoManifiestoEliminados: File
+        get() = File(config.raiz, ManifiestoSincronizacionDrive.ARCHIVO_ELIMINADOS)
+
     private val _ui = MutableStateFlow(EstadoBibliotecaDesktopUi())
     val ui: StateFlow<EstadoBibliotecaDesktopUi> = _ui.asStateFlow()
 
@@ -165,7 +199,7 @@ class BibliotecaDesktopViewModel(
         }
 
         materiasLocales = config.aMateriasGuardadas().toMutableList()
-        materiasOcultas = config.materiasOcultas.toMutableSet()
+        materiasOcultas = ManifiestoSincronizacionDrive.expandirOcultasConAliases(config.materiasOcultas).toMutableSet()
         materiasCortas = LinkedHashMap(config.materiasCortas)
 
         baseDatos = BaseDatosDesktop(config.baseDatosLocal)
@@ -186,6 +220,11 @@ class BibliotecaDesktopViewModel(
                 }
             },
         )
+
+        // Sincronizar manifiestos compartidos de Drive (`materias.json`, `eliminados.json`, `actualizaciones.json`) al arrancar
+        sincronizarManifiestoMateriasConDrive(publicarSiNoExiste = true)
+        sincronizarManifiestoEliminadosConDrive()
+        verificarActualizacionSilenciosa(forzar = true)
 
         if (iniciarServiciosRedAlCrear) {
             if (config.archivar) {
@@ -226,6 +265,50 @@ class BibliotecaDesktopViewModel(
 
         if (iniciarVigilanteAlCrear) {
             vigilanteDrive.iniciar(escanearAlInicio = true)
+            val sched = Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "apuntes-drive-manifiestos").apply { isDaemon = true }
+            }
+            sched.scheduleWithFixedDelay(
+                {
+                    try {
+                        val cambioMat = sincronizarManifiestoMateriasConDrive(publicarSiNoExiste = false)
+                        val cambioBajas = sincronizarManifiestoEliminadosConDrive()
+                        verificarActualizacionSilenciosa(forzar = false)
+                        if (cambioMat || cambioBajas) {
+                            refrescar()
+                        }
+                    } catch (_: Throwable) {
+                    }
+                },
+                4_000L,
+                4_000L,
+                TimeUnit.MILLISECONDS,
+            )
+            vigilanteManifiestos = sched
+        }
+    }
+
+    /** Cambia en vivo el rol `archivar = true/false` (PC principal vs Laptop 2-en-1) desde el modal `PC + Drive`. */
+    fun cambiarRolArchivar(nuevoArchivar: Boolean) = lock.withLock {
+        if (config.archivar == nuevoArchivar) return@withLock
+        ConfigToml.guardarArchivar(nuevoArchivar, archivoConfig)
+        config = config.copy(archivar = nuevoArchivar)
+        if (servidorLocal != null) {
+            if (nuevoArchivar) {
+                archivadorBandejas.iniciar()
+            } else {
+                archivadorBandejas.close()
+            }
+        }
+        _ui.update {
+            it.copy(
+                archivar = nuevoArchivar,
+                mensajeEstado = if (nuevoArchivar) {
+                    "Rol cambiado a PC principal (Archivador activado)"
+                } else {
+                    "Rol cambiado a Laptop / 2-en-1 (solo lectura/edición, sin archivar bandejas)"
+                },
+            )
         }
     }
 
@@ -264,6 +347,7 @@ class BibliotecaDesktopViewModel(
                 onArchivoRemotoActualizado(evento.archivo, evento.sha256)
             }
             is EventoDrive.ArchivoEliminado -> {
+                onArchivosEliminados(setOf(evento.archivo), emptySet())
                 refrescar()
             }
             is EventoDrive.ErrorVigilancia -> {
@@ -300,6 +384,9 @@ class BibliotecaDesktopViewModel(
                 if (config.archivar) {
                     archivadorBandejas.archivarAhora(esperaMs = 0L)
                 }
+                sincronizarManifiestoMateriasConDrive(publicarSiNoExiste = false)
+                sincronizarManifiestoEliminadosConDrive()
+                verificarActualizacionSilenciosa(forzar = true)
                 val n = vigilanteDrive.escanearEIndexarTodo()
                 _ui.update {
                     it.copy(
@@ -323,7 +410,7 @@ class BibliotecaDesktopViewModel(
 
         for (n in todasNotas) {
             val mat = n.materia.trim().ifBlank { EstadoBibliotecaDesktopUi.SIN_CLASIFICAR }
-            val k = GestorMateriasPuro.normalizarClave(mat)
+            val k = ManifiestoSincronizacionDrive.claveCanonicaMateria(mat)
             conteoPorClave[k] = (conteoPorClave[k] ?: 0) + 1
             nombrePorClave.putIfAbsent(k, mat)
         }
@@ -367,10 +454,13 @@ class BibliotecaDesktopViewModel(
             ),
         )
 
+        val etiquetasVisiblesVistas = HashSet<String>()
         for (m in combinadas) {
-            val k = GestorMateriasPuro.normalizarClave(m.nombre)
+            val k = ManifiestoSincronizacionDrive.claveCanonicaMateria(m.nombre)
             val color = ColoresMaterias.colorDe(m.nombre, m.colorArgb)
             val cortoVisible = resolverEtiquetaCorta(m.nombre, m.corto)
+            val kVisible = GestorMateriasPuro.normalizarClave(cortoVisible)
+            if (kVisible.isNotEmpty() && !etiquetasVisiblesVistas.add(kVisible)) continue
             mapaColorPorClave[k] = color
             mapaCortoPorClave[k] = cortoVisible
             materiasUi.add(
@@ -720,28 +810,77 @@ class BibliotecaDesktopViewModel(
         }
     }
 
-    fun eliminarCuaderno(cuaderno: CuadernoDesktopUi): Boolean = lock.withLock {
-        return try {
-            val archivo = cuaderno.archivo
-            val sidecar = archivoSidecarBgPdf(archivo)
-            if (sidecar != null) {
-                RenderizadorPdfDesktop.cerrarArchivo(sidecar)
-                if (sidecar.isFile) sidecar.delete()
+    fun eliminarCuaderno(cuaderno: CuadernoDesktopUi): Boolean =
+        eliminarCuadernos(listOf(cuaderno)) > 0
+
+    /**
+     * Elimina 1 o varios cuadernos (`.xopp`, `.xopp.bg.pdf`, `.pdf` espejo hermano y copias en
+     * `Apuntes-tableta/`), registra la baja en `Apuntes/eliminados.json` para propagarla a los
+     * demás dispositivos y cierra las pestañas abiertas correspondientes en el Editor.
+     */
+    fun eliminarCuadernos(cuadernos: List<CuadernoDesktopUi>): Int = lock.withLock {
+        if (cuadernos.isEmpty()) return@withLock 0
+        val ahoraMs = System.currentTimeMillis()
+        val bajas = ArrayList<RegistroBajaNota>(cuadernos.size)
+        val archivosBorrados = LinkedHashSet<File>()
+        val docIdsBorrados = LinkedHashSet<String>()
+        var eliminados = 0
+
+        for (cuaderno in cuadernos) {
+            try {
+                val archivo = cuaderno.archivo
+                val sidecar = archivoSidecarBgPdf(archivo)
+                if (sidecar != null) {
+                    RenderizadorPdfDesktop.cerrarArchivo(sidecar)
+                    if (sidecar.isFile) sidecar.delete()
+                }
+                if (cuaderno.esPdfSolo) {
+                    RenderizadorPdfDesktop.cerrarArchivo(archivo)
+                }
+                if (archivo.isFile) {
+                    archivo.delete()
+                }
+                // Borrar también posible .pdf espejo con el mismo nombre base en la misma carpeta
+                if (archivo.name.endsWith(".xopp", ignoreCase = true)) {
+                    val pdfHermano = File(archivo.parentFile ?: File("."), "${archivo.nameWithoutExtension}.pdf")
+                    if (pdfHermano.isFile) {
+                        RenderizadorPdfDesktop.cerrarArchivo(pdfHermano)
+                        pdfHermano.delete()
+                    }
+                }
+                limpiarCopiasEnBuzonTableta(cuaderno.docId, cuaderno.titulo, archivo.nameWithoutExtension)
+
+                baseDatos.eliminarPorId(cuaderno.id)
+                archivosBorrados.add(archivo)
+                if (cuaderno.docId.isNotBlank()) docIdsBorrados.add(cuaderno.docId)
+                bajas.add(
+                    ManifiestoSincronizacionDrive.crearRegistroBaja(
+                        docId = cuaderno.docId,
+                        titulo = cuaderno.titulo,
+                        nombreArchivo = archivo.name,
+                        materia = cuaderno.materia,
+                        eliminadoUtc = ahoraMs,
+                    ),
+                )
+                eliminados++
+            } catch (_: Throwable) {
             }
-            if (cuaderno.esPdfSolo) {
-                RenderizadorPdfDesktop.cerrarArchivo(archivo)
-            }
-            if (archivo.isFile) {
-                archivo.delete()
-            }
-            baseDatos.eliminarPorId(cuaderno.id)
-            refrescar()
-            _ui.update { it.copy(mensajeEstado = "Eliminado «${cuaderno.titulo}»") }
-            true
-        } catch (t: Throwable) {
-            _ui.update { it.copy(mensajeEstado = "No se pudo eliminar: ${t.message}") }
-            false
         }
+
+        if (bajas.isNotEmpty()) {
+            registrarBajasEnDrive(bajas, ahoraMs)
+        }
+        if (archivosBorrados.isNotEmpty() || docIdsBorrados.isNotEmpty()) {
+            onArchivosEliminados(archivosBorrados, docIdsBorrados)
+        }
+        refrescar()
+        val msg = when {
+            eliminados == 0 -> "No se pudo eliminar el apunte"
+            eliminados == 1 -> "Eliminado «${cuadernos.first().titulo}»"
+            else -> "$eliminados apuntes eliminados"
+        }
+        _ui.update { it.copy(mensajeEstado = msg) }
+        eliminados
     }
 
     fun abrirCarpetaEnExplorador(archivo: File) {
@@ -779,12 +918,14 @@ class BibliotecaDesktopViewModel(
             return "Ya existe una materia llamada «$nombre»."
         }
 
-        materiasOcultas.remove(clave)
-        materiasLocales.removeAll { GestorMateriasPuro.normalizarClave(it.nombre) == clave }
+        val equivalentes = ManifiestoSincronizacionDrive.clavesEquivalentesMateria(nombre, nombre)
+        materiasOcultas.removeAll(equivalentes)
+        materiasLocales.removeAll { GestorMateriasPuro.normalizarClave(it.nombre) in equivalentes }
         materiasLocales.add(MateriaGuardada(nombre = nombre, corto = nombre, colorArgb = colorArgb))
 
         File(config.apuntes, nombre).mkdirs()
         persistirMateriasEnToml()
+        publicarManifiestoMateriasEnDrive()
         refrescar()
         _ui.update { it.copy(mensajeEstado = "Materia «$nombre» añadida") }
         null
@@ -833,6 +974,7 @@ class BibliotecaDesktopViewModel(
                 }
 
                 persistirMateriasEnToml()
+                publicarManifiestoMateriasEnDrive()
                 refrescar()
                 _ui.update { it.copy(mensajeEstado = "Materia actualizada: ${resultado.materia.nombre}") }
                 null
@@ -846,26 +988,30 @@ class BibliotecaDesktopViewModel(
     fun eliminarMateria(materia: MateriaDesktopUi): Boolean = lock.withLock {
         if (!materia.editable || GestorMateriasPuro.esNombreReservado(materia.nombre)) return false
 
-        val dirMateria = File(config.apuntes, materia.nombre)
+        val equivalentes = ManifiestoSincronizacionDrive.clavesEquivalentesMateria(materia.nombre, materia.corto)
         val dirSinClasificar = File(config.apuntes, EstadoBibliotecaDesktopUi.SIN_CLASIFICAR)
-        if (dirMateria.isDirectory) {
-            fusionarOMoverDirectorio(dirMateria, dirSinClasificar)
-        }
+
+        // Mover contenido (si existiera) y limpiar tanto la carpeta principal como carpetas alias vacías (ej. `Arqui`)
+        config.apuntes.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") && !it.name.startsWith("_") }
+            ?.filter { GestorMateriasPuro.normalizarClave(it.name) in equivalentes }
+            ?.forEach { dirMatch ->
+                fusionarOMoverDirectorio(dirMatch, dirSinClasificar)
+                eliminarDirectorioVacioRecursivo(dirMatch)
+            }
 
         baseDatos.reasignarMateriaEliminada(materia.nombre, EstadoBibliotecaDesktopUi.SIN_CLASIFICAR)
         vigilanteDrive.escanearEIndexarTodo()
 
-        val kNombre = GestorMateriasPuro.normalizarClave(materia.nombre)
-        val kCorto = GestorMateriasPuro.normalizarClave(materia.corto)
-        if (kNombre.isNotEmpty()) materiasOcultas.add(kNombre)
-        if (kCorto.isNotEmpty()) materiasOcultas.add(kCorto)
+        materiasOcultas.addAll(equivalentes)
         materiasLocales.removeAll {
-            GestorMateriasPuro.normalizarClave(it.nombre) == kNombre ||
-                (kCorto.isNotEmpty() && GestorMateriasPuro.normalizarClave(it.corto) == kCorto)
+            GestorMateriasPuro.normalizarClave(it.nombre) in equivalentes ||
+                GestorMateriasPuro.normalizarClave(it.corto) in equivalentes
         }
         materiasCortas.remove(materia.nombre)
 
         persistirMateriasEnToml()
+        publicarManifiestoMateriasEnDrive()
         if (_ui.value.materiaSeleccionada.equals(materia.nombre, ignoreCase = true)) {
             _ui.update { it.copy(materiaSeleccionada = EstadoBibliotecaDesktopUi.TODAS) }
         }
@@ -952,7 +1098,370 @@ class BibliotecaDesktopViewModel(
         }
     }
 
+    // --- Sincronización compartida en Drive (`Apuntes/materias.json` y `Apuntes/eliminados.json`) ---
+
+    private fun sincronizarManifiestoMateriasConDrive(publicarSiNoExiste: Boolean): Boolean = lock.withLock {
+        val archivo = archivoManifiestoMaterias
+        if (!archivo.isFile) {
+            if (publicarSiNoExiste && (materiasLocales.isNotEmpty() || materiasOcultas.isNotEmpty())) {
+                publicarManifiestoMateriasEnDrive()
+            }
+            limpiarCarpetasMateriasOcultasVacias()
+            return@withLock false
+        }
+        val mtime = archivo.lastModified()
+        if (mtime > 0L && mtime == ultimoMtimeManifiestoMaterias) return@withLock false
+        val texto = try {
+            archivo.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            return@withLock false
+        }
+        val remoto = ManifiestoSincronizacionDrive.decodificarMateriasJson(texto) ?: return@withLock false
+        ultimoMtimeManifiestoMaterias = mtime
+        if (remoto.actualizadoUtc <= ultimoUtcManifiestoMaterias && ultimoUtcManifiestoMaterias > 0L) {
+            limpiarCarpetasMateriasOcultasVacias()
+            return@withLock false
+        }
+        ultimoUtcManifiestoMaterias = remoto.actualizadoUtc
+
+        val nuevasOcultas = ManifiestoSincronizacionDrive.expandirOcultasConAliases(remoto.ocultas)
+        val nuevasLocales = remoto.materias.toMutableList()
+        val nuevasCortas = LinkedHashMap(remoto.cortasPersonalizadas)
+
+        val huboCambio = nuevasOcultas != materiasOcultas ||
+            nuevasLocales != materiasLocales ||
+            nuevasCortas != materiasCortas
+
+        if (huboCambio) {
+            materiasOcultas = nuevasOcultas.toMutableSet()
+            materiasLocales = nuevasLocales
+            materiasCortas = nuevasCortas
+            persistirMateriasEnToml()
+        }
+        limpiarCarpetasMateriasOcultasVacias()
+        huboCambio
+    }
+
+    /**
+     * Si este equipo es el archivador (`archivar = true`), borra únicamente carpetas **vacías**
+     * dentro de `Apuntes/Clases/` que correspondan a materias eliminadas (`materiasOcultas`).
+     * Nunca borra una carpeta que todavía contenga archivos.
+     */
+    private fun limpiarCarpetasMateriasOcultasVacias() {
+        if (!config.archivar || materiasOcultas.isEmpty()) return
+        val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(materiasOcultas)
+        val carpetas = config.apuntes.listFiles() ?: return
+        for (dir in carpetas) {
+            if (!dir.isDirectory || dir.name.startsWith(".") || dir.name.startsWith("_")) continue
+            val nom = dir.name.trim()
+            if (GestorMateriasPuro.esNombreReservado(nom)) continue
+            val kNorm = GestorMateriasPuro.normalizarClave(nom)
+            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nom)
+            if (kNorm in ocultasExp || kCanon in ocultasExp) {
+                if (estaDirectorioSinArchivos(dir)) {
+                    eliminarDirectorioVacioRecursivo(dir)
+                }
+            }
+        }
+    }
+
+    private fun estaDirectorioSinArchivos(dir: File): Boolean {
+        val hijos = dir.listFiles() ?: return true
+        for (h in hijos) {
+            if (h.isFile) return false
+            if (h.isDirectory && !estaDirectorioSinArchivos(h)) return false
+        }
+        return true
+    }
+
+    private fun publicarManifiestoMateriasEnDrive() {
+        try {
+            val ahora = System.currentTimeMillis()
+            val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(materiasOcultas)
+            val combinadas = GestorMateriasPuro.combinar(
+                base = construirBaseMaterias(),
+                locales = materiasLocales,
+                ocultas = ocultasExp,
+            )
+            val man = ManifiestoMateriasDrive(
+                actualizadoUtc = ahora,
+                materias = combinadas,
+                ocultas = ocultasExp,
+                cortasPersonalizadas = LinkedHashMap(materiasCortas),
+            )
+            escribirArchivoDriveAtomico(archivoManifiestoMaterias, ManifiestoSincronizacionDrive.codificarMateriasJson(man))
+            ultimoUtcManifiestoMaterias = ahora
+            ultimoMtimeManifiestoMaterias = archivoManifiestoMaterias.lastModified()
+            limpiarCarpetasMateriasOcultasVacias()
+        } catch (_: Throwable) {
+        }
+    }
+
+    // --- Auto-actualizador Windows (`Apuntes/app/actualizaciones.json`, F3.A9) ---
+
+    private fun verificarActualizacionSilenciosa(forzar: Boolean) {
+        val archivo = ActualizadorDesktop.archivoManifiesto(config.raiz)
+        if (!archivo.isFile) {
+            if (forzar) {
+                _ui.update { st ->
+                    st.copy(actualizacion = st.actualizacion.copy(disponible = null, verificando = false))
+                }
+            }
+            return
+        }
+        val mtime = archivo.lastModified()
+        if (!forzar && mtime > 0L && mtime == ultimoMtimeManifiestoActualizacion) return
+        ultimoMtimeManifiestoActualizacion = mtime
+
+        val paquete = ActualizadorDesktop.buscarActualizacion(config.raiz)
+        _ui.update { st ->
+            val anterior = st.actualizacion.disponible
+            val descartado = if (paquete != null && anterior?.versionCode == paquete.versionCode) {
+                st.actualizacion.avisoDescartado
+            } else {
+                false
+            }
+            st.copy(
+                actualizacion = st.actualizacion.copy(
+                    disponible = paquete,
+                    avisoDescartado = descartado,
+                    verificando = false,
+                    error = if (paquete != null) null else st.actualizacion.error,
+                ),
+            )
+        }
+    }
+
+    /** Consulta manualmente `Apuntes/app/actualizaciones.json` y muestra resultado al usuario. */
+    fun buscarActualizacionesAhora() {
+        if (_ui.value.actualizacion.enCurso) return
+        _ui.update { st ->
+            st.copy(actualizacion = st.actualizacion.copy(verificando = true, error = null))
+        }
+        executorIo.execute {
+            try {
+                verificarActualizacionSilenciosa(forzar = true)
+                val disp = _ui.value.actualizacion.disponible
+                if (disp != null) {
+                    _ui.update { st ->
+                        st.copy(
+                            actualizacion = st.actualizacion.copy(avisoDescartado = false, verificando = false),
+                            mensajeEstado = "Actualización v${disp.versionName} disponible.",
+                        )
+                    }
+                } else {
+                    _ui.update { st ->
+                        st.copy(
+                            actualizacion = st.actualizacion.copy(verificando = false),
+                            mensajeEstado = "Ya tienes la última versión (v${ActualizadorDesktop.versionActual.versionName}).",
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                _ui.update { st ->
+                    st.copy(
+                        actualizacion = st.actualizacion.copy(
+                            verificando = false,
+                            error = t.message ?: "No se pudo verificar actualizaciones",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun descartarAvisoActualizacion() {
+        _ui.update { st ->
+            st.copy(actualizacion = st.actualizacion.copy(avisoDescartado = true))
+        }
+    }
+
+    /** Verifica SHA-256 del paquete en Drive, lanza el actualizador desatendido y cierra esta ventana. */
+    fun instalarActualizacionDisponible() {
+        val pkg = _ui.value.actualizacion.disponible ?: return
+        if (_ui.value.actualizacion.enCurso) return
+        _ui.update { st ->
+            st.copy(
+                actualizacion = st.actualizacion.copy(
+                    enCurso = true,
+                    avisoDescartado = false,
+                    progresoTexto = "Preparando actualización v${pkg.versionName}…",
+                    error = null,
+                ),
+            )
+        }
+        executorIo.execute {
+            try {
+                ActualizadorDesktop.prepararYLanzarActualizacion(
+                    carpetaRaizApuntes = config.raiz,
+                    paquete = pkg,
+                    dirDatosApp = directorioDatosApp,
+                    onProgreso = { msg ->
+                        _ui.update { st ->
+                            st.copy(actualizacion = st.actualizacion.copy(progresoTexto = msg))
+                        }
+                    },
+                    onSolicitarCierre = {
+                        onSolicitarCierreParaActualizar()
+                    },
+                )
+            } catch (t: Throwable) {
+                _ui.update { st ->
+                    st.copy(
+                        actualizacion = st.actualizacion.copy(
+                            enCurso = false,
+                            progresoTexto = null,
+                            error = t.message ?: "No se pudo iniciar la actualización",
+                        ),
+                        mensajeEstado = t.message ?: "No se pudo iniciar la actualización",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun registrarBajasEnDrive(bajasNuevas: List<RegistroBajaNota>, ahoraMs: Long) {
+        try {
+            val actual = if (archivoManifiestoEliminados.isFile) {
+                ManifiestoSincronizacionDrive.decodificarEliminadosJson(
+                    archivoManifiestoEliminados.readText(Charsets.UTF_8),
+                ) ?: ManifiestoEliminadosDrive()
+            } else {
+                ManifiestoEliminadosDrive()
+            }
+            val actualizado = ManifiestoSincronizacionDrive.registrarBajas(actual, bajasNuevas, ahoraMs)
+            escribirArchivoDriveAtomico(
+                archivoManifiestoEliminados,
+                ManifiestoSincronizacionDrive.codificarEliminadosJson(actualizado),
+            )
+            ultimoMtimeManifiestoEliminados = archivoManifiestoEliminados.lastModified()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Aplica bajas registradas en `Apuntes/eliminados.json` (ej. eliminadas en la Tablet o en la otra PC). */
+    private fun sincronizarManifiestoEliminadosConDrive(): Boolean = lock.withLock {
+        val archivo = archivoManifiestoEliminados
+        if (!archivo.isFile) return@withLock false
+        val mtime = archivo.lastModified()
+        if (mtime > 0L && mtime == ultimoMtimeManifiestoEliminados) return@withLock false
+        val texto = try {
+            archivo.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            return@withLock false
+        }
+        val man = ManifiestoSincronizacionDrive.decodificarEliminadosJson(texto) ?: return@withLock false
+        ultimoMtimeManifiestoEliminados = mtime
+        if (man.bajas.isEmpty()) return@withLock false
+
+        var huboCambios = false
+        val archivosBorrados = LinkedHashSet<File>()
+        val docIdsBorrados = LinkedHashSet<String>()
+        for (nota in baseDatos.todas(CriterioOrdenBiblioteca.RECIENTES)) {
+            val f = File(nota.rutaXopp.ifBlank { nota.ruta })
+            val modMs = if (f.isFile) f.lastModified() else nota.modificadoMs
+            val baja = ManifiestoSincronizacionDrive.buscarBajaAplicable(
+                bajas = man.bajas,
+                docId = nota.docId,
+                titulo = nota.titulo,
+                nombreArchivo = f.name,
+                materia = nota.materia,
+                modificadoLocalMs = modMs,
+            ) ?: continue
+
+            if (f.isFile) {
+                val sidecar = archivoSidecarBgPdf(f)
+                if (sidecar != null && sidecar.isFile) {
+                    RenderizadorPdfDesktop.cerrarArchivo(sidecar)
+                    sidecar.delete()
+                }
+                RenderizadorPdfDesktop.cerrarArchivo(f)
+                f.delete()
+            }
+            limpiarCopiasEnBuzonTableta(nota.docId, nota.titulo, f.nameWithoutExtension)
+            baseDatos.eliminarPorId(nota.id)
+            archivosBorrados.add(f)
+            if (nota.docId.isNotBlank()) docIdsBorrados.add(nota.docId)
+            huboCambios = true
+        }
+        if (archivosBorrados.isNotEmpty() || docIdsBorrados.isNotEmpty()) {
+            onArchivosEliminados(archivosBorrados, docIdsBorrados)
+        }
+        huboCambios
+    }
+
+    private fun limpiarCopiasEnBuzonTableta(docId: String, titulo: String, nombreBase: String) {
+        val buzon = config.buzonTableta?.takeIf { it.isDirectory } ?: return
+        val titNorm = ManifiestoSincronizacionDrive.normalizarTituloNota(titulo)
+        val baseNorm = ManifiestoSincronizacionDrive.normalizarTituloNota(nombreBase)
+        try {
+            buzon.walkTopDown().maxDepth(3).filter { it.isFile }.forEach { f ->
+                val fNorm = ManifiestoSincronizacionDrive.normalizarTituloNota(f.name)
+                val coincideNombre = (titNorm.isNotEmpty() && fNorm == titNorm) ||
+                    (baseNorm.isNotEmpty() && fNorm == baseNorm)
+                val coincideMeta = docId.isNotBlank() &&
+                    f.name.endsWith(".conexion.json", ignoreCase = true) &&
+                    try { f.readText(Charsets.UTF_8).contains(docId, ignoreCase = true) } catch (_: Throwable) { false }
+                if (coincideNombre || coincideMeta) {
+                    try { f.delete() } catch (_: Throwable) {}
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun eliminarDirectorioVacioRecursivo(dir: File) {
+        if (!dir.isDirectory) return
+        try {
+            dir.listFiles()?.forEach { hijo ->
+                if (hijo.isDirectory) eliminarDirectorioVacioRecursivo(hijo)
+            }
+            val hijos = dir.listFiles()
+            if (hijos != null && hijos.isEmpty()) {
+                dir.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun escribirArchivoDriveAtomico(destino: File, contenido: String) {
+        destino.parentFile?.mkdirs()
+        val tmp = File(destino.parentFile ?: File("."), ".${destino.name}.tmp")
+        try {
+            tmp.writeText(contenido, Charsets.UTF_8)
+            var intento = 0
+            while (true) {
+                try {
+                    Files.move(
+                        tmp.toPath(),
+                        destino.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                    break
+                } catch (_: Throwable) {
+                    try {
+                        Files.move(tmp.toPath(), destino.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        break
+                    } catch (e: Throwable) {
+                        intento++
+                        if (intento >= 3) {
+                            destino.writeText(contenido, Charsets.UTF_8)
+                            tmp.delete()
+                            break
+                        }
+                        try { Thread.sleep(120L) } catch (_: InterruptedException) {}
+                    }
+                }
+            }
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
     override fun close() {
+        vigilanteManifiestos?.shutdownNow()
+        vigilanteManifiestos = null
         servidorLocal?.close()
         servidorLocal = null
         archivadorBandejas.close()

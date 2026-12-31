@@ -3170,6 +3170,65 @@ class EditorDesktopViewModel(
         solicitarRepintado()
     }
 
+    /**
+     * Cierra cualquier pestaña abierta que corresponda a archivos recién eliminados desde
+     * Biblioteca o Drive, evitando botones fantasma en la cabecera.
+     *
+     * @return `true` si sigue quedando al menos una pestaña real vinculada a archivo/edición,
+     *         o `false` si todas las pestañas abiertas fueron eliminadas.
+     */
+    fun cerrarPestanasDeArchivosEliminados(archivos: Set<File>, docIds: Set<String>): Boolean {
+        if (archivos.isEmpty() && docIds.isEmpty()) return pestanasAbiertas.any { it.archivoDestino != null }
+        val rutasNorm = archivos.map { f ->
+            try {
+                f.canonicalPath.lowercase(java.util.Locale.ROOT)
+            } catch (_: Throwable) {
+                f.absolutePath.lowercase(java.util.Locale.ROOT)
+            }
+        }.toSet()
+        val idsNorm = docIds.map { it.trim().lowercase(java.util.Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+
+        val eliminadas = ArrayList<PestanaDocumentoDesktop>()
+        val iter = pestanasAbiertas.iterator()
+        while (iter.hasNext()) {
+            val tab = iter.next()
+            val rutaTab = tab.archivoDestino?.let { f ->
+                try {
+                    f.canonicalPath.lowercase(java.util.Locale.ROOT)
+                } catch (_: Throwable) {
+                    f.absolutePath.lowercase(java.util.Locale.ROOT)
+                }
+            }
+            val idTab = tab.documento.docId.trim().lowercase(java.util.Locale.ROOT)
+            if ((rutaTab != null && rutaTab in rutasNorm) || (idTab.isNotEmpty() && idTab in idsNorm)) {
+                eliminadas.add(tab)
+                iter.remove()
+            }
+        }
+        if (eliminadas.isEmpty()) {
+            return pestanasAbiertas.any { it.archivoDestino != null || it.cambiosSinGuardar }
+        }
+        for (tab in eliminadas) {
+            escritorJournal.cerrarSesion(tab.documento.docId)
+            journal.eliminarCuaderno(tab.documento.docId)
+        }
+        if (pestanasAbiertas.isEmpty()) {
+            val nuevoDoc = crearDocumentoInicial()
+            journal.inicializarConSnapshot(nuevoDoc)
+            pestanasAbiertas.add(PestanaDocumentoDesktop(documento = nuevoDoc))
+            indicePestanaActiva = 0
+            cacheTeselas.limpiar()
+            sincronizarUi()
+            solicitarRepintado()
+            return false
+        }
+        indicePestanaActiva = indicePestanaActiva.coerceIn(0, pestanasAbiertas.lastIndex)
+        cacheTeselas.limpiar()
+        sincronizarUi()
+        solicitarRepintado()
+        return pestanasAbiertas.any { it.archivoDestino != null || it.cambiosSinGuardar }
+    }
+
     private fun calcularMargenSuperiorReposoPx(): Float {
         val margenDp = if (_ui.value.barraFijada) {
             CamaraLienzoDesktop.MARGEN_SUPERIOR_FIJADA_DP

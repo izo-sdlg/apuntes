@@ -257,6 +257,21 @@ fun main(args: Array<String>) {
                         editorVm.manejarCambioRemotoDrive(archivo, sha)
                     }
                 },
+                onArchivosEliminados = { archivos, docIds ->
+                    SwingUtilities.invokeLater {
+                        val quedanAbiertas = editorVm.cerrarPestanasDeArchivosEliminados(archivos, docIds)
+                        if (!quedanAbiertas) {
+                            haAbiertoEditor = false
+                        }
+                    }
+                },
+                onSolicitarCierreParaActualizar = {
+                    SwingUtilities.invokeLater {
+                        puenteWinInk.desinstalar()
+                        editorVm.guardarEstadoAlCerrar()
+                        exitApplication()
+                    }
+                },
             ).also { bvm ->
                 editorVm.vincularVigilanteDrive(bvm.vigilanteDrive)
             }

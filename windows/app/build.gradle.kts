@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
+val apuntesVersionCode: Int = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 2
+val apuntesVersionName: String = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.2"
+
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -16,6 +19,27 @@ kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
     }
+}
+
+val generatedVersionResDir = layout.buildDirectory.dir("generated/resources/version")
+
+val generateVersionProperties by tasks.registering {
+    val outDir = generatedVersionResDir
+    inputs.property("versionCode", apuntesVersionCode)
+    inputs.property("versionName", apuntesVersionName)
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile
+        dir.mkdirs()
+        dir.resolve("version_app.properties").writeText(
+            "versionCode=$apuntesVersionCode\nversionName=$apuntesVersionName\n",
+            Charsets.UTF_8,
+        )
+    }
+}
+
+sourceSets.named("main") {
+    resources.srcDir(generateVersionProperties)
 }
 
 dependencies {
@@ -53,7 +77,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "Apuntes"
-            packageVersion = "1.0.0"
+            packageVersion = apuntesVersionName
             description = "Apuntes Papel Calmo para Windows (PC + 2-en-1)"
             vendor = "Apuntes"
             copyright = "Apuntes Papel Calmo"

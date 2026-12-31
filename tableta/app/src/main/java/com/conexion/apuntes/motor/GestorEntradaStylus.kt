@@ -1,5 +1,6 @@
 package com.conexion.apuntes.motor
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -35,6 +36,12 @@ interface CallbacksGestorEntrada {
 
     /** Reservado para Fase 4 (reconocedor de formas tras recorrido `>= 30 dp` + quietud final). */
     fun alMantenerParaReconocerForma(xPx: Float, yPx: Float) {}
+
+    /** Se dispara al pulsar el botón lateral de cualquier lápiz activo vía `MotionEvent` (S Pen, USI, Lenovo, etc.). */
+    fun alPulsarBotonLapiz() {}
+
+    /** Informa el nombre del dispositivo stylus físico detectado para seleccionar la curva de presión óptima. */
+    fun alDetectarDispositivoLapiz(nombreDispositivo: String) {}
 
     /**
      * Hook opcional para herramientas no-trazo (ej. borrador `deleteStroke`/`standard`, lazo,
@@ -121,6 +128,8 @@ class GestorEntradaStylus(
     private var velocityTracker: VelocityTracker? = null
     private var haloVisibleActualmente = false
     private var tickProgramado = false
+    private var ultimoNombreDispositivoLapiz: String = ""
+    private val debounceBotonMotion = FiltroDebounceBotonLapiz()
 
     private val slopPanPx: Float = 4f * densidad
     private val slopPellizcoPx: Float = 7f * densidad
@@ -141,7 +150,7 @@ class GestorEntradaStylus(
         }
     }
 
-    /** Procesa eventos hover (`onGenericMotionEvent`) para activar rechazo anticipado de palma. */
+    /** Procesa eventos hover (`onGenericMotionEvent`) para rechazo anticipado de palma y botón lateral estándar. */
     fun procesarHover(event: MotionEvent) {
         if (event.pointerCount <= 0) return
         val tool = event.getToolType(0)
@@ -150,6 +159,17 @@ class GestorEntradaStylus(
                 MotionEvent.ACTION_HOVER_ENTER,
                 MotionEvent.ACTION_HOVER_MOVE,
                 -> filtroPalma.registrarHoverStylus(event.eventTime)
+            }
+            val actionBtn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) event.actionButton else 0
+            if (
+                PerfilHonorChoicePencil.esMotionBotonPrimarioLapiz(
+                    actionMasked = event.actionMasked,
+                    actionButton = actionBtn,
+                    buttonState = event.buttonState,
+                ) && debounceBotonMotion.aceptar(SystemClock.uptimeMillis())
+            ) {
+                vistaLienzo.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                callbacks.alPulsarBotonLapiz()
             }
         }
     }
@@ -226,6 +246,11 @@ class GestorEntradaStylus(
 
                 // Si había paneo/pellizco por palma previa, cancelarlo y bloquear esos punteros como palma
                 if (!esDedoTouch) {
+                    val nombreDev = event.device?.name.orEmpty()
+                    if (nombreDev.isNotBlank() && nombreDev != ultimoNombreDispositivoLapiz) {
+                        ultimoNombreDispositivoLapiz = nombreDev
+                        callbacks.alDetectarDispositivoLapiz(nombreDev)
+                    }
                     val dedosPrevios = ArrayList<Int>()
                     for (i in 0 until event.pointerCount) {
                         val pid = event.getPointerId(i)

@@ -517,6 +517,7 @@ class VistaLienzo @JvmOverloads constructor(
     private val trazosPendientesDeTesela = ArrayList<TrazoPendienteTesela>()
     private var constructorHumedo: ConstructorTrazoHumedo? = null
     private var trazoHumedoUsaFrontBuffer: Boolean = false
+    private var frontBufferPendienteLimpiar: Boolean = false
     private var puntoPredichoXPt: Float? = null
     private var puntoPredichoYPt: Float? = null
 
@@ -1154,6 +1155,13 @@ class VistaLienzo @JvmOverloads constructor(
             alphaColor >= 250
 
         if (trazoHumedoUsaFrontBuffer) {
+            if (frontBufferPendienteLimpiar) {
+                frontBufferPendienteLimpiar = false
+                try {
+                    fb?.cancel()
+                } catch (_: Throwable) {
+                }
+            }
             val segs = builder.consumirSegmentosNuevos()
             if (segs.isNotEmpty()) {
                 fb?.renderFrontBufferedLayer(segs)
@@ -1261,10 +1269,12 @@ class VistaLienzo @JvmOverloads constructor(
 
         vistaTeselada.invalidate()
         if (usabaFb) {
+            frontBufferPendienteLimpiar = true
             // Limpiar el front-buffer en el siguiente vsync justo cuando VistaHojaTeselada ya
             // dibujó el trazo consolidado -> transición 100% libre de parpadeo.
             vistaTeselada.postOnAnimation {
-                if (constructorHumedo == null) {
+                if (constructorHumedo == null && frontBufferPendienteLimpiar) {
+                    frontBufferPendienteLimpiar = false
                     try {
                         frontBufferedRenderer?.cancel()
                     } catch (_: Throwable) {

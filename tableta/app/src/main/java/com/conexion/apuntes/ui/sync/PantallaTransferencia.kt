@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.conexion.apuntes.Envio
+import com.conexion.apuntes.motor.AccionBotonLapiz
 import com.conexion.apuntes.ui.tema.ColoresPapelCalmo
 import com.conexion.apuntes.ui.tema.IconoCalmo
 import com.conexion.apuntes.ui.tema.IconosPapelCalmo
@@ -167,11 +168,21 @@ fun PantallaTransferencia(
                                 onEnviarCopiado = { viewModel.enviarLoCopiado(contexto) },
                                 onCambiarPuntaQuieta = { viewModel.guardarPuntaQuietaMs(it) },
                                 onCambiarTouchDrawing = { viewModel.guardarTouchDrawing(it) },
+                                onCambiarAccionBotonLapiz = { viewModel.guardarAccionBotonLapiz(it) },
                                 onCambiarTema = {
                                     viewModel.guardarModoTema(it)
                                     onCambiarTema(it)
                                 },
                                 onAbrirDiagnostico = onAbrirDiagnosticoLapiz,
+                                onBuscarActualizacion = { viewModel.buscarActualizacion(manual = true) },
+                                onInstalarActualizacion = {
+                                    viewModel.descargarEInstalarActualizacion { intent ->
+                                        try {
+                                            contexto.startActivity(intent)
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -193,11 +204,21 @@ fun PantallaTransferencia(
                             onEnviarCopiado = { viewModel.enviarLoCopiado(contexto) },
                             onCambiarPuntaQuieta = { viewModel.guardarPuntaQuietaMs(it) },
                             onCambiarTouchDrawing = { viewModel.guardarTouchDrawing(it) },
+                            onCambiarAccionBotonLapiz = { viewModel.guardarAccionBotonLapiz(it) },
                             onCambiarTema = {
                                 viewModel.guardarModoTema(it)
                                 onCambiarTema(it)
                             },
                             onAbrirDiagnostico = onAbrirDiagnosticoLapiz,
+                            onBuscarActualizacion = { viewModel.buscarActualizacion(manual = true) },
+                            onInstalarActualizacion = {
+                                viewModel.descargarEInstalarActualizacion { intent ->
+                                    try {
+                                        contexto.startActivity(intent)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -452,8 +473,11 @@ private fun ColumnaDerechaSync(
     onEnviarCopiado: () -> Unit,
     onCambiarPuntaQuieta: (Int) -> Unit,
     onCambiarTouchDrawing: (Boolean) -> Unit,
+    onCambiarAccionBotonLapiz: (AccionBotonLapiz) -> Unit,
     onCambiarTema: (ModoTema) -> Unit,
     onAbrirDiagnostico: () -> Unit,
+    onBuscarActualizacion: () -> Unit,
+    onInstalarActualizacion: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = LocalPapelCalmo.current
@@ -537,7 +561,7 @@ private fun ColumnaDerechaSync(
             }
         }
 
-        // --- Tarjeta Honor Choice Pencil + Tema Papel Calmo ---
+        // --- Tarjeta Lápiz Activo (Honor Choice Pencil calibrado + universal Android) ---
         TarjetaSync {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -545,18 +569,38 @@ private fun ColumnaDerechaSync(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextoCalmo(
-                    texto = "Honor Choice Pencil",
+                    texto = "Lápiz activo · Honor Choice Pencil",
                     estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
                 )
-                TextoCalmo(
-                    texto = "Listo para Fase 3",
-                    estilo = TipografiaPapelCalmo.cuerpo12(c.muted),
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(c.verdeFondo)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    TextoCalmo(
+                        texto = "Calibrado · 246 Hz",
+                        estilo = TipografiaPapelCalmo.badge10(c.verdeOk),
+                    )
+                }
             }
             TextoCalmo(
-                texto = "Rechazo de palma estricto activado (solo lápiz escribe · dedos navegan). Calibración de presión, inclinación y botón físico disponible al emparejar el lápiz.",
+                texto = "Rechazo de palma estricto activado (solo lápiz escribe · dedos navegan). Curva calibrada (4,096 niveles, inclinación 81.5°) y doble toque / botón configurables.",
                 estilo = TipografiaPapelCalmo.subtitulo11(c.muted).copy(lineHeight = 16.sp),
             )
+
+            // Selector acción doble toque / botón del lápiz (`F3.1`)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextoCalmo(
+                    texto = "Doble toque / botón físico del lápiz",
+                    estilo = TipografiaPapelCalmo.subtitulo11(c.muted, FontWeight.Medium),
+                )
+                ControlSegmentadoApple(
+                    opciones = AccionBotonLapiz.entries.map { it to it.etiqueta },
+                    seleccionada = estado.accionBotonLapiz,
+                    onSeleccionar = onCambiarAccionBotonLapiz,
+                )
+            }
 
             // Selector «punta quieta» (350 / 460 / 700 ms)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -644,6 +688,103 @@ private fun ColumnaDerechaSync(
                     peso = FontWeight.Medium,
                     onClick = onAbrirDiagnostico,
                 )
+            }
+        }
+
+        // --- Tarjeta Actualizaciones de la app vía Google Drive (`Apuntes/app/actualizaciones.json`) ---
+        TarjetaSync {
+            val pkg = estado.actualizacionDisponible
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextoCalmo(
+                    texto = "ACTUALIZACIONES DE LA APP",
+                    estilo = TipografiaPapelCalmo.etiquetaSeccion10(c.muted).copy(fontSize = 11.sp),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (pkg != null) c.accentSoft else c.paperAlt)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                ) {
+                    TextoCalmo(
+                        texto = if (pkg != null) "v${pkg.versionName} lista" else "v${estado.versionInstalada.ifBlank { "1.0.2" }}",
+                        estilo = TipografiaPapelCalmo.badge10(if (pkg != null) c.accent else c.muted),
+                    )
+                }
+            }
+            if (pkg != null) {
+                val tamTxt = com.conexion.apuntes.datos.ManifiestoActualizaciones.formatearTamanoMb(pkg.bytes)
+                TextoCalmo(
+                    texto = buildString {
+                        append("Nueva versión v${pkg.versionName}")
+                        if (tamTxt.isNotBlank()) append(" ($tamTxt)")
+                        if (pkg.notas.isNotBlank()) append(" — ${pkg.notas}")
+                    },
+                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink),
+                )
+                if (estado.textoProgresoActualizacion.isNotBlank()) {
+                    TextoCalmo(
+                        texto = estado.textoProgresoActualizacion,
+                        estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                    )
+                }
+                if (estado.descargandoActualizacion) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(c.border),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(estado.progresoActualizacion.coerceIn(0.05f, 1f))
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(c.accent),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotonCalmo(
+                        texto = when {
+                            estado.descargandoActualizacion -> "Descargando…"
+                            estado.apkActualizacionListo -> "Instalar v${pkg.versionName}"
+                            else -> "Descargar y actualizar"
+                        },
+                        fondo = if (estado.descargandoActualizacion) c.accent.copy(alpha = 0.55f) else c.accent,
+                        textoColor = Color.White,
+                        peso = FontWeight.SemiBold,
+                        onClick = { if (!estado.descargandoActualizacion) onInstalarActualizacion() },
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoCalmo(
+                        texto = if (estado.buscandoActualizacion) {
+                            "Buscando en Google Drive…"
+                        } else {
+                            "Vía Apuntes/app en Google Drive (sin USB)"
+                        },
+                        estilo = TipografiaPapelCalmo.subtitulo11(c.muted),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    BotonCalmo(
+                        texto = "Buscar",
+                        fondo = c.accentSoft,
+                        textoColor = c.accent,
+                        peso = FontWeight.Medium,
+                        onClick = onBuscarActualizacion,
+                    )
+                }
             }
         }
     }

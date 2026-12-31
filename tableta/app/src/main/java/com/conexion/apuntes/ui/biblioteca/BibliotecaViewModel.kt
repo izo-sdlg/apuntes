@@ -2,6 +2,7 @@ package com.conexion.apuntes.ui.biblioteca
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
@@ -9,11 +10,14 @@ import androidx.lifecycle.viewModelScope
 import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.Portapapeles
+import com.conexion.apuntes.datos.ActualizadorAndroid
 import com.conexion.apuntes.datos.BaseDatosApuntes
 import com.conexion.apuntes.datos.EstadoSync
 import com.conexion.apuntes.datos.GestorMaterias
+import com.conexion.apuntes.datos.ManifiestoActualizaciones
 import com.conexion.apuntes.datos.NotaRemotaPc
 import com.conexion.apuntes.datos.OrigenNotaRemota
+import com.conexion.apuntes.datos.PaqueteActualizacion
 import com.conexion.apuntes.datos.RegistroCuaderno
 import com.conexion.apuntes.datos.RepositorioApuntes
 import com.conexion.apuntes.datos.ResultadoEdicionMateria
@@ -84,6 +88,17 @@ data class CuadernoUi(
     val notaRemota: NotaRemotaPc? = null,
 )
 
+data class EstadoActualizacionAndroidUi(
+    val versionActual: String = "",
+    val disponible: PaqueteActualizacion? = null,
+    val avisoDescartado: Boolean = false,
+    val descargando: Boolean = false,
+    val progreso: Float = 0f,
+    val progresoTexto: String? = null,
+    val apkListo: Boolean = false,
+    val error: String? = null,
+)
+
 data class EstadoBibliotecaUi(
     val materias: List<MateriaUi> = emptyList(),
     val materiaSeleccionada: String = "Todas",
@@ -97,6 +112,7 @@ data class EstadoBibliotecaUi(
     val cargando: Boolean = false,
     val refrescandoRemoto: Boolean = false,
     val mensajeEstado: String? = null,
+    val actualizacion: EstadoActualizacionAndroidUi = EstadoActualizacionAndroidUi(),
 )
 
 class BibliotecaViewModel(application: Application) : AndroidViewModel(application) {
@@ -106,6 +122,9 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _ui = MutableStateFlow(EstadoBibliotecaUi())
     val ui: StateFlow<EstadoBibliotecaUi> = _ui.asStateFlow()
+
+    /** Callback opcional para cerrar en el Editor las pestañas de cuadernos eliminados (local o Drive). */
+    var onCuadernosEliminados: ((Set<String>) -> Unit)? = null
 
     @Volatile
     private var materiasBase: List<Pair<String, String>> = emptyList()
@@ -131,7 +150,13 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         val ordenGuardado = OrdenBiblioteca.desdeCodigo(
             Envio.prefs(app).getString(PREF_ORDEN_BIBLIOTECA, OrdenBiblioteca.RECIENTES.codigo),
         )
-        _ui.update { it.copy(orden = ordenGuardado) }
+        val verInstalada = ActualizadorAndroid.versionInstalada(app).versionName
+        _ui.update {
+            it.copy(
+                orden = ordenGuardado,
+                actualizacion = it.actualizacion.copy(versionActual = verInstalada),
+            )
+        }
         Envio.registrarObservadorCola(observadorCola)
         recargar()
     }
@@ -196,7 +221,26 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     publicarEstadoLocalConCaches()
                 }
 
-                // 2a. Apuntes archivados en Google Drive (Apuntes/Clases/) — funciona en cualquier red
+                // 2a. Materias compartidas (`Apuntes/materias.json`), actualizaciones (`Apuntes/app/actualizaciones.json`)
+                //     y apuntes archivados (`Apuntes/Clases/`) en Google Drive
+                if (Drive.tieneAccesoLecturaClases(app)) {
+                    val cambioMaterias = repositorio.sincronizarMateriasConDrive(materiasBase)
+                    if (cambioMaterias) {
+                        actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+                    }
+                    val pkgAct = ActualizadorAndroid.buscarActualizacion(app)
+                    _ui.update { st ->
+                        val mismo = st.actualizacion.disponible?.versionCode == pkgAct?.versionCode
+                        val listo = pkgAct != null && ActualizadorAndroid.apkVerificadoEnCache(app, pkgAct) != null
+                        st.copy(
+                            actualizacion = st.actualizacion.copy(
+                                disponible = pkgAct,
+                                avisoDescartado = if (mismo) st.actualizacion.avisoDescartado else false,
+                                apkListo = listo,
+                            ),
+                        )
+                    }
+                }
                 val notasDrive = if (Drive.tieneAccesoLecturaClases(app)) {
                     repositorio.consultarNotasDrive()
                 } else {
@@ -204,20 +248,24 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                 if (notasDrive != null) {
+                    val eliminadosDesdeDrive = repositorio.sincronizarBajasDesdeDrive(notasDrive)
+                    if (eliminadosDesdeDrive.isNotEmpty()) {
+                        onCuadernosEliminados?.invoke(eliminadosDesdeDrive.toSet())
+                    }
                     val actualizados = repositorio.sincronizarActualizacionesDesdeDrive(notasDrive)
                     if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                     cacheNotasDrive = notasDrive
                     publicarEstadoLocalConCaches()
-                    if (actualizados > 0) {
-                        _ui.update {
-                            it.copy(
-                                mensajeEstado = if (actualizados == 1) {
-                                    "1 cuaderno actualizado desde Drive."
-                                } else {
-                                    "$actualizados cuadernos actualizados desde Drive."
-                                },
-                            )
-                        }
+                    if (actualizados > 0 || eliminadosDesdeDrive.isNotEmpty()) {
+                        val textoMsg = buildList {
+                            if (actualizados > 0) {
+                                add(if (actualizados == 1) "1 actualizado" else "$actualizados actualizados")
+                            }
+                            if (eliminadosDesdeDrive.isNotEmpty()) {
+                                add(if (eliminadosDesdeDrive.size == 1) "1 eliminado" else "${eliminadosDesdeDrive.size} eliminados")
+                            }
+                        }.joinToString(" · ") + " desde Drive."
+                        _ui.update { it.copy(mensajeEstado = textoMsg) }
                     }
                     lanzarDescargaPreviewsDrive(notasDrive)
                 }
@@ -267,6 +315,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
         viewModelScope.launch(Dispatchers.IO) {
             actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+            repositorio.publicarMateriasEnDrive(materiasBase)
             publicarEstadoLocalConCaches()
             _ui.update { it.copy(mensajeEstado = "Materia «${guardada.nombre}» añadida.") }
         }
@@ -324,6 +373,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     }
 
                     actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+                    repositorio.publicarMateriasEnDrive(materiasBase)
 
                     val seleccionActual = _ui.value.materiaSeleccionada
                     val nuevaSeleccion = if (
@@ -384,6 +434,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
             GestorMaterias.eliminarMateria(app, materia.nombreCompleto, materia.codigoCorto)
             actualizarMateriasBaseDesde(Envio.materiasEnCache(app))
+            repositorio.publicarMateriasEnDrive(materiasBase)
 
             val nuevaSeleccion = if (_ui.value.materiaSeleccionada == materia.id) {
                 "Todas"
@@ -423,6 +474,88 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     fun limpiarMensaje() {
         _ui.update { it.copy(mensajeEstado = null) }
+    }
+
+    fun descartarAvisoActualizacion() {
+        _ui.update { st ->
+            st.copy(actualizacion = st.actualizacion.copy(avisoDescartado = true))
+        }
+    }
+
+    /**
+     * Descarga el `.apk` desde `Apuntes/app/` en Google Drive, verifica `SHA-256` y lanza
+     * el instalador nativo del sistema (o el ajuste único de «Instalar apps desconocidas» en API 26+).
+     */
+    fun descargarEInstalarActualizacion(onLanzarIntent: (Intent) -> Unit) {
+        val pkg = _ui.value.actualizacion.disponible ?: return
+        if (_ui.value.actualizacion.descargando) return
+
+        viewModelScope.launch {
+            _ui.update { st ->
+                st.copy(
+                    actualizacion = st.actualizacion.copy(
+                        descargando = true,
+                        avisoDescartado = false,
+                        progreso = 0f,
+                        progresoTexto = "Preparando descarga de v${pkg.versionName}…",
+                        error = null,
+                    ),
+                )
+            }
+            try {
+                val apk = withContext(Dispatchers.IO) {
+                    ActualizadorAndroid.descargarYVerificarApk(app, pkg) { pct, msg ->
+                        _ui.update { st ->
+                            st.copy(
+                                actualizacion = st.actualizacion.copy(
+                                    progreso = pct,
+                                    progresoTexto = msg,
+                                ),
+                            )
+                        }
+                    }
+                }
+                val requierePermiso = ActualizadorAndroid.necesitaPermisoFuentesDesconocidas(app)
+                _ui.update { st ->
+                    st.copy(
+                        actualizacion = st.actualizacion.copy(
+                            descargando = false,
+                            progreso = 1f,
+                            progresoTexto = if (requierePermiso) {
+                                "Activa «Permitir desde esta fuente» y toca «Instalar»"
+                            } else {
+                                null
+                            },
+                            apkListo = true,
+                            error = null,
+                        ),
+                        mensajeEstado = if (requierePermiso) {
+                            "Activa «Permitir desde esta fuente» para Apuntes, vuelve atrás y toca «Instalar»."
+                        } else {
+                            st.mensajeEstado
+                        },
+                    )
+                }
+                val intent = if (requierePermiso) {
+                    ActualizadorAndroid.crearIntentPermisoFuentesDesconocidas(app)
+                } else {
+                    ActualizadorAndroid.crearIntentInstalarApk(app, apk)
+                }
+                onLanzarIntent(intent)
+            } catch (e: Exception) {
+                val msg = e.message ?: "No se pudo descargar la actualización."
+                _ui.update { st ->
+                    st.copy(
+                        actualizacion = st.actualizacion.copy(
+                            descargando = false,
+                            progresoTexto = null,
+                            error = msg,
+                        ),
+                        mensajeEstado = msg,
+                    )
+                }
+            }
+        }
     }
 
     fun cuadernoPorId(id: String): CuadernoUi {
@@ -542,9 +675,59 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun eliminarCuaderno(docId: String) {
+        val item = _ui.value.cuadernos.firstOrNull { it.id == docId }
+        if (item != null) {
+            eliminarCuadernos(listOf(item))
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            repositorio.eliminarCuaderno(docId)
+            repositorio.eliminarCuadernoConDrive(docId, cacheNotasDrive)
+            onCuadernosEliminados?.invoke(setOf(docId))
             publicarEstadoLocalConCaches()
+        }
+    }
+
+    /** Elimina 1 o varios cuadernos (locales y/o en Google Drive) propagando la baja a PC y Laptop. */
+    fun eliminarCuadernos(cuadernos: List<CuadernoUi>) {
+        if (cuadernos.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val idsLocalesBorrados = LinkedHashSet<String>()
+            val idsDriveBorrados = LinkedHashSet<String>()
+            var borrados = 0
+
+            for (c in cuadernos) {
+                if (c.esRemoto && c.notaRemota != null) {
+                    if (repositorio.eliminarNotaRemotaDrive(c.notaRemota)) {
+                        idsDriveBorrados.add(c.notaRemota.driveFileId)
+                        borrados++
+                    }
+                } else {
+                    repositorio.eliminarCuadernoConDrive(c.id, cacheNotasDrive)
+                    idsLocalesBorrados.add(c.id)
+                    borrados++
+                }
+            }
+
+            if (idsDriveBorrados.isNotEmpty() || idsLocalesBorrados.isNotEmpty()) {
+                val titulosBorrados = cuadernos.map {
+                    com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.normalizarTituloNota(it.titulo)
+                }.filter { it.isNotEmpty() }.toSet()
+                cacheNotasDrive = cacheNotasDrive.filterNot { n ->
+                    n.driveFileId in idsDriveBorrados ||
+                        (n.docIdRemoto.isNotBlank() && n.docIdRemoto in idsLocalesBorrados) ||
+                        com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.normalizarTituloNota(n.titulo) in titulosBorrados
+                }
+            }
+            if (idsLocalesBorrados.isNotEmpty()) {
+                onCuadernosEliminados?.invoke(idsLocalesBorrados)
+            }
+            publicarEstadoLocalConCaches()
+            val msg = when {
+                borrados == 0 -> "No se pudo eliminar el apunte."
+                borrados == 1 -> "Eliminado «${cuadernos.first().titulo}»."
+                else -> "$borrados apuntes eliminados."
+            }
+            _ui.update { it.copy(mensajeEstado = msg) }
         }
     }
 
@@ -676,11 +859,6 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         val materiaSeleccionada = estadoActual.materiaSeleccionada
 
         val todosLocales = repositorio.listarLocales()
-        val filtradosLocales = repositorio.buscarLocales(
-            consulta = consulta,
-            materiaFiltro = materiaSeleccionada,
-        )
-
         val remotasVisiblesTodas = combinarYFiltrarRemotas(
             locales = todosLocales,
             remotasDrive = cacheNotasDrive,
@@ -688,18 +866,28 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             consulta = "",
             materiaFiltro = "Todas",
         )
+        val materiasUi = construirMateriasUi(todosLocales, remotasVisiblesTodas)
+        val materiaEfectiva = if (materiasUi.any { it.id == materiaSeleccionada }) {
+            materiaSeleccionada
+        } else {
+            "Todas"
+        }
+
+        val filtradosLocales = repositorio.buscarLocales(
+            consulta = consulta,
+            materiaFiltro = materiaEfectiva,
+        )
         val remotasVisiblesFiltradas = combinarYFiltrarRemotas(
             locales = todosLocales,
             remotasDrive = cacheNotasDrive,
             remotasPc = cacheNotasRemotasPc,
             consulta = consulta,
-            materiaFiltro = materiaSeleccionada,
+            materiaFiltro = materiaEfectiva,
         )
 
         val uiLocales = filtradosLocales.map { registroAUi(it) }
         val uiRemotas = remotasVisiblesFiltradas.map { notaRemotaAUi(it) }
         val combinados = ordenarCuadernos(uiLocales + uiRemotas, _ui.value.orden)
-        val materiasUi = construirMateriasUi(todosLocales, remotasVisiblesTodas)
         val conectado = hostPcActual != null ||
             Envio.destinos(app).isNotEmpty() ||
             Drive.autorizado(app)
@@ -713,6 +901,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             }
             vigente.copy(
                 materias = materiasUi,
+                materiaSeleccionada = materiaEfectiva,
                 cuadernos = combinados,
                 enLinea = conectado,
                 hostPcConectado = hostPcActual,
@@ -726,16 +915,33 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         todasRemotas: List<NotaRemotaPc>,
     ): List<MateriaUi> {
         val total = todosLocales.size + todasRemotas.size
-        val ocultas = GestorMaterias.leerOcultas(app)
+        val ocultasRaw = GestorMaterias.leerOcultas(app)
+        val ocultasExpand = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
+            .expandirOcultasConAliases(ocultasRaw)
+        val clavesLocalesExplicitas = GestorMaterias.leerLocales(app)
+            .map { GestorMaterias.normalizarClave(it.nombre) }
+            .filter { it.isNotEmpty() && it !in ocultasRaw }
+            .toSet()
         val conocidas = LinkedHashMap<String, String>()
         val clavesConocidas = HashSet<String>()
         fun registrarConocida(nombre: String, codigo: String) {
             val kNombre = GestorMaterias.normalizarClave(nombre)
+            val kCanon = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.claveCanonicaMateria(nombre)
             val kCodigo = GestorMaterias.normalizarClave(codigo)
-            if (kNombre.isEmpty() || kNombre in clavesConocidas) return
+            val kVisible = GestorMaterias.normalizarClave(ColoresMaterias.etiquetaCorta(nombre, codigo))
+            val esLocalExplicita = kNombre in clavesLocalesExplicitas
+            val bloqueada = if (esLocalExplicita) {
+                kNombre in ocultasRaw
+            } else {
+                kNombre in ocultasExpand || kCanon in ocultasExpand || kCodigo in ocultasExpand
+            }
+            if (kNombre.isEmpty() || bloqueada) return
+            if (kCanon in clavesConocidas || (kVisible.isNotEmpty() && kVisible in clavesConocidas)) return
             conocidas[nombre] = codigo
             clavesConocidas.add(kNombre)
+            clavesConocidas.add(kCanon)
             if (kCodigo.isNotEmpty()) clavesConocidas.add(kCodigo)
+            if (kVisible.isNotEmpty()) clavesConocidas.add(kVisible)
         }
         for ((nombre, codigo) in materiasBase) {
             registrarConocida(nombre, codigo)
@@ -754,7 +960,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             if (
                 n.materia.isNotBlank() &&
                 !GestorMaterias.esNombreReservado(n.materia) &&
-                GestorMaterias.normalizarClave(n.materia) !in ocultas
+                GestorMaterias.normalizarClave(n.materia) !in ocultasExpand
             ) {
                 registrarConocida(n.materia, n.materia)
             }

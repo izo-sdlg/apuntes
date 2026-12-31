@@ -684,9 +684,235 @@ class RepositorioApuntes(private val context: Context) {
     }
 
     fun eliminarCuaderno(docId: String): Boolean {
+        Envio.cancelarPendientesDeDoc(app, docId)
         val borradoBd = bd.eliminar(docId)
         journal.eliminarCuaderno(docId)
         return borradoBd
+    }
+
+    /**
+     * Elimina un cuaderno local Y propaga la baja a Google Drive:
+     * 1. Cancela cualquier entrega pendiente en cola `Envio` para este `docId`.
+     * 2. Envía a la papelera de Drive los archivos conocidos (`Clases/` y `Apuntes-tableta/`).
+     * 3. Registra la baja en `Apuntes/eliminados.json` para propagarla a PC y Laptop.
+     * 4. Borra el registro local en SQLite y disco.
+     */
+    fun eliminarCuadernoConDrive(
+        docId: String,
+        notasDriveConocidas: List<NotaRemotaPc> = emptyList(),
+    ): Boolean {
+        val reg = bd.obtener(docId)
+        Envio.cancelarPendientesDeDoc(app, docId)
+        val borradoBd = bd.eliminar(docId)
+        journal.eliminarCuaderno(docId)
+
+        if (reg != null && Drive.autorizado(app)) {
+            val idsPapelera = LinkedHashSet<String>()
+            listOf(
+                reg.driveXoppId,
+                reg.drivePdfId,
+                reg.driveBgId,
+                Drive.fileIdGuardado(app, docId, Envio.ROL_XOPP),
+                Drive.fileIdGuardado(app, docId, Envio.ROL_PDF),
+                Drive.fileIdGuardado(app, docId, Envio.ROL_BGPDF),
+            ).filter { it.isNotBlank() }.forEach { idsPapelera.add(it) }
+
+            // Buscar pareja en `Apuntes/Clases/` (ya listada o consultando Drive si hace falta)
+            val listaClases = notasDriveConocidas.ifEmpty {
+                try { consultarNotasDrive().orEmpty() } catch (_: Throwable) { emptyList() }
+            }
+            val pareja = buscarParejaDriveParaLocal(reg, listaClases)
+            if (pareja != null) {
+                listOf(pareja.driveFileId, pareja.drivePdfFileId, pareja.driveBgPdfFileId)
+                    .filter { it.isNotBlank() }
+                    .forEach { idsPapelera.add(it) }
+            }
+
+            for (fid in idsPapelera) {
+                try {
+                    Drive.enviarAPapelera(app, fid)
+                } catch (_: Throwable) {
+                }
+            }
+            Drive.eliminarEnBuzonPorDocONombre(app, docId, reg.titulo)
+
+            registrarBajasEnDrive(
+                listOf(
+                    ManifiestoSincronizacionDrive.crearRegistroBaja(
+                        docId = reg.docId,
+                        titulo = reg.titulo,
+                        nombreArchivo = "${reg.titulo}.xopp",
+                        materia = reg.materiaNombre.ifBlank { reg.materiaCorta },
+                        eliminadoUtc = System.currentTimeMillis(),
+                    ),
+                ),
+            )
+        }
+        return borradoBd
+    }
+
+    /** Elimina un apunte remoto de Google Drive (`Apuntes/Clases/`) enviándolo a papelera + `eliminados.json`. */
+    fun eliminarNotaRemotaDrive(nota: NotaRemotaPc): Boolean {
+        if (nota.origen != OrigenNotaRemota.GOOGLE_DRIVE || !Drive.autorizado(app)) return false
+        var ok = false
+        val ids = listOf(nota.driveFileId, nota.drivePdfFileId, nota.driveBgPdfFileId)
+            .filter { it.isNotBlank() }
+            .distinct()
+        for (fid in ids) {
+            try {
+                if (Drive.enviarAPapelera(app, fid)) ok = true
+            } catch (_: Throwable) {
+            }
+        }
+        if (nota.docIdRemoto.isNotBlank()) {
+            Drive.eliminarEnBuzonPorDocONombre(app, nota.docIdRemoto, nota.titulo)
+        }
+        registrarBajasEnDrive(
+            listOf(
+                ManifiestoSincronizacionDrive.crearRegistroBaja(
+                    docId = nota.docIdRemoto,
+                    titulo = nota.titulo,
+                    nombreArchivo = nota.ruta.substringAfterLast('/'),
+                    materia = nota.materia,
+                    eliminadoUtc = System.currentTimeMillis(),
+                ),
+            ),
+        )
+        return ok
+    }
+
+    /**
+     * Sincroniza `Apuntes/materias.json` con Google Drive:
+     * - Si el manifiesto remoto es más reciente que el local, aplica materias + ocultas (ocultando
+     *   incluso materias de fábrica que se borraron en PC o Laptop).
+     * - Si aún no existe en Drive y la tableta tiene cambios locales, lo publica.
+     */
+    fun sincronizarMateriasConDrive(baseActual: List<Pair<String, String>> = emptyList()): Boolean {
+        if (!Drive.tieneAccesoLecturaClases(app)) return false
+        return try {
+            val texto = Drive.leerTextoEnCarpetaApuntes(app, ManifiestoSincronizacionDrive.ARCHIVO_MATERIAS)
+            if (texto.isNullOrBlank()) {
+                if (GestorMaterias.leerSyncUtc(app) > 0L) {
+                    publicarMateriasEnDrive(baseActual)
+                }
+                false
+            } else {
+                val remoto = ManifiestoSincronizacionDrive.decodificarMateriasJson(texto) ?: return false
+                GestorMaterias.aplicarManifiestoDesdeDrive(app, remoto)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** Publica las materias y materias ocultas actuales en `Apuntes/materias.json` de Google Drive. */
+    fun publicarMateriasEnDrive(baseActual: List<Pair<String, String>> = emptyList()): Boolean {
+        if (!Drive.tieneAccesoLecturaClases(app)) return false
+        return try {
+            val man = GestorMaterias.exportarManifiesto(app, baseActual)
+            val json = ManifiestoSincronizacionDrive.codificarMateriasJson(man)
+            Drive.escribirTextoEnCarpetaApuntes(app, ManifiestoSincronizacionDrive.ARCHIVO_MATERIAS, json)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun registrarBajasEnDrive(nuevas: List<RegistroBajaNota>) {
+        if (nuevas.isEmpty() || !Drive.tieneAccesoLecturaClases(app)) return
+        try {
+            val previoTxt = Drive.leerTextoEnCarpetaApuntes(app, ManifiestoSincronizacionDrive.ARCHIVO_ELIMINADOS)
+            val actual = if (!previoTxt.isNullOrBlank()) {
+                ManifiestoSincronizacionDrive.decodificarEliminadosJson(previoTxt) ?: ManifiestoEliminadosDrive()
+            } else {
+                ManifiestoEliminadosDrive()
+            }
+            val actualizado = ManifiestoSincronizacionDrive.registrarBajas(actual, nuevas)
+            Drive.escribirTextoEnCarpetaApuntes(
+                app,
+                ManifiestoSincronizacionDrive.ARCHIVO_ELIMINADOS,
+                ManifiestoSincronizacionDrive.codificarEliminadosJson(actualizado),
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Propaga bajas desde PC/Laptop/Drive hacia la tableta:
+     * 1. Aplica `Apuntes/eliminados.json` (tombstones más recientes que la última edición local).
+     * 2. Reconcilia cuadernos previamente sincronizados (`estadoSync == SINCRONIZADO` o `driveXoppId`
+     *    no vacío, sin cola pendiente ni `journal.bin`) que ya desaparecieron tanto de `Apuntes/Clases/`
+     *    como de `Apuntes-tableta/` (purgando notas borradas en PC/Laptop sin tocar borradores `Local`).
+     *
+     * @return lista de `docId` eliminados localmente (para cerrar pestañas abiertas en el Editor).
+     */
+    fun sincronizarBajasDesdeDrive(notasDrive: List<NotaRemotaPc>): List<String> {
+        if (!Drive.tieneAccesoLecturaClases(app)) return emptyList()
+        val locales = bd.listarTodos()
+        if (locales.isEmpty()) return emptyList()
+
+        val bajas = try {
+            val txt = Drive.leerTextoEnCarpetaApuntes(app, ManifiestoSincronizacionDrive.ARCHIVO_ELIMINADOS)
+            if (!txt.isNullOrBlank()) {
+                ManifiestoSincronizacionDrive.decodificarEliminadosJson(txt)?.bajas.orEmpty()
+            } else {
+                emptyList()
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+        // Consultar buzón Apuntes-tableta/ una sola vez para proteger apuntes recién subidos aún sin archivar
+        var nombresEnBuzon: Set<String>? = null
+        fun obtenerBuzon(): Set<String> {
+            val existente = nombresEnBuzon
+            if (existente != null) return existente
+            val cargado = Drive.listarNombresEnBuzonTableta(app)
+            nombresEnBuzon = cargado
+            return cargado
+        }
+
+        val eliminados = ArrayList<String>()
+        for (reg in locales) {
+            val pendientes = Envio.destinosPendientesDeDoc(app, reg.docId)
+            val tienePendienteDrive = Envio.DRIVE in pendientes
+            val tieneJournal = journal.existeJournal(reg.docId)
+            if (tienePendienteDrive || tieneJournal) continue
+
+            // Caso A: baja explícita registrada en Apuntes/eliminados.json
+            val baja = ManifiestoSincronizacionDrive.buscarBajaAplicable(
+                bajas = bajas,
+                docId = reg.docId,
+                titulo = reg.titulo,
+                materia = reg.materiaNombre.ifBlank { reg.materiaCorta },
+                modificadoLocalMs = reg.modificadoMs,
+            )
+            if (baja != null) {
+                bd.eliminar(reg.docId)
+                journal.eliminarCuaderno(reg.docId)
+                eliminados.add(reg.docId)
+                continue
+            }
+
+            // Caso B: cuaderno ya sincronizado anteriormente con Drive que desapareció de Clases/ y Apuntes-tableta/
+            val fueSincronizadoDrive = reg.estadoSync == EstadoSync.SINCRONIZADO ||
+                reg.driveXoppId.isNotBlank() ||
+                Drive.fileIdGuardado(app, reg.docId, Envio.ROL_XOPP).isNotBlank()
+            if (!fueSincronizadoDrive) continue
+
+            val sigueEnClases = buscarParejaDriveParaLocal(reg, notasDrive) != null
+            if (sigueEnClases) continue
+
+            val buzon = obtenerBuzon()
+            val titNorm = ManifiestoSincronizacionDrive.normalizarTituloNota(reg.titulo)
+            val idClave = "id:${reg.docId.lowercase(Locale.ROOT)}"
+            val sigueEnBuzon = idClave in buzon || (titNorm.isNotEmpty() && titNorm in buzon)
+            if (!sigueEnBuzon) {
+                bd.eliminar(reg.docId)
+                journal.eliminarCuaderno(reg.docId)
+                eliminados.add(reg.docId)
+            }
+        }
+        return eliminados
     }
 
     /**

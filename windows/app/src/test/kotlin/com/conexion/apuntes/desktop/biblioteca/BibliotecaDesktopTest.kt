@@ -465,4 +465,154 @@ class BibliotecaDesktopTest {
         ctrl.marcarFinArrastreCompose()
         ctrl.procesarLoteYAvanzarFrame(listOf(evTouch(8, AccionPunteroWin.UP, 600f, 420f, 940L)), dtSeg = 0.016f)
     }
+
+    @Test
+    fun sincronizacionMateriasYEliminacionEnBloquePropagaEntreEquiposSinDuplicados() {
+        val driveRaiz = tmp.newFolder("drive_sync_f3a8")
+        val clases = File(driveRaiz, "Clases").apply { mkdirs() }
+        // Simular carpetas alias duplicadas en Google Drive (`Arqui` + `Arquitectura de Computadores`)
+        File(clases, "Arqui").mkdirs()
+        File(clases, "Arquitectura de Computadores").mkdirs()
+        File(clases, "Cálculo II").mkdirs()
+
+        val appPc = tmp.newFolder("app_pc")
+        val tomlPc = File(appPc, "conexion.toml").apply {
+            writeText(
+                """
+                [rutas]
+                raiz = "${driveRaiz.absolutePath.replace("\\", "\\\\")}"
+                [pc]
+                archivar = true
+                """.trimIndent(),
+            )
+        }
+        val appLaptop = tmp.newFolder("app_laptop")
+        val tomlLaptop = File(appLaptop, "conexion.toml").apply {
+            writeText(
+                """
+                [rutas]
+                raiz = "${driveRaiz.absolutePath.replace("\\", "\\\\")}"
+                [pc]
+                archivar = true
+                """.trimIndent(),
+            )
+        }
+
+        val eliminadosCallback = ArrayList<File>()
+        val vmPc = BibliotecaDesktopViewModel(
+            directorioDatosApp = appPc,
+            archivoConfig = tomlPc,
+            unidadesWindows = emptyList(),
+            iniciarVigilanteAlCrear = false,
+            iniciarServiciosRedAlCrear = false,
+            onArchivosEliminados = { archivos, _ -> eliminadosCallback.addAll(archivos) },
+        )
+        try {
+            // 1. Arqui + Arquitectura de Computadores NO deben duplicarse en sidebar
+            val matsArqui = vmPc.ui.value.materias.filter { it.cortoVisible.equals("Arquitectura", ignoreCase = true) }
+            assertEquals("Arquitectura no puede aparecer duplicada en sidebar", 1, matsArqui.size)
+
+            // 2. Crear dos apuntes y eliminarlos en bloque: debe escribir eliminados.json y notificar cierre de pestaña
+            val f1 = vmPc.crearCuaderno("Nota 1", "Cálculo II")
+            val f2 = vmPc.crearCuaderno("Nota 2", "Cálculo II")
+            assertNotNull(f1)
+            assertNotNull(f2)
+            val aBorrar = vmPc.ui.value.cuadernos.filter { it.titulo == "Nota 1" || it.titulo == "Nota 2" }
+            assertEquals(2, aBorrar.size)
+            assertEquals(2, vmPc.eliminarCuadernos(aBorrar))
+            assertEquals(0, vmPc.ui.value.cuadernos.size)
+            assertEquals(2, eliminadosCallback.size)
+            assertTrue("Debe publicar Apuntes/eliminados.json", File(driveRaiz, "eliminados.json").isFile)
+
+            // 3. Eliminar la materia Arquitectura en PC -> publica materias.json ocultando ambos alias
+            val matArqui = matsArqui.first()
+            assertTrue(vmPc.eliminarMateria(matArqui))
+            assertTrue("Debe publicar Apuntes/materias.json", File(driveRaiz, "materias.json").isFile)
+        } finally {
+            vmPc.close()
+        }
+
+        // 4. La Laptop arranca con su propio conexion.toml vacío y hereda automáticamente materias.json + cambia rol a false
+        val vmLaptop = BibliotecaDesktopViewModel(
+            directorioDatosApp = appLaptop,
+            archivoConfig = tomlLaptop,
+            unidadesWindows = emptyList(),
+            iniciarVigilanteAlCrear = false,
+            iniciarServiciosRedAlCrear = false,
+        )
+        try {
+            assertFalse(
+                "Laptop NO debe resucitar Arquitectura eliminada en PC",
+                vmLaptop.ui.value.materias.any { it.cortoVisible.equals("Arquitectura", ignoreCase = true) },
+            )
+            vmLaptop.cambiarRolArchivar(false)
+            assertFalse(vmLaptop.ui.value.archivar)
+            assertTrue(tomlLaptop.readText().contains("archivar = false"))
+        } finally {
+            vmLaptop.close()
+        }
+    }
+
+    @Test
+    fun limpiaCarpetasVaciasDeMateriasOcultasYDetectaActualizacionEnDrive() {
+        val driveRaiz = tmp.newFolder("drive_upd")
+        val dirClases = File(driveRaiz, "Clases").apply { mkdirs() }
+        val dirOcultaVacia = File(dirClases, "Estructuras Discretas").apply { mkdirs() }
+        val dirOcultaConNota = File(dirClases, "Cálculo II").apply { mkdirs() }
+        crearXoppDemo(File(dirOcultaConNota, "2026-12/nota_protegida.xopp"), "Protegida")
+
+        // Publicar manifiesto de materias ocultas + manifiesto de actualización más nueva en Drive
+        File(driveRaiz, "materias.json").writeText(
+            com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.codificarMateriasJson(
+                com.conexion.apuntes.datos.ManifiestoMateriasDrive(
+                    actualizadoUtc = System.currentTimeMillis(),
+                    materias = emptyList(),
+                    ocultas = setOf("estructuras discretas", "calculo ii"),
+                ),
+            ),
+            Charsets.UTF_8,
+        )
+        val dirAppDrive = File(driveRaiz, "app").apply { mkdirs() }
+        File(dirAppDrive, "actualizaciones.json").writeText(
+            com.conexion.apuntes.datos.ManifiestoActualizaciones.codificarJson(
+                com.conexion.apuntes.datos.ManifiestoActualizaciones(
+                    windows = com.conexion.apuntes.datos.PaqueteActualizacion(
+                        versionCode = 99,
+                        versionName = "9.9.9",
+                        archivo = "Apuntes-9.9.9.msi",
+                        sha256 = "a".repeat(64),
+                        bytes = 74_000_000L,
+                        notas = "Mejoras de prueba",
+                    ),
+                ),
+            ),
+            Charsets.UTF_8,
+        )
+
+        val appPc = tmp.newFolder("app_pc_upd")
+        val tomlPc = File(appPc, "conexion.toml").apply {
+            writeText(
+                """
+                [rutas]
+                raiz = "${driveRaiz.absolutePath.replace("\\", "\\\\")}"
+                [pc]
+                archivar = true
+                """.trimIndent(),
+            )
+        }
+
+        BibliotecaDesktopViewModel(
+            directorioDatosApp = appPc,
+            archivoConfig = tomlPc,
+            unidadesWindows = emptyList(),
+            iniciarVigilanteAlCrear = false,
+            iniciarServiciosRedAlCrear = false,
+        ).use { vm ->
+            assertFalse("Carpeta vacía de materia oculta debe eliminarse en PC archivador", dirOcultaVacia.exists())
+            assertTrue("Carpeta con archivos nunca debe borrarse", dirOcultaConNota.exists())
+            val disp = vm.ui.value.actualizacion.disponible
+            assertNotNull("Debe detectar actualización disponible en Apuntes/app/actualizaciones.json", disp)
+            assertEquals("9.9.9", disp?.versionName)
+        }
+    }
 }

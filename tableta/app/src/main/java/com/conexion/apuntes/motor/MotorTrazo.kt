@@ -20,8 +20,9 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Curva de respuesta de presión (4096 niveles) desacoplada del hardware para que `F3.1`
- * pueda inyectar la calibración empírica real del Honor Choice Pencil sin cambiar el motor.
+ * Curva de respuesta de presión (4096 niveles) desacoplada del hardware.
+ * Calibrada empíricamente para Honor Choice Pencil en [PerfilHonorChoicePencil] (`F3.1`)
+ * con respaldo universal para cualquier lápiz activo Android estándar.
  */
 data class CurvaPresion(
     val habilitada: Boolean = true,
@@ -30,6 +31,8 @@ data class CurvaPresion(
     val factorAnchoMinimo: Float = 0.28f,
     val factorAnchoMaximo: Float = 1.65f,
     val gamma: Float = 1.0f,
+    /** Suavizado EMA exponencial entre muestras consecutivas (`0f` = sin filtro, `0.24f` = 246 Hz suave). */
+    val suavizadoPresion: Float = 0f,
 ) {
     /**
      * Convierte una lectura cruda de `MotionEvent.getPressure()` en el ancho real en `pt`
@@ -42,6 +45,14 @@ data class CurvaPresion(
         val curvada = if (abs(gamma - 1f) < 1e-3f) norm else norm.toDouble().pow(gamma.toDouble()).toFloat()
         val factor = factorAnchoMinimo + (factorAnchoMaximo - factorAnchoMinimo) * curvada
         return (anchoBasePt * factor).coerceAtLeast(0.12f)
+    }
+
+    /** Filtra cambios bruscos de presión entre muestras consecutivas de alta frecuencia (120–246 Hz). */
+    fun suavizarPresion(presionPrevia: Float, presionNueva: Float): Float {
+        val s = suavizadoPresion.coerceIn(0f, 0.9f)
+        if (s <= 1e-4f || !presionPrevia.isFinite()) return presionNueva
+        val alpha = 1f - s
+        return presionPrevia + alpha * (presionNueva - presionPrevia)
     }
 
     companion object {
@@ -168,14 +179,14 @@ object MotorTrazo {
             val i2 = i + 1
             val i3 = min(numPuntos - 1, i + 2)
 
-            var x0 = puntos[i0 * 2]
-            var y0 = puntos[i0 * 2 + 1]
+            val x0 = puntos[i0 * 2]
+            val y0 = puntos[i0 * 2 + 1]
             val x1 = puntos[i1 * 2]
             val y1 = puntos[i1 * 2 + 1]
             val x2 = puntos[i2 * 2]
             val y2 = puntos[i2 * 2 + 1]
-            var x3 = puntos[i3 * 2]
-            var y3 = puntos[i3 * 2 + 1]
+            val x3 = puntos[i3 * 2]
+            val y3 = puntos[i3 * 2 + 1]
 
             val w1 = anchosPorPunto[i1]
             val w2 = anchosPorPunto[i2]
@@ -209,14 +220,6 @@ object MotorTrazo {
                 emitir(x2, y2, w2)
                 continue
             }
-            if (esquinaInicio) {
-                x0 = x1
-                y0 = y1
-            }
-            if (esquinaFin) {
-                x3 = x2
-                y3 = y2
-            }
 
             // Subdivisión adaptativa: segmentos muy cortos o casi colineales requieren pocos pasos
             val subs = if (dist12 <= pasoObjetivoPt) {
@@ -230,21 +233,25 @@ object MotorTrazo {
                 continue
             }
 
+            // Extremos fantasma reflejados cuando i0 == i1 o esquina aguda para tangentes limpias.
+            // CRÍTICO: t1 - t0 y t3 - t2 deben calcularse sobre los puntos efectivos (px0, px3) —
+            // nunca con dt01 = sqrt(1e-5) y px0 reflejado a dist12, que disparaba picos gigantes en «V».
+            val reflejarInicio = i0 == i1 || esquinaInicio
+            val reflejarFin = i2 == i3 || esquinaFin
+            val px0 = if (reflejarInicio) x1 - dx12 else x0
+            val py0 = if (reflejarInicio) y1 - dy12 else y0
+            val px3 = if (reflejarFin) x2 + dx12 else x3
+            val py3 = if (reflejarFin) y2 + dy12 else y3
+
             // Parametrización centrípeta (alpha = 0.5): t_{k+1} = t_k + sqrt(|P_{k+1} - P_k|)
-            val dt01 = sqrt(max(1e-5f, hypot(x1 - x0, y1 - y0)))
             val dt12 = sqrt(max(1e-5f, dist12))
-            val dt23 = sqrt(max(1e-5f, hypot(x3 - x2, y3 - y2)))
+            val dt01 = if (reflejarInicio) dt12 else sqrt(max(1e-5f, hypot(x1 - px0, y1 - py0)))
+            val dt23 = if (reflejarFin) dt12 else sqrt(max(1e-5f, hypot(px3 - x2, py3 - y2)))
 
             val t0 = 0f
-            val t1 = if (i0 == i1) t0 + dt12 else t0 + dt01
+            val t1 = t0 + dt01
             val t2 = t1 + dt12
-            val t3 = if (i2 == i3) t2 + dt12 else t2 + dt23
-
-            // Extremos fantasma reflejados cuando i0 == i1 o esquina aguda para tangentes limpias
-            val px0 = if (i0 == i1 || esquinaInicio) x1 - (x2 - x1) else x0
-            val py0 = if (i0 == i1 || esquinaInicio) y1 - (y2 - y1) else y0
-            val px3 = if (i2 == i3 || esquinaFin) x2 + (x2 - x1) else x3
-            val py3 = if (i2 == i3 || esquinaFin) y2 + (y2 - y1) else y3
+            val t3 = t2 + dt23
 
             for (s in 1..subs) {
                 val frac = s.toFloat() / subs.toFloat()
@@ -717,13 +724,19 @@ class ConstructorTrazoHumedo(
     private var maxX = Float.NEGATIVE_INFINITY
     private var maxY = Float.NEGATIVE_INFINITY
     private var maxAncho = anchoBasePt
+    private var presionSuavizada = Float.NaN
 
     val numPuntos: Int get() = cantidad
 
     fun agregarPunto(xPt: Float, yPt: Float, presionCruda: Float): Boolean {
         if (!xPt.isFinite() || !yPt.isFinite()) return false
+        val presionFiltrada = if (presionSuavizada.isNaN()) {
+            presionCruda
+        } else {
+            curvaPresion.suavizarPresion(presionSuavizada, presionCruda)
+        }
         val anchoPt = if (tool == HerramientaTrazo.PEN && curvaPresion.habilitada) {
-            curvaPresion.anchoEnPt(anchoBasePt, presionCruda)
+            curvaPresion.anchoEnPt(anchoBasePt, presionFiltrada)
         } else {
             anchoBasePt
         }
@@ -734,6 +747,7 @@ class ConstructorTrazoHumedo(
             val dist = hypot(xPt - prevX, yPt - prevY)
             if (dist < distanciaMinimaPt) return false
         }
+        presionSuavizada = presionFiltrada
 
         if (cantidad >= cap) {
             cap *= 2

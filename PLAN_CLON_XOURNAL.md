@@ -57,14 +57,16 @@ El repositorio actual (`c:\Users\USUARio\Documents\conexion`) ya tiene un ecosis
 
 ## 3. Perfil del Hardware y Uso Real Observado
 
-### Hardware objetivo: Honor Pad 9 + Honor Choice Pencil
-- **Pantalla:** 12.1", IPS 2.5K (**2560 × 1600**, ~249 PPI), tasa de refresco **120 Hz** (presupuesto de renderizado: **8.3 ms por frame**).
-- **SoC / OS:** Qualcomm Snapdragon 6 Gen 1, MagicOS (Android 13/14).
-- **Lápiz (Honor Choice Pencil — HPP 3.1 + Bluetooth 5.1):**
-  - **4096 niveles de presión** (`MotionEvent.getPressure()` + historial `getHistoricalPressure()`).
-  - **Detección de inclinación** (`AXIS_TILT` y `AXIS_ORIENTATION`).
-  - **Botón físico (clic / doble clic):** En MagicOS el doble clic suele estar gestionado a nivel sistema o vía Honor Pen Kit. **Se verificará empíricamente en la Fase 0B** con una pantalla de diagnóstico que capture todos los `MotionEvent` y `KeyEvent` reales antes de fijar los atajos del botón.
-  - **Rechazo de palma estricto por software** (además del de MagicOS): `TOOL_TYPE_STYLUS` escribe/borra; `TOOL_TYPE_FINGER` navega/zoom/gestos (deshacer con 2 dedos, rehacer con 3), con opción activable de escritura táctil (`touchDrawing`) desactivada por defecto.
+### Hardware objetivo: Honor Pad 9 + Honor Choice Pencil *(calibrado empíricamente el 2026-12-31 en `F3.1`)*
+- **Pantalla:** 12.1", IPS 2.5K (**2560 × 1600**, ~249 PPI, `density = 1.80` → `1422 × 889 dp`), modos soportados **60 / 90 / 120 Hz** (presupuesto de renderizado a 120 Hz: **8.3 ms por frame**).
+- **SoC / OS:** Qualcomm Snapdragon 6 Gen 1, MagicOS (**Android 14 / API 34**, modelo `HEY2-W09`).
+- **Lápiz (Honor Choice Pencil — HPP 3.1 + Bluetooth 5.1) — Hallazgos empíricos reales (`PerfilHonorChoicePencil.kt`):**
+  - **Digitalizador:** `honor,ts_pen` (`Sources: KEYBOARD | TOUCHSCREEN | STYLUS | BLUETOOTH_STYLUS`, hardware `0..4096` niveles).
+  - **Tasa real de muestreo:** **`217 Hz` sostenidos / `246 Hz` pico** (`historySize` hasta `25` por evento).
+  - **Presión real medida (`n = 4,000` muestras):** rango `0.0049 .. 0.9993` (`p10 = 0.0261`, `p25 = 0.0684`, `p50 = 0.1348`, `p75 = 0.4741`, `p90 = 0.9976`). Sensor blando en el tramo inicial; calibrado con **`gamma = 0.58`**, rango `0.005..0.98`, multiplicador `0.54x..1.42x` y suavizado EMA `0.24` (respaldo universal `CURVA_ESTANDAR_UNIVERSAL` para cualquier otro lápiz activo Android 7.0+).
+  - **Inclinación y Hover:** `AXIS_TILT` real hasta **`81.5°`** (`0..1.571 rad`), `AXIS_ORIENTATION` completo (`-π..+π rad`), y eventos **Hover activos** (`ACTION_HOVER_ENTER/MOVE/EXIT`, `AXIS_DISTANCE = 0.0`), disparando la barrera anticipada de `FiltroRechazoPalma`.
+  - **Doble toque físico (SIN Honor Pen Kit):** el lápiz Bluetooth se registra como `HONOR CHOICE Pencil Keyboard` (`vendor=0x09c6`, `product=0x2504`, `Classes: KEYBOARD | EXTERNAL_STYLUS | EXTERNAL`) y emite un **`KeyEvent` estándar Android** (`KEY_DOWN` + `KEY_UP`, ~45–55 ms, `repeatCount = 0`) con **`keyCode = 755`** (`scanCode = 240`). Mapeado vía APIs 100 % estándar (junto a `KEYCODE_STYLUS_BUTTON_PRIMARY/SECONDARY/TAIL` y `MotionEvent.BUTTON_STYLUS_*`) a acción configurable en el Editor (defecto: **Alternar Borrador ↔ Herramienta anterior**; opciones: *Borrador / Barra / Deshacer / Off*).
+  - **Rechazo de palma:** el firmware suprime dedos simultáneos mientras el stylus está activo (`dedos simultáneos = 0`), y la palma suelta alcanza `65.8 px` (`36.6 dp`), coincidiendo con `FiltroRechazoPalma` (`36 dp`). `TOOL_TYPE_STYLUS` escribe/borra; `TOOL_TYPE_FINGER` navega/zoom/gestos (deshacer con 2 dedos, rehacer con 3), con `touchDrawing` desactivado por defecto.
 
 ### Hallazgos del Xournal++ 1.3.8 local del usuario
 Al inspeccionar `C:\Program Files\Xournal++` y `C:\Users\USUARio\AppData\Local\xournalpp\settings.xml` + archivos `.xopp` reales del usuario (`2026-12-09-Nota-17-04.xopp` y `metadata/`):
@@ -244,13 +246,13 @@ Cada cuaderno recibe un **`doc_id`** único e inmutable (ej. UUID corto de 12 ca
 - [x] Pantallas completas aprobadas de **Biblioteca Apuntes** y **Transferencia, Destinos y Portapapeles**.
 - [x] Maqueta offline fiel guardada en `diseno/maqueta_papel_calmo.html` y especificación exacta 1:1 en `diseno/ESPECIFICACION_DISENO.md`.
 
-### Fase 0B — Entorno de Compilación + Calibración del Honor Choice Pencil *(Al recibir el lápiz)*
-- [ ] Instalar/configurar Android SDK en esta PC y validar compilación de `tableta/` + instalación por `adb` en la Honor Pad 9.
-- [ ] Construir pantalla de diagnóstico de lápiz e inspeccionar en hardware real:
-  - Rango efectivo y curva de los 4096 niveles de presión.
-  - Valores de `AXIS_TILT` / `AXIS_ORIENTATION`.
-  - Tasa de muestreo (`getHistorical*`) y comportamiento de `MotionPredictor` a 120 Hz.
-  - Eventos exactos del botón físico y del doble clic en MagicOS (verificar si llega `BUTTON_STYLUS_PRIMARY`, `KeyEvent` o requiere Honor Pen Kit).
+### Fase 0B — Entorno de Compilación + Calibración del Honor Choice Pencil *(Completada)*
+- [x] Instalar/configurar Android SDK en esta PC y validar compilación de `tableta/` + instalación por `adb` en la Honor Pad 9.
+- [x] Construir pantalla de diagnóstico de lápiz e inspeccionar en hardware real (`F3.1`):
+  - Rango efectivo (`0.0049..0.9993`, `p50=0.1348`) y curva calibrada (`gamma=0.58`, `0.54x..1.42x`, EMA `0.24`).
+  - Valores reales de `AXIS_TILT` (hasta `81.5°`) / `AXIS_ORIENTATION` (`-π..+π`) + Hover activo.
+  - Tasa real de muestreo (`217 Hz` sostenidos / `246 Hz` pico, `historySize` hasta `25`) + `MotionPredictor`.
+  - Evento exacto del doble toque en MagicOS: `KeyEvent` estándar `keyCode=755` (`scanCode=240`) desde `HONOR CHOICE Pencil Keyboard` (0 dependencias Honor Pen Kit; mapeado junto a `KEYCODE_STYLUS_BUTTON_*` y `MotionEvent.BUTTON_STYLUS_*`).
 
 ### Fase 1 — Base Arquitectónica y MVP Usable en Clase
 - [ ] Configurar Kotlin, Compose, Room y librerías Jetpack (`androidx.ink` / `graphics-core`, `input-motionprediction`, PDF) en `tableta/` manteniendo el código Java existente integrado.

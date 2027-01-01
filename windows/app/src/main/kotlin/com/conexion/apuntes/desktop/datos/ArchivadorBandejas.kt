@@ -1,5 +1,8 @@
 package com.conexion.apuntes.desktop.datos
 
+import com.conexion.apuntes.datos.GestorMateriasPuro
+import com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
+import com.conexion.apuntes.datos.PropietarioArchivadorDrive
 import com.conexion.apuntes.desktop.documento.RenderizadorPdfDesktop
 import com.conexion.apuntes.desktop.documento.RenderizadorPreviewDesktop
 import com.conexion.apuntes.desktop.red.JsonLectorPlano
@@ -7,6 +10,7 @@ import com.conexion.apuntes.desktop.red.ServidorLocalDesktop
 import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.GeneradorIds
+import com.conexion.apuntes.motor.UtilAudioXopp
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.Closeable
 import java.io.File
@@ -81,6 +85,11 @@ class ArchivadorBandejas(
     private val baseDatos: BaseDatosDesktop,
     private val esperaEstableMs: Long = ESPERA_ESTABLE_DEFECTO_MS,
     private val intervaloSondeoMs: Long = INTERVALO_SONDEO_DEFECTO_MS,
+    private val nombreEquipo: String = VigilanteDrive.obtenerNombreEquipoSeguro(),
+    private val ttlLeaseArchivadorMs: Long = ManifiestoSincronizacionDrive.TTL_LEASE_ARCHIVADOR_MS,
+    private val relojMs: () -> Long = System::currentTimeMillis,
+    private val proveedorMateriasOcultas: () -> Set<String> = { emptySet() },
+    private val onConflictoArchivador: (equipoPropietario: String?) -> Unit = {},
     private val onArchivadoCompletado: (ResumenArchivado) -> Unit = {},
 ) : Closeable {
 
@@ -103,6 +112,11 @@ class ArchivadorBandejas(
     private var scheduler: ScheduledExecutorService? = null
     private var tareaPeriodica: ScheduledFuture<*>? = null
     private var tareaInmediata: ScheduledFuture<*>? = null
+    @Volatile
+    private var ultimoRefreshLeaseMs: Long = 0L
+    @Volatile
+    var equipoPropietarioEnConflicto: String? = null
+        private set
 
     val enMarcha: Boolean get() = activo.get()
 
@@ -162,17 +176,161 @@ class ArchivadorBandejas(
         }
         scheduler?.shutdownNow()
         scheduler = null
+        marcarPropietarioInactivoSiEsMio(borrarEquipo = false)
     }
 
     override fun close() = detener()
 
+    /** Reclama explícitamente la propiedad del archivador en Drive (cuando el usuario activa el rol). */
+    fun reclamarPropiedadArchivadorAhora() = lockEjecucion.withLock {
+        val cfg = proveedorConfig()
+        val ahora = relojMs()
+        escribirPropietarioArchivador(
+            cfg.raiz,
+            PropietarioArchivadorDrive(equipo = nombreEquipo, activo = true, actualizadoUtc = ahora),
+        )
+        ultimoRefreshLeaseMs = ahora
+        actualizarConflictoArchivador(null)
+    }
+
+    /** Libera la propiedad del archivador en Drive si pertenece a este equipo (al cambiar a Lector/Editor). */
+    fun liberarPropiedadArchivadorSiEsMia() = lockEjecucion.withLock {
+        marcarPropietarioInactivoSiEsMio(borrarEquipo = true)
+        actualizarConflictoArchivador(null)
+    }
+
+    private fun archivoPropietario(raiz: File): File =
+        File(raiz, ManifiestoSincronizacionDrive.ARCHIVO_ARCHIVADOR_PROPIETARIO)
+
+    private fun leerPropietarioArchivador(raiz: File): PropietarioArchivadorDrive? {
+        val f = archivoPropietario(raiz)
+        if (!f.isFile) return null
+        return try {
+            ManifiestoSincronizacionDrive.decodificarPropietarioArchivadorJson(
+                f.readText(StandardCharsets.UTF_8),
+            )
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun escribirPropietarioArchivador(raiz: File, prop: PropietarioArchivadorDrive) {
+        try {
+            val destino = archivoPropietario(raiz)
+            destino.parentFile?.mkdirs()
+            val tmp = File(destino.parentFile ?: raiz, ".archivador_propietario.tmp")
+            tmp.writeText(
+                ManifiestoSincronizacionDrive.codificarPropietarioArchivadorJson(prop),
+                StandardCharsets.UTF_8,
+            )
+            moverReemplazandoSeguro(tmp, destino)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun marcarPropietarioInactivoSiEsMio(borrarEquipo: Boolean) {
+        val cfg = proveedorConfig()
+        val actual = leerPropietarioArchivador(cfg.raiz) ?: return
+        if (actual.equipo.equals(nombreEquipo, ignoreCase = true)) {
+            escribirPropietarioArchivador(
+                cfg.raiz,
+                PropietarioArchivadorDrive(
+                    equipo = if (borrarEquipo) "" else nombreEquipo,
+                    activo = false,
+                    actualizadoUtc = relojMs(),
+                ),
+            )
+        }
+    }
+
+    private fun actualizarConflictoArchivador(otroEquipo: String?) {
+        val prev = equipoPropietarioEnConflicto
+        equipoPropietarioEnConflicto = otroEquipo
+        if (prev != otroEquipo) {
+            try {
+                onConflictoArchivador(otroEquipo)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * Comprueba el lease `.archivador_propietario.json` en Drive antes de tocar bandejas:
+     * si otro equipo distinto está archivando activamente, pausa este archivador y devuelve `false`.
+     */
+    private fun asegurarPropiedadArchivador(cfg: ConfigConexionDesktop): Boolean {
+        val ahora = relojMs()
+        val existente = leerPropietarioArchivador(cfg.raiz)
+        if (ManifiestoSincronizacionDrive.estaArchivadorOcupadoPorOtro(
+                propietario = existente,
+                miEquipo = nombreEquipo,
+                ahoraMs = ahora,
+                ttlMs = ttlLeaseArchivadorMs,
+            )
+        ) {
+            actualizarConflictoArchivador(existente?.equipo?.takeIf { it.isNotBlank() } ?: "otro equipo")
+            return false
+        }
+        actualizarConflictoArchivador(null)
+        val debeRefrescar = existente == null ||
+            !existente.activo ||
+            !existente.equipo.equals(nombreEquipo, ignoreCase = true) ||
+            (ahora - ultimoRefreshLeaseMs) >= INTERVALO_REFRESH_LEASE_MS
+        if (debeRefrescar) {
+            escribirPropietarioArchivador(
+                cfg.raiz,
+                PropietarioArchivadorDrive(
+                    equipo = nombreEquipo,
+                    activo = true,
+                    actualizadoUtc = ahora,
+                ),
+            )
+            ultimoRefreshLeaseMs = ahora
+        }
+        return true
+    }
+
+    /** Resuelve una materia evitando colisiones de Drive `*(1)` y evitando resucitar materias ocultas. */
+    private fun resolverMateriaSeguraParaArchivar(
+        bruta: String,
+        cfg: ConfigConexionDesktop,
+    ): String {
+        val sinColision = ManifiestoSincronizacionDrive.quitarSufijoColisionDrive(bruta)
+        if (sinColision.isBlank() || GestorMateriasPuro.esNombreReservado(sinColision)) {
+            return "Sin clasificar"
+        }
+        val ocultas = ManifiestoSincronizacionDrive.expandirOcultasConAliases(
+            cfg.materiasOcultas + proveedorMateriasOcultas(),
+        )
+        val kNorm = GestorMateriasPuro.normalizarClave(sinColision)
+        val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(sinColision)
+        if (kNorm in ocultas || kCanon in ocultas) {
+            return "Sin clasificar"
+        }
+        val desdeAlias = canonica(sinColision, cfg.materiasAlias)
+        val kAliasNorm = GestorMateriasPuro.normalizarClave(desdeAlias)
+        val kAliasCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(desdeAlias)
+        if (kAliasNorm in ocultas || kAliasCanon in ocultas) {
+            return "Sin clasificar"
+        }
+        // Si no había alias explícito en conexion.toml, preferir nombre legible de fábrica (calc -> Cálculo II)
+        if (desdeAlias.equals(sinColision, ignoreCase = true)) {
+            ManifiestoSincronizacionDrive.nombreFabricaParaAlias(sinColision)?.let { return it }
+        }
+        return desdeAlias.ifBlank { "Sin clasificar" }
+    }
+
     /**
      * Ejecuta una pasada síncrona sobre todas las bandejas configuradas (`Entrada/` y `Apuntes-tableta/`).
-     * Respeta de forma absoluta `config.archivar`: si es `false`, no toca ningún archivo.
+     * Respeta de forma absoluta `config.archivar` y el lease de propietario único en Drive (`F5.A6`).
      */
     fun archivarAhora(esperaMs: Long = esperaEstableMs): ResumenArchivado = lockEjecucion.withLock {
         val cfg = proveedorConfig()
         if (!cfg.archivar) {
+            actualizarConflictoArchivador(null)
+            return ResumenArchivado()
+        }
+        if (!asegurarPropiedadArchivador(cfg)) {
             return ResumenArchivado()
         }
 
@@ -198,10 +356,14 @@ class ArchivadorBandejas(
                     continue
                 }
 
-                // Ignorar `.xopp.bg.pdf` sueltos sin manifiesto si su `.xopp` hermano está en la misma carpeta
-                if (esBgPdf(ruta)) {
-                    val xoppHermano = File(ruta.parentFile, ruta.name.dropLast(7))
-                    if (!xoppHermano.exists()) {
+                // Ignorar `.xopp.bg.pdf` o audios `.m4a` sueltos sin manifiesto (nunca indexar audio como nota)
+                if (esBgPdf(ruta) || UtilAudioXopp.esArchivoAudioSoportado(ruta.name)) {
+                    if (esBgPdf(ruta)) {
+                        val xoppHermano = File(ruta.parentFile, ruta.name.dropLast(7))
+                        if (!xoppHermano.exists()) {
+                            omitidas++
+                        }
+                    } else {
                         omitidas++
                     }
                     continue
@@ -217,7 +379,10 @@ class ArchivadorBandejas(
                     continue
                 }
 
-                val analisis = analizar(ruta, bandeja, cfg.materiasAlias)
+                val analisisCrudo = analizar(ruta, bandeja, cfg.materiasAlias)
+                val analisis = analisisCrudo.copy(
+                    materia = resolverMateriaSeguraParaArchivar(analisisCrudo.materia, cfg),
+                )
                 val ext = extensionConPunto(ruta.name)
                 val destinoFinal = resolverDestino(
                     cfg = cfg,
@@ -251,7 +416,9 @@ class ArchivadorBandejas(
                 .forEach { m ->
                     val nombreObjetivo = m.name.dropLast(SUFIJO_MANIFIESTO.length)
                     val objetivo = File(m.parentFile, nombreObjetivo)
-                    if (!objetivo.exists()) {
+                    // Respetar manifiestos recién llegados (< 20 s) cuyo .xopp todavía está subiendo/sincronizando
+                    val edadMs = relojMs() - m.lastModified()
+                    if (!objetivo.exists() && edadMs > 20_000L) {
                         m.delete()
                     }
                 }
@@ -289,16 +456,18 @@ class ArchivadorBandejas(
                 esBgPdf(ruta) -> "bgpdf"
                 ruta.name.endsWith(".xopp", ignoreCase = true) -> "xopp"
                 ruta.name.endsWith(".pdf", ignoreCase = true) -> "pdf"
+                UtilAudioXopp.esArchivoAudioSoportado(ruta.name) -> "audio"
                 else -> ""
             }
         }
+        val esAudio = rol == "audio" || rol.startsWith("audio:") || UtilAudioXopp.esArchivoAudioSoportado(ruta.name)
         val modificado = meta.modificado.trim()
         val analisis = analizar(ruta, bandeja, cfg.materiasAlias)
 
         val materia = if (meta.materia.isNotBlank()) {
-            canonica(meta.materia, cfg.materiasAlias).ifBlank { "Sin clasificar" }
+            resolverMateriaSeguraParaArchivar(meta.materia, cfg)
         } else {
-            analisis.materia
+            resolverMateriaSeguraParaArchivar(analisis.materia, cfg)
         }
         val titulo = if (meta.titulo.isNotBlank()) {
             pulir(meta.titulo).ifBlank { analisis.titulo }
@@ -336,6 +505,21 @@ class ArchivadorBandejas(
 
         val manifiestoArchivo = rutaManifiestoDe(ruta)
 
+        // --- CASO AUDIO (`F5.A10`): archivar `.m4a` junto al `.xopp` conservando su nombre exacto (`fn`) ---
+        if (esAudio) {
+            val nombreAudio = meta.archivo.trim().ifBlank { ruta.name }
+                .substringAfterLast('/').substringAfterLast('\\')
+                .ifBlank { ruta.name }
+            val dirDestinoAudio = previa?.let { resolverArchivoExistente(it.rutaXopp, cfg.raiz)?.parentFile }
+                ?.takeIf { it.isDirectory }
+                ?: carpetaDest
+            dirDestinoAudio.mkdirs()
+            val destinoAudio = File(dirDestinoAudio, nombreAudio)
+            moverReemplazandoSeguro(ruta, destinoAudio)
+            manifiestoArchivo.delete()
+            return true
+        }
+
         // --- CASO 1: ya existe una nota con este doc_id -> actualizar EN SITIO (0 duplicados) ---
         if (previa != null) {
             val rutaPrev = resolverArchivoExistente(previa.ruta, cfg.raiz)
@@ -353,11 +537,21 @@ class ArchivadorBandejas(
             // Si cambió la materia o el título, migrar primero los artefactos ya archivados
             if (rutaXoppPrev != null && rutaXoppPrev.isFile) {
                 val bgPrev = bgPdfDeXopp(rutaXoppPrev)
+                val audiosPrev = extraerAudiosExistentesDeXopp(rutaXoppPrev)
                 if (!mismoArchivoCanonico(rutaXoppPrev, nuevoXoppPath)) {
                     moverReemplazandoSeguro(rutaXoppPrev, nuevoXoppPath)
                     nuevaXoppStr = nuevoXoppPath.absolutePath
                     if (prevRutaEraIgualAXopp) {
                         nuevaRutaStr = nuevaXoppStr
+                    }
+                    for (audioOrig in audiosPrev) {
+                        val destAudio = File(nuevoXoppPath.parentFile, audioOrig.name)
+                        if (audioOrig.isFile && !mismoArchivoCanonico(audioOrig, destAudio)) {
+                            try {
+                                moverReemplazandoSeguro(audioOrig, destAudio)
+                            } catch (_: Throwable) {
+                            }
+                        }
                     }
                 }
                 if (bgPrev.isFile && !mismoArchivoCanonico(bgPrev, nuevoBgPath)) {
@@ -826,6 +1020,7 @@ class ArchivadorBandejas(
         const val SUFIJO_BG_PDF = ".xopp.bg.pdf"
         const val ESPERA_ESTABLE_DEFECTO_MS = 800L
         const val INTERVALO_SONDEO_DEFECTO_MS = 4_000L
+        private const val INTERVALO_REFRESH_LEASE_MS = 45_000L
 
         private val EXTENSIONES_IGNORADAS = setOf(
             ".tmp", ".crdownload", ".part", ".partial", ".ds_store", ".driveupload", ".lock",
@@ -1062,7 +1257,19 @@ class ArchivadorBandejas(
             return when {
                 low.endsWith(".xopp") -> 0
                 low.endsWith(SUFIJO_BG_PDF) -> 2
+                UtilAudioXopp.esArchivoAudioSoportado(low) -> 3
                 else -> 1
+            }
+        }
+
+        private fun extraerAudiosExistentesDeXopp(archivoXopp: File): List<File> {
+            val dir = archivoXopp.parentFile ?: return emptyList()
+            return try {
+                val doc = CodecXopp.leerArchivo(archivoXopp)
+                UtilAudioXopp.archivosAudioReferenciados(doc)
+                    .mapNotNull { UtilAudioXopp.resolverArchivoAudioEnCarpeta(dir, it) }
+            } catch (_: Throwable) {
+                emptyList()
             }
         }
 

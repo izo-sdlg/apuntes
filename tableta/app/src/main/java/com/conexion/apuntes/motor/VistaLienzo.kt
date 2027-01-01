@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
@@ -30,12 +32,23 @@ import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.HerramientaTrazo
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.RectanguloPt
+import com.conexion.apuntes.ui.editor.ArrastreSeleccionVivo
+import com.conexion.apuntes.ui.editor.MarcadorAudioEnHoja
+import com.conexion.apuntes.ui.editor.ModoDisposicionPaginas
+import com.conexion.apuntes.ui.editor.ModoLaser
+import com.conexion.apuntes.ui.editor.ModoSeleccionUi
+import com.conexion.apuntes.ui.editor.OverlaysAvanzadosLienzo
+import com.conexion.apuntes.ui.editor.ZonaManijaSeleccion
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Posición geométrica exacta de una página dentro del espacio continuo del documento (en `pt`).
@@ -108,42 +121,116 @@ class LayoutDocumento(
         return mejorIdx
     }
 
+    /** Devuelve el índice 0-based de la página cuyo centro está más cerca de `(centroDocXPt, centroDocYPt)`. */
+    fun paginaMasCercanaAPunto(centroDocXPt: Float, centroDocYPt: Float): Int {
+        if (marcos.isEmpty()) return 0
+        var mejorIdx = 0
+        var mejorDist = Float.POSITIVE_INFINITY
+        for (m in marcos) {
+            val cx = m.leftPt + m.widthPt * 0.5f
+            val cy = m.centroYPt
+            val d = hypot(cx - centroDocXPt, cy - centroDocYPt)
+            if (d < mejorDist) {
+                mejorDist = d
+                mejorIdx = m.indice
+            }
+        }
+        return mejorIdx
+    }
+
     companion object {
         const val ESPACIADO_PAGINAS_PT = 24f
 
         val VACIO = LayoutDocumento(emptyList(), 595.27559f, 841.88976f)
 
-        fun calcular(paginas: List<Pagina>, espaciadoPt: Float = ESPACIADO_PAGINAS_PT): LayoutDocumento {
+        fun calcular(
+            paginas: List<Pagina>,
+            espaciadoPt: Float = ESPACIADO_PAGINAS_PT,
+            modoDisposicion: ModoDisposicionPaginas = ModoDisposicionPaginas.UNA_COLUMNA,
+        ): LayoutDocumento {
             if (paginas.isEmpty()) return VACIO
-            var maxAncho = 1f
-            for (p in paginas) {
-                if (p.width > maxAncho) maxAncho = p.width
-            }
             val marcos = ArrayList<MarcoPaginaPt>(paginas.size)
-            var y = 0f
-            for (i in paginas.indices) {
-                val p = paginas[i]
-                val left = (maxAncho - p.width) * 0.5f
-                marcos.add(
-                    MarcoPaginaPt(
-                        indice = i,
-                        leftPt = left,
-                        topPt = y,
-                        widthPt = p.width,
-                        heightPt = p.height,
-                    )
-                )
-                y += p.height
-                if (i < paginas.lastIndex) {
-                    y += espaciadoPt
+
+            when (modoDisposicion) {
+                ModoDisposicionPaginas.UNA_COLUMNA -> {
+                    var maxAncho = 1f
+                    for (p in paginas) {
+                        if (p.width > maxAncho) maxAncho = p.width
+                    }
+                    var y = 0f
+                    for (i in paginas.indices) {
+                        val p = paginas[i]
+                        val left = (maxAncho - p.width) * 0.5f
+                        marcos.add(MarcoPaginaPt(i, left, y, p.width, p.height))
+                        y += p.height
+                        if (i < paginas.lastIndex) y += espaciadoPt
+                    }
+                    return LayoutDocumento(marcos, maxAncho, max(1f, y), espaciadoPt)
+                }
+
+                ModoDisposicionPaginas.HORIZONTAL -> {
+                    var maxAlto = 1f
+                    for (p in paginas) {
+                        if (p.height > maxAlto) maxAlto = p.height
+                    }
+                    var x = 0f
+                    for (i in paginas.indices) {
+                        val p = paginas[i]
+                        val top = (maxAlto - p.height) * 0.5f
+                        marcos.add(MarcoPaginaPt(i, x, top, p.width, p.height))
+                        x += p.width
+                        if (i < paginas.lastIndex) x += espaciadoPt
+                    }
+                    return LayoutDocumento(marcos, max(1f, x), maxAlto, espaciadoPt)
+                }
+
+                ModoDisposicionPaginas.DOBLE_HOJA,
+                ModoDisposicionPaginas.REJILLA,
+                -> {
+                    val cols = if (modoDisposicion == ModoDisposicionPaginas.DOBLE_HOJA) {
+                        2
+                    } else {
+                        ceil(sqrt(paginas.size.toDouble())).toInt().coerceIn(2, 4)
+                    }
+                    val numFilas = (paginas.size + cols - 1) / cols
+                    val anchosCol = FloatArray(cols) { 0f }
+                    val altosFila = FloatArray(numFilas) { 0f }
+                    for (i in paginas.indices) {
+                        val col = i % cols
+                        val fila = i / cols
+                        val p = paginas[i]
+                        if (p.width > anchosCol[col]) anchosCol[col] = p.width
+                        if (p.height > altosFila[fila]) altosFila[fila] = p.height
+                    }
+                    val xCol = FloatArray(cols)
+                    var curX = 0f
+                    for (c in 0 until cols) {
+                        xCol[c] = curX
+                        curX += anchosCol[c]
+                        if (c < cols - 1) curX += espaciadoPt
+                    }
+                    val anchoTotal = max(1f, curX)
+
+                    val yFila = FloatArray(numFilas)
+                    var curY = 0f
+                    for (r in 0 until numFilas) {
+                        yFila[r] = curY
+                        curY += altosFila[r]
+                        if (r < numFilas - 1) curY += espaciadoPt
+                    }
+                    val altoTotal = max(1f, curY)
+
+                    for (i in paginas.indices) {
+                        val col = i % cols
+                        val fila = i / cols
+                        val p = paginas[i]
+                        val left = xCol[col] + (anchosCol[col] - p.width) * 0.5f
+                        val top = yFila[fila] + (altosFila[fila] - p.height) * 0.5f
+                        marcos.add(MarcoPaginaPt(i, left, top, p.width, p.height))
+                    }
+                    return LayoutDocumento(marcos, anchoTotal, altoTotal, espaciadoPt)
                 }
             }
-            return LayoutDocumento(
-                marcos = marcos,
-                anchoMaximoPt = maxAncho,
-                altoTotalPt = max(1f, y),
-                espaciadoPaginasPt = espaciadoPt,
-            )
         }
     }
 }
@@ -413,6 +500,7 @@ data class ConfiguracionTrazoActivo(
     val rellenoAlpha: Int? = null,
     val curvaPresion: CurvaPresion = CurvaPresion.POR_DEFECTO,
     val capaActiva: Int = 0,
+    val nivelEstabilizador: NivelEstabilizador = NivelEstabilizador.OFF,
 )
 
 /** Telemetría ligera de rendimiento en vivo (útil para validación a 120 Hz). */
@@ -447,8 +535,23 @@ class VistaLienzo @JvmOverloads constructor(
     private var documento: Documento? = null
     private var archivoXopp: File? = null
     private var layoutDoc: LayoutDocumento = LayoutDocumento.VACIO
+    private var modoDisposicionPaginas: ModoDisposicionPaginas = ModoDisposicionPaginas.UNA_COLUMNA
+    var overlaysAvanzados: OverlaysAvanzadosLienzo = OverlaysAvanzadosLienzo()
+        set(value) {
+            val cambioFondo =
+                field.ocultarFondo != value.ocultarFondo ||
+                    field.recolorearPdfNoche != value.recolorearPdfNoche
+            field = value
+            if (cambioFondo) {
+                vistaTeselada.invalidate()
+            } else {
+                vistaTeselada.postInvalidateOnAnimation()
+            }
+        }
     val indiceEspacial = IndiceEspacialDocumento()
     val cacheTeselas = CacheTeselas(alCompletarTesela = { vistaTeselada.postInvalidateOnAnimation() })
+    val motorInstrumentos = MotorInstrumentos()
+    private val renderizadorInstrumentos = RenderizadorInstrumentos()
 
     private val pxPorPtFisico: Float = calcularPxPorPtBase(context)
     private var camara = EstadoCamaraLienzo(pxPorPtBase = pxPorPtFisico)
@@ -492,6 +595,31 @@ class VistaLienzo @JvmOverloads constructor(
         nuevo: ElementoPagina.Imagen,
     ) -> Unit)? = null
     var alCambiarImagenSeleccionada: ((Long?) -> Unit)? = null
+    var alCambiarInstrumentoActivo: ((InstrumentoGeometrico) -> Unit)? = null
+    var alCambiarScrollEstado: ((
+        fracY: Float,
+        thumbY: Float,
+        fracX: Float,
+        thumbX: Float,
+    ) -> Unit)? = null
+    /** Callbacks para manipulación directa (1 dedo) de la caja de selección activa (`F4.3`). */
+    var alHitTestSeleccionActiva: ((sx: Float, sy: Float) -> ZonaManijaSeleccion)? = null
+    var alIniciarArrastreSeleccion: ((sx: Float, sy: Float, zona: ZonaManijaSeleccion) -> Boolean)? = null
+    var alMoverArrastreSeleccion: ((sx: Float, sy: Float) -> Unit)? = null
+    var alFinalizarArrastreSeleccion: (() -> Unit)? = null
+    var alExpirarPuntosLaser: (() -> Unit)? = null
+
+    /**
+     * Arrastre de selección en vivo a 120 Hz (`F5.A3`): se asigna directamente desde el hilo UI
+     * sin pasar por recomposición Compose ni invalidar `CacheTeselas` durante `ACTION_MOVE`.
+     */
+    var arrastreSeleccionVivo: ArrastreSeleccionVivo? = null
+        set(value) {
+            if (field !== value) {
+                field = value
+                vistaTeselada.postInvalidateOnAnimation()
+            }
+        }
 
     private data class EstadoImagenActiva(
         val paginaIndice: Int,
@@ -555,6 +683,7 @@ class VistaLienzo @JvmOverloads constructor(
 
     init {
         setWillNotDraw(true)
+        motorInstrumentos.ajustarACuadriculaDocPt = { dx, dy -> ajustarDocPtACuadriculaPagina(dx, dy) }
         addView(
             vistaTeselada,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
@@ -625,8 +754,13 @@ class VistaLienzo @JvmOverloads constructor(
                         val bottomPx = marco.bottomPt * escala - camara.scrollY
 
                         val paginaFb = documento?.paginas?.getOrNull(primero.paginaIndice)
-                        val recolorearNoche = esModoNoche && (paginaFb?.fondo as? FondoPagina.Solido)?.let {
-                            CacheTeselas.esColorBlancoPorDefecto(it.colorArgb)
+                        val recolorearNoche = paginaFb?.fondo?.let { fondo ->
+                            RenderizadorFondo.debeRecolorearTintaOscura(
+                                fondo = fondo,
+                                modoNoche = esModoNoche,
+                                recolorearPdfNoche = overlaysAvanzados.recolorearPdfNoche,
+                                ocultarFondo = overlaysAvanzados.ocultarFondo,
+                            )
                         } == true
 
                         canvas.save()
@@ -711,7 +845,7 @@ class VistaLienzo @JvmOverloads constructor(
 
         this.documento = documento
         this.archivoXopp = archivoXopp
-        this.layoutDoc = LayoutDocumento.calcular(documento.paginas)
+        this.layoutDoc = LayoutDocumento.calcular(documento.paginas, modoDisposicion = modoDisposicionPaginas)
         indiceEspacial.reconstruir(documento)
         cacheTeselas.configurarDocumento(documento, indiceEspacial, archivoXopp)
 
@@ -778,7 +912,7 @@ class VistaLienzo @JvmOverloads constructor(
     /** Reconstruye layout e índice tras añadir, borrar o cambiar tamaño/fondo de páginas. */
     fun notificarDocumentoCambiado(paginaModificada: Int? = null) {
         val doc = documento ?: return
-        layoutDoc = LayoutDocumento.calcular(doc.paginas)
+        layoutDoc = LayoutDocumento.calcular(doc.paginas, modoDisposicion = modoDisposicionPaginas)
         if (paginaModificada != null && paginaModificada in doc.paginas.indices) {
             indiceEspacial.reconstruirPagina(paginaModificada, doc.paginas[paginaModificada])
             cacheTeselas.invalidarPagina(paginaModificada)
@@ -788,6 +922,62 @@ class VistaLienzo @JvmOverloads constructor(
         }
         camara = acotarCamara(camara)
         notificarCambioCamaraSiAplica(forzar = true)
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    fun establecerModoDisposicion(modo: ModoDisposicionPaginas) {
+        if (modoDisposicionPaginas == modo) return
+        modoDisposicionPaginas = modo
+        val doc = documento ?: return
+        val pagActual = paginaActualCeroBased()
+        layoutDoc = LayoutDocumento.calcular(doc.paginas, modoDisposicion = modo)
+        if (width > 0 && height > 0) {
+            encajarAnchoActual()
+            irAPagina(pagActual)
+        } else {
+            camara = acotarCamara(camara)
+            notificarCambioCamaraSiAplica(forzar = true)
+            vistaTeselada.invalidate()
+        }
+    }
+
+    fun encajarAnchoActual() {
+        if (width <= 0 || height <= 0) return
+        overScroller.forceFinished(true)
+        camara = EstadoCamaraLienzo.calcularEncuadreInicial(
+            layout = layoutDoc,
+            viewportAnchoPx = width,
+            viewportAltoPx = height,
+            pxPorPtBase = pxPorPtFisico,
+            margenSuperiorPx = margenSuperiorPx,
+            margenInferiorPx = margenInferiorPx,
+            margenHorizontalPx = margenHorizontalPx,
+        )
+        notificarCambioCamaraSiAplica(forzar = true)
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    fun irAProgresoScrollVertical(fraccion: Float) {
+        if (height <= 0) return
+        overScroller.forceFinished(true)
+        val dispH = height - margenSuperiorPx - margenInferiorPx
+        val docHpx = layoutDoc.altoTotalPt * camara.pxPorPt
+        val maxScroll = max(0f, docHpx - dispH)
+        val scrollY = (-margenSuperiorPx) + maxScroll * fraccion.coerceIn(0f, 1f)
+        camara = acotarCamara(camara.copy(scrollY = scrollY))
+        notificarCambioCamaraSiAplica()
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    fun irAProgresoScrollHorizontal(fraccion: Float) {
+        if (width <= 0) return
+        overScroller.forceFinished(true)
+        val docWpx = layoutDoc.anchoMaximoPt * camara.pxPorPt
+        val minS = -margenHorizontalPx
+        val maxS = max(minS, docWpx - width + margenHorizontalPx)
+        val scrollX = minS + (maxS - minS) * fraccion.coerceIn(0f, 1f)
+        camara = acotarCamara(camara.copy(scrollX = scrollX))
+        notificarCambioCamaraSiAplica()
         vistaTeselada.postInvalidateOnAnimation()
     }
 
@@ -867,7 +1057,15 @@ class VistaLienzo @JvmOverloads constructor(
         val marco = layoutDoc.marcos.getOrNull(paginaIndice) ?: return
         overScroller.forceFinished(true)
         val escala = camara.pxPorPt
-        camara = acotarCamara(camara.copy(scrollY = marco.topPt * escala - margenSuperiorPx))
+        val candidato = if (modoDisposicionPaginas == ModoDisposicionPaginas.HORIZONTAL) {
+            camara.copy(
+                scrollX = marco.leftPt * escala - margenHorizontalPx,
+                scrollY = marco.topPt * escala - margenSuperiorPx,
+            )
+        } else {
+            camara.copy(scrollY = marco.topPt * escala - margenSuperiorPx)
+        }
+        camara = acotarCamara(candidato)
         notificarCambioCamaraSiAplica(forzar = true)
         vistaTeselada.postInvalidateOnAnimation()
     }
@@ -898,6 +1096,128 @@ class VistaLienzo @JvmOverloads constructor(
             trazosPendientesDeTesela.clear()
         } else {
             trazosPendientesDeTesela.removeAll { it.paginaIndice == paginaIndice }
+        }
+    }
+
+    // --- Instrumentos geométricos directos (`F4.1`: Regla, Escuadra, Compás + 2 dedos) ---
+
+    fun tieneInstrumentoActivo(): Boolean =
+        motorInstrumentos.instrumentoActivo != InstrumentoGeometrico.NINGUNO
+
+    fun establecerInstrumento(instrumento: InstrumentoGeometrico) {
+        if (motorInstrumentos.instrumentoActivo == instrumento) return
+        val escala = camara.pxPorPt.coerceAtLeast(0.25f)
+        val (cxDoc, cyDoc) = if (width > 0 && height > 0) {
+            camara.pantallaADocPt(width * 0.5f, height * 0.48f)
+        } else {
+            297.6f to 320f
+        }
+        val anchoVisPt = if (width > 0) width / escala else null
+        val altoVisPt = if (height > 0) height / escala else null
+        motorInstrumentos.seleccionarInstrumento(
+            instrumento = instrumento,
+            centroDocXPt = cxDoc,
+            centroDocYPt = cyDoc,
+            anchoVisiblePt = anchoVisPt,
+            altoVisiblePt = altoVisPt,
+            alternarSiMismo = false,
+        )
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    fun establecerImanesInstrumentos(imanCuadricula: Boolean, imanAngulos: Boolean) {
+        motorInstrumentos.imanCuadricula = imanCuadricula
+        motorInstrumentos.imanAngulos = imanAngulos
+    }
+
+    fun iniciarInteraccionInstrumento(sx: Float, sy: Float): Boolean {
+        if (!tieneInstrumentoActivo()) return false
+        val (dx, dy) = camara.pantallaADocPt(sx, sy)
+        val antes = motorInstrumentos.instrumentoActivo
+        val consumido = motorInstrumentos.iniciarInteraccion(
+            docXPt = dx,
+            docYPt = dy,
+            pxPorPt = camara.pxPorPt,
+            densidad = resources.displayMetrics.density,
+        )
+        if (consumido) {
+            overScroller.forceFinished(true)
+            if (motorInstrumentos.instrumentoActivo != antes) {
+                alCambiarInstrumentoActivo?.invoke(motorInstrumentos.instrumentoActivo)
+            }
+            vistaTeselada.invalidate()
+        }
+        return consumido
+    }
+
+    fun moverInteraccionInstrumento(sx: Float, sy: Float) {
+        val (dx, dy) = camara.pantallaADocPt(sx, sy)
+        if (motorInstrumentos.moverInteraccion(dx, dy)) {
+            vistaTeselada.postInvalidateOnAnimation()
+        }
+    }
+
+    fun finalizarInteraccionInstrumento() {
+        motorInstrumentos.finalizarInteraccion()
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    fun dosDedosSobreInstrumento(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
+        if (!tieneInstrumentoActivo()) return false
+        val (dx1, dy1) = camara.pantallaADocPt(x1, y1)
+        val (dx2, dy2) = camara.pantallaADocPt(x2, y2)
+        return motorInstrumentos.dosDedosSobreInstrumento(
+            docX1Pt = dx1,
+            docY1Pt = dy1,
+            docX2Pt = dx2,
+            docY2Pt = dy2,
+            pxPorPt = camara.pxPorPt,
+            densidad = resources.displayMetrics.density,
+        )
+    }
+
+    fun iniciarMultitouchInstrumento(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
+        if (!tieneInstrumentoActivo()) return false
+        val (dx1, dy1) = camara.pantallaADocPt(x1, y1)
+        val (dx2, dy2) = camara.pantallaADocPt(x2, y2)
+        overScroller.forceFinished(true)
+        return motorInstrumentos.iniciarMultitouch(dx1, dy1, dx2, dy2)
+    }
+
+    fun moverMultitouchInstrumento(x1: Float, y1: Float, x2: Float, y2: Float) {
+        val (dx1, dy1) = camara.pantallaADocPt(x1, y1)
+        val (dx2, dy2) = camara.pantallaADocPt(x2, y2)
+        if (
+            motorInstrumentos.moverMultitouch(
+                docX1Pt = dx1,
+                docY1Pt = dy1,
+                docX2Pt = dx2,
+                docY2Pt = dy2,
+                pxPorPt = camara.pxPorPt,
+                densidad = resources.displayMetrics.density,
+            )
+        ) {
+            vistaTeselada.postInvalidateOnAnimation()
+        }
+    }
+
+    fun finalizarMultitouchInstrumento() {
+        motorInstrumentos.finalizarMultitouch()
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    private fun ajustarDocPtACuadriculaPagina(docXPt: Float, docYPt: Float): Pair<Float, Float> {
+        val pos = layoutDoc.paginaEnPuntoDoc(docXPt, docYPt, margenToleranciaPt = 200f)
+        val marco = pos?.let { layoutDoc.marcos.getOrNull(it.paginaIndice) }
+        val fondo = pos?.let { documento?.paginas?.getOrNull(it.paginaIndice)?.fondo as? FondoPagina.Solido }
+        val paso = fondo?.parametrosConfig()?.get("r1")?.toFloatOrNull()?.takeIf { it > 2f }
+            ?: RenderizadorFondo.PASO_CUADRICULA_PT
+        return if (marco != null) {
+            val lx = round((docXPt - marco.leftPt) / paso) * paso
+            val ly = round((docYPt - marco.topPt) / paso) * paso
+            (marco.leftPt + lx) to (marco.topPt + ly)
+        } else {
+            (round(docXPt / paso) * paso) to (round(docYPt / paso) * paso)
         }
     }
 
@@ -1118,16 +1438,42 @@ class VistaLienzo @JvmOverloads constructor(
 
     fun iniciarTrazoHumedo(sx: Float, sy: Float, presion: Float): Boolean {
         val doc = documento ?: return false
-        val pos = pantallaAPaginaPt(sx, sy) ?: return false
-        val pagina = doc.paginas.getOrNull(pos.paginaIndice) ?: return false
+        val cfg = configuracionTrazo
+        val (docXRaw, docYRaw) = camara.pantallaADocPt(sx, sy)
+        val puedeGuiar = (cfg.tool == HerramientaTrazo.PEN || cfg.tool == HerramientaTrazo.HIGHLIGHTER) &&
+            tieneInstrumentoActivo()
+
+        val (docX, docY) = if (puedeGuiar) {
+            val imantado = motorInstrumentos.iniciarTrazoGuiado(
+                docXPt = docXRaw,
+                docYPt = docYRaw,
+                pxPorPt = camara.pxPorPt,
+                densidad = resources.displayMetrics.density,
+            )
+            imantado.docXPt to imantado.docYPt
+        } else {
+            motorInstrumentos.limpiarTrazoGuiado()
+            docXRaw to docYRaw
+        }
+
+        val pos = layoutDoc.paginaEnPuntoDoc(docX, docY)
+            ?: layoutDoc.paginaEnPuntoDoc(docXRaw, docYRaw)
+            ?: run {
+                motorInstrumentos.limpiarTrazoGuiado()
+                return false
+            }
+        val pagina = doc.paginas.getOrNull(pos.paginaIndice) ?: run {
+            motorInstrumentos.limpiarTrazoGuiado()
+            return false
+        }
         if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
-        val capaIdx = configuracionTrazo.capaActiva.coerceIn(0, pagina.capas.lastIndex)
+        val capaIdx = cfg.capaActiva.coerceIn(0, pagina.capas.lastIndex)
 
         overScroller.forceFinished(true)
         puntoPredichoXPt = null
         puntoPredichoYPt = null
 
-        val cfg = configuracionTrazo
+        val esGuiado = motorInstrumentos.modoTrazoGuiado != ModoImanTrazo.NINGUNO
         val builder = ConstructorTrazoHumedo(
             paginaIndice = pos.paginaIndice,
             capaIndice = capaIdx,
@@ -1137,9 +1483,14 @@ class VistaLienzo @JvmOverloads constructor(
             estiloLinea = cfg.estiloLinea,
             capStyle = cfg.capStyle,
             rellenoAlpha = cfg.rellenoAlpha,
-            curvaPresion = cfg.curvaPresion,
+            curvaPresion = if (esGuiado) CurvaPresion.SIN_PRESION else cfg.curvaPresion,
+            nivelEstabilizador = if (esGuiado) NivelEstabilizador.OFF else cfg.nivelEstabilizador,
         )
-        builder.agregarPunto(pos.xPt, pos.yPt, presion)
+        if (esGuiado) {
+            builder.agregarPuntoExacto(pos.xPt, pos.yPt)
+        } else {
+            builder.agregarPunto(pos.xPt, pos.yPt, presion)
+        }
         constructorHumedo = builder
 
         val esDiscontinuo = cfg.estiloLinea != EstiloLinea.PLAIN
@@ -1151,6 +1502,7 @@ class VistaLienzo @JvmOverloads constructor(
             fb.isValid() &&
             cfg.tool == HerramientaTrazo.PEN &&
             !esDiscontinuo &&
+            !esGuiado &&
             cfg.rellenoAlpha == null &&
             alphaColor >= 250
 
@@ -1167,6 +1519,13 @@ class VistaLienzo @JvmOverloads constructor(
                 fb?.renderFrontBufferedLayer(segs)
             }
         } else {
+            if (frontBufferPendienteLimpiar) {
+                frontBufferPendienteLimpiar = false
+                try {
+                    fb?.cancel()
+                } catch (_: Throwable) {
+                }
+            }
             vistaTeselada.invalidate()
         }
         return true
@@ -1176,6 +1535,32 @@ class VistaLienzo @JvmOverloads constructor(
         val builder = constructorHumedo ?: return
         val marco = layoutDoc.marcos.getOrNull(builder.paginaIndice) ?: return
         val (dx, dy) = camara.pantallaADocPt(sx, sy)
+        if (motorInstrumentos.modoTrazoGuiado != ModoImanTrazo.NINGUNO) {
+            val puntosGuiados = motorInstrumentos.avanzarTrazoGuiado(
+                docXPt = dx,
+                docYPt = dy,
+                pxPorPt = camara.pxPorPt,
+                densidad = resources.displayMetrics.density,
+            )
+            if (motorInstrumentos.esTrazoLineaRectaGuiada) {
+                if (puntosGuiados.isNotEmpty()) {
+                    val (iniDocX, iniDocY) = motorInstrumentos.inicioLineaRectaDocPt()
+                    val (finDocX, finDocY) = puntosGuiados.last()
+                    val x0 = (iniDocX - marco.leftPt).coerceIn(0f, marco.widthPt)
+                    val y0 = (iniDocY - marco.topPt).coerceIn(0f, marco.heightPt)
+                    val x1 = (finDocX - marco.leftPt).coerceIn(0f, marco.widthPt)
+                    val y1 = (finDocY - marco.topPt).coerceIn(0f, marco.heightPt)
+                    builder.fijarLineaRecta(x0, y0, x1, y1)
+                }
+            } else {
+                for ((gx, gy) in puntosGuiados) {
+                    val xPt = (gx - marco.leftPt).coerceIn(0f, marco.widthPt)
+                    val yPt = (gy - marco.topPt).coerceIn(0f, marco.heightPt)
+                    builder.agregarPuntoExacto(xPt, yPt)
+                }
+            }
+            return
+        }
         val xPt = (dx - marco.leftPt).coerceIn(0f, marco.widthPt)
         val yPt = (dy - marco.topPt).coerceIn(0f, marco.heightPt)
         builder.agregarPunto(xPt, yPt, presion)
@@ -1184,8 +1569,9 @@ class VistaLienzo @JvmOverloads constructor(
     fun confirmarLotePuntosHumedo(eventoPredicho: MotionEvent? = null) {
         val builder = constructorHumedo ?: return
         val marco = layoutDoc.marcos.getOrNull(builder.paginaIndice)
+        val esGuiado = motorInstrumentos.modoTrazoGuiado != ModoImanTrazo.NINGUNO
 
-        if (eventoPredicho != null && marco != null && eventoPredicho.pointerCount > 0) {
+        if (!esGuiado && eventoPredicho != null && marco != null && eventoPredicho.pointerCount > 0) {
             val (pdx, pdy) = camara.pantallaADocPt(eventoPredicho.x, eventoPredicho.y)
             puntoPredichoXPt = (pdx - marco.leftPt).coerceIn(0f, marco.widthPt)
             puntoPredichoYPt = (pdy - marco.topPt).coerceIn(0f, marco.heightPt)
@@ -1214,6 +1600,7 @@ class VistaLienzo @JvmOverloads constructor(
         trazoHumedoUsaFrontBuffer = false
         puntoPredichoXPt = null
         puntoPredichoYPt = null
+        motorInstrumentos.limpiarTrazoGuiado()
         if (usabaFb) {
             try {
                 frontBufferedRenderer?.cancel()
@@ -1235,6 +1622,7 @@ class VistaLienzo @JvmOverloads constructor(
         trazoHumedoUsaFrontBuffer = false
         puntoPredichoXPt = null
         puntoPredichoYPt = null
+        motorInstrumentos.limpiarTrazoGuiado()
 
         val trazo = builder.consolidar()
         val doc = documento
@@ -1285,6 +1673,107 @@ class VistaLienzo @JvmOverloads constructor(
 
         alConsolidarTrazo?.invoke(builder.paginaIndice, builder.capaIndice, trazo)
         return builder.paginaIndice to trazo
+    }
+
+    /**
+     * Convierte el trazo húmedo en curso a una forma geométrica perfecta mediante `MotorFormas.reconocerForma`
+     * (`F4.2` Hold-to-Shape). Devuelve los trazos reconocidos o `null` si no encajó en ninguna forma.
+     */
+    fun convertirTrazoHumedoEnAutoForma(
+        imanCuadricula: Boolean,
+        imanAngulos: Boolean,
+        rellenoAlpha: Int? = null,
+    ): ResultadoAutoForma? {
+        val builder = constructorHumedo ?: return null
+        if (builder.numPuntos < 3) return null
+        val crudos = builder.puntosCrudos()
+        val cfg = configuracionTrazo
+        val res = MotorFormas.reconocerForma(
+            puntosCrudos = crudos,
+            tool = cfg.tool,
+            colorArgb = cfg.colorArgb,
+            anchoBasePt = cfg.anchoBasePt,
+            estiloLinea = cfg.estiloLinea,
+            rellenoAlpha = rellenoAlpha ?: cfg.rellenoAlpha,
+            imanCuadricula = imanCuadricula,
+            imanAngulos = imanAngulos,
+        )
+        if (res.tipo == TipoFormaReconocida.NINGUNA || res.trazos.isEmpty()) return null
+        cancelarTrazoHumedo()
+        return res
+    }
+
+    fun paginaIndiceDeTrazoHumedo(): Int? = constructorHumedo?.paginaIndice
+    fun capaIndiceDeTrazoHumedo(): Int? = constructorHumedo?.capaIndice
+
+    /** Consulta rápida para `GestorEntradaStylus`: determina si `(sx, sy)` toca la selección activa. */
+    fun tieneSeleccionActiva(): Boolean =
+        overlaysAvanzados.seleccionActiva?.let { !it.estaVacia } == true
+
+    fun hitTestSeleccionActiva(sx: Float, sy: Float): ZonaManijaSeleccion =
+        alHitTestSeleccionActiva?.invoke(sx, sy) ?: ZonaManijaSeleccion.NINGUNA
+
+    fun iniciarArrastreSeleccion(sx: Float, sy: Float, zona: ZonaManijaSeleccion): Boolean =
+        alIniciarArrastreSeleccion?.invoke(sx, sy, zona) == true
+
+    fun moverArrastreSeleccion(sx: Float, sy: Float) {
+        alMoverArrastreSeleccion?.invoke(sx, sy)
+    }
+
+    fun finalizarArrastreSeleccion() {
+        alFinalizarArrastreSeleccion?.invoke()
+    }
+
+    /** Densidad de pantalla actual (`dp` -> `px`, 1.8 en Honor Pad 9) para hit-test 1:1 (`F5.A3`). */
+    fun densidadPantalla(): Float = resources.displayMetrics.density
+
+    /**
+     * Oculta temporalmente los elementos seleccionados de `CacheTeselas` durante el arrastre en vivo
+     * a 120 Hz (`F5.A3`) e invalida únicamente su caja inicial una sola vez.
+     */
+    fun establecerElementosOcultosEnTeselas(
+        paginaIndice: Int,
+        ids: Set<Long>,
+        regionInicialPt: RectanguloPt?,
+    ) {
+        val cambio = cacheTeselas.paginaElementosOcultos != paginaIndice ||
+            cacheTeselas.idsElementosOcultos != ids
+        cacheTeselas.paginaElementosOcultos = paginaIndice
+        cacheTeselas.idsElementosOcultos = ids
+        if (cambio && paginaIndice >= 0 && regionInicialPt != null) {
+            cacheTeselas.invalidarRegion(paginaIndice, regionInicialPt.expandido(10f))
+            vistaTeselada.postInvalidateOnAnimation()
+        }
+    }
+
+    /**
+     * Comprueba si `(sx, sy)` en coordenadas de pantalla toca alguna ficha/marcador de audio
+     * visible sobre la hoja (`F5.A4` / `F5.A9`).
+     */
+    fun buscarMarcadorAudioEnPantalla(sx: Float, sy: Float): MarcadorAudioEnHoja? {
+        val marcadores = overlaysAvanzados.marcadoresAudio
+        if (marcadores.isEmpty()) return null
+        val escala = camara.pxPorPt
+        val dens = resources.displayMetrics.density
+        val altoPillPx = 42f * dens
+        val anchoMinPx = 128f * dens
+        val padHitPx = 10f * dens
+        for (i in marcadores.indices.reversed()) {
+            val m = marcadores[i]
+            val marco = layoutDoc.marcos.getOrNull(m.paginaIndice) ?: continue
+            val ax = (marco.leftPt + m.xPt) * escala - camara.scrollX
+            val ay = (marco.topPt + m.yPt) * escala - camara.scrollY
+            val etiq = m.etiqueta.ifBlank { "Audio" }
+            val anchoEstPx = max(anchoMinPx, (54f + etiq.length * 8.6f) * dens)
+            val left = ax - 6f * dens
+            val top = ay - altoPillPx * 0.5f
+            if (sx in (left - padHitPx)..(left + anchoEstPx + padHitPx) &&
+                sy in (top - padHitPx)..(top + altoPillPx + padHitPx)
+            ) {
+                return m
+            }
+        }
+        return null
     }
 
     // --- Layout y gestión de eventos ---
@@ -1534,6 +2023,11 @@ class VistaLienzo @JvmOverloads constructor(
             }
             paginaInicialPendiente = 0
         }
+        if (tieneInstrumentoActivo() && width > 0 && height > 0) {
+            val escala = camara.pxPorPt.coerceAtLeast(0.25f)
+            val (cxDoc, cyDoc) = camara.pantallaADocPt(width * 0.5f, height * 0.48f)
+            motorInstrumentos.recentrarSiActivo(cxDoc, cyDoc, width / escala, height / escala)
+        }
         notificarCambioCamaraSiAplica(forzar = true)
     }
 
@@ -1549,8 +2043,12 @@ class VistaLienzo @JvmOverloads constructor(
         )
 
     private fun paginaActualCeroBased(): Int {
-        val centroDocY = (height * 0.5f + camara.scrollY) / camara.pxPorPt.coerceAtLeast(1e-4f)
-        return layoutDoc.paginaMasCercanaA(centroDocY)
+        val (centroDocX, centroDocY) = camara.pantallaADocPt(width * 0.5f, height * 0.5f)
+        return if (modoDisposicionPaginas == ModoDisposicionPaginas.UNA_COLUMNA) {
+            layoutDoc.paginaMasCercanaA(centroDocY)
+        } else {
+            layoutDoc.paginaMasCercanaAPunto(centroDocX, centroDocY)
+        }
     }
 
     private fun notificarCambioCamaraSiAplica(forzar: Boolean = false) {
@@ -1560,6 +2058,24 @@ class VistaLienzo @JvmOverloads constructor(
             ultimaPaginaReportada = pagina
             ultimoZoomReportado = camara.zoom
             alCambiarCamara?.invoke(pagina, total, camara.zoom)
+        }
+        alCambiarScrollEstado?.let { cb ->
+            if (width > 0 && height > 0) {
+                val escala = camara.pxPorPt
+                val dispH = max(1f, height - margenSuperiorPx - margenInferiorPx)
+                val docHpx = layoutDoc.altoTotalPt * escala
+                val maxScrollY = max(0f, docHpx - dispH)
+                val thumbY = if (docHpx <= dispH + 2f) 1f else (dispH / docHpx).coerceIn(0.08f, 1f)
+                val fracY = if (maxScrollY <= 1f) 0f else ((camara.scrollY + margenSuperiorPx) / maxScrollY).coerceIn(0f, 1f)
+
+                val docWpx = layoutDoc.anchoMaximoPt * escala
+                val minSX = -margenHorizontalPx
+                val maxSX = max(minSX, docWpx - width + margenHorizontalPx)
+                val rangeX = maxSX - minSX
+                val thumbX = if (docWpx + margenHorizontalPx * 2f <= width + 2f) 1f else (width / docWpx).coerceIn(0.08f, 1f)
+                val fracX = if (rangeX <= 1f) 0f else ((camara.scrollX - minSX) / rangeX).coerceIn(0f, 1f)
+                cb(fracY, thumbY, fracX, thumbX)
+            }
         }
     }
 
@@ -1580,6 +2096,7 @@ class VistaLienzo @JvmOverloads constructor(
             style = Paint.Style.STROKE
         }
         private val paintTile = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val paintTextoTemp = Paint(Paint.ANTI_ALIAS_FLAG)
         private val paintStrokeTemp = Paint(Paint.ANTI_ALIAS_FLAG)
         private val paintFillTemp = Paint(Paint.ANTI_ALIAS_FLAG)
         private val pathClip = Path()
@@ -1616,6 +2133,8 @@ class VistaLienzo @JvmOverloads constructor(
             val tamTilePxNivel = GeometriaTeselas.TAMANO_TESELA_PX
             val tilePt = tamTilePxNivel / pxPorPtNivel
             val densidad = resources.displayMetrics.density
+            val ahoraLaserMs = SystemClock.uptimeMillis()
+            var hayLaserVivo = false
 
             paintBorde.color = colorBordeArgb
             paintBorde.strokeWidth = max(1f, 0.5f * densidad)
@@ -1639,9 +2158,21 @@ class VistaLienzo @JvmOverloads constructor(
 
                 // 2. Superficie base de la hoja recortada con esquinas 16dp
                 val pagina = doc.paginas.getOrNull(marco.indice) ?: continue
+                val ov = overlaysAvanzados
+                val recolorearTintaPagina = RenderizadorFondo.debeRecolorearTintaOscura(
+                    fondo = pagina.fondo,
+                    modoNoche = esModoNoche,
+                    recolorearPdfNoche = ov.recolorearPdfNoche,
+                    ocultarFondo = ov.ocultarFondo,
+                )
                 val colorFondoBase = when (val f = pagina.fondo) {
                     is FondoPagina.Solido -> CacheTeselas.resolverColorPapelVisual(f.colorArgb, esModoNoche)
-                    is FondoPagina.Pdf -> if (esModoNoche) 0xFFFAF8F4.toInt() else Color.WHITE
+                    is FondoPagina.Pdf -> when {
+                        ov.ocultarFondo -> if (esModoNoche) RenderizadorFondo.COLOR_PAPEL_NOCHE_ARGB else RenderizadorFondo.COLOR_PAPEL_CALIDO_ARGB
+                        esModoNoche && ov.recolorearPdfNoche -> RenderizadorFondo.COLOR_PAPEL_NOCHE_ARGB
+                        esModoNoche -> RenderizadorFondo.COLOR_PAPEL_BLANCO_PDF_ARGB
+                        else -> Color.WHITE
+                    }
                     is FondoPagina.Imagen -> colorPapelArgb
                 }
                 paintPapel.color = colorFondoBase
@@ -1671,7 +2202,15 @@ class VistaLienzo @JvmOverloads constructor(
                     )
                     for (ty in rango.minTileY..rango.maxTileY) {
                         for (tx in rango.minTileX..rango.maxTileX) {
-                            val clave = ClaveTesela(marco.indice, nivelZoomIdx, tx, ty, esModoNoche)
+                            val clave = ClaveTesela(
+                                paginaIndice = marco.indice,
+                                nivelZoomIdx = nivelZoomIdx,
+                                tileX = tx,
+                                tileY = ty,
+                                modoNoche = esModoNoche,
+                                recolorearPdfNoche = ov.recolorearPdfNoche,
+                                ocultarFondo = ov.ocultarFondo,
+                            )
                             val tesela = cacheTeselas.obtenerOSolicitar(clave)
 
                             val tLeftPt = tx * tilePt
@@ -1734,9 +2273,7 @@ class VistaLienzo @JvmOverloads constructor(
                             trazo = pend.trazo,
                             pxPorPt = escala,
                             modoNoche = esModoNoche,
-                            recolorearTintaOscura = esModoNoche && (pagina.fondo as? FondoPagina.Solido)?.let {
-                                CacheTeselas.esColorBlancoPorDefecto(it.colorArgb)
-                            } == true,
+                            recolorearTintaOscura = recolorearTintaPagina,
                             colorPapelModoNocheArgb = colorPapelArgb,
                             paintStroke = paintStrokeTemp,
                             paintFill = paintFillTemp,
@@ -1747,14 +2284,66 @@ class VistaLienzo @JvmOverloads constructor(
                     }
                 }
 
+                // 4b. Elementos seleccionados durante arrastre/escala/rotación en vivo a 120 Hz (`F5.A3`)
+                val arrastreVivo = arrastreSeleccionVivo ?: ov.arrastreSeleccion
+                if (arrastreVivo != null && arrastreVivo.paginaIndice == marco.indice && arrastreVivo.elementosVivos.isNotEmpty()) {
+                    canvas.save()
+                    canvas.translate(leftPx, topPx)
+                    canvas.scale(escala, escala)
+                    for (el in arrastreVivo.elementosVivos) {
+                        when (el) {
+                            is ElementoPagina.Trazo -> {
+                                MotorTrazo.dibujarTrazo(
+                                    canvas = canvas,
+                                    trazo = el,
+                                    pxPorPt = escala,
+                                    modoNoche = esModoNoche,
+                                    recolorearTintaOscura = recolorearTintaPagina,
+                                    colorPapelModoNocheArgb = colorPapelArgb,
+                                    paintStroke = paintStrokeTemp,
+                                    paintFill = paintFillTemp,
+                                    pathTemporal = pathTemp,
+                                )
+                            }
+                            is ElementoPagina.Texto -> {
+                                cacheTeselas.dibujarTextoElemento(
+                                    canvas = canvas,
+                                    texto = el,
+                                    paintTexto = paintTextoTemp,
+                                    recolorearOscuro = recolorearTintaPagina,
+                                )
+                            }
+                            is ElementoPagina.Imagen -> {
+                                val imgBmp = cacheTeselas.obtenerBitmapElemento(el.id, el.pngBytes)
+                                if (imgBmp != null) {
+                                    rectTileDstPx.set(el.left, el.top, el.right, el.bottom)
+                                    canvas.drawBitmap(imgBmp, null, rectTileDstPx, paintTile)
+                                }
+                            }
+                            is ElementoPagina.TexImage -> {
+                                val claveTex = el.id * 31L + el.previewBytes.contentHashCode().toLong()
+                                val texBmp = cacheTeselas.obtenerBitmapElemento(claveTex, el.previewBytes)
+                                if (texBmp != null) {
+                                    rectTileDstPx.set(el.left, el.top, el.right, el.bottom)
+                                    if (recolorearTintaPagina) {
+                                        paintTile.colorFilter = CacheTeselas.FILTRO_TEXIMAGE_NOCHE
+                                        canvas.drawBitmap(texBmp, null, rectTileDstPx, paintTile)
+                                        paintTile.colorFilter = null
+                                    } else {
+                                        canvas.drawBitmap(texBmp, null, rectTileDstPx, paintTile)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    canvas.restore()
+                }
+
                 // 5. Tinta húmeda (resaltador, estilos discontinuos o respaldo cuando front-buffer no aplica)
                 val humedo = constructorHumedo
                 if (humedo != null && humedo.paginaIndice == marco.indice && !trazoHumedoUsaFrontBuffer) {
                     val vistaPrevia = humedo.aTrazoVistaPrevia(puntoPredichoXPt, puntoPredichoYPt)
                     if (vistaPrevia != null) {
-                        val recolorearNoche = esModoNoche && (pagina.fondo as? FondoPagina.Solido)?.let {
-                            CacheTeselas.esColorBlancoPorDefecto(it.colorArgb)
-                        } == true
                         canvas.save()
                         canvas.translate(leftPx, topPx)
                         canvas.scale(escala, escala)
@@ -1763,7 +2352,7 @@ class VistaLienzo @JvmOverloads constructor(
                             trazo = vistaPrevia,
                             pxPorPt = escala,
                             modoNoche = esModoNoche,
-                            recolorearTintaOscura = recolorearNoche,
+                            recolorearTintaOscura = recolorearTintaPagina,
                             colorPapelModoNocheArgb = colorPapelArgb,
                             paintStroke = paintStrokeTemp,
                             paintFill = paintFillTemp,
@@ -1773,10 +2362,351 @@ class VistaLienzo @JvmOverloads constructor(
                     }
                 }
 
+                // 5b. Vista previa de Formas geométricas y nodos Spline (`F4.2`)
+                val formaViva = ov.formaViva
+                if (formaViva != null && formaViva.paginaIndice == marco.indice) {
+                    canvas.save()
+                    canvas.translate(leftPx, topPx)
+                    canvas.scale(escala, escala)
+                    for (tr in formaViva.trazos) {
+                        MotorTrazo.dibujarTrazo(
+                            canvas = canvas,
+                            trazo = tr,
+                            pxPorPt = escala,
+                            modoNoche = esModoNoche,
+                            recolorearTintaOscura = recolorearTintaPagina,
+                            colorPapelModoNocheArgb = colorPapelArgb,
+                            paintStroke = paintStrokeTemp,
+                            paintFill = paintFillTemp,
+                            pathTemporal = pathTemp,
+                        )
+                    }
+                    if (formaViva.nodosSplinePt.isNotEmpty()) {
+                        val accentArgb = if (esModoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                        val fillNodo = if (esModoNoche) 0xFF212328.toInt() else 0xFFFCFBF8.toInt()
+                        val rNodo = (4.8f * densidad / escala).coerceIn(2.4f, 9f)
+                        paintFillTemp.reset()
+                        paintFillTemp.isAntiAlias = true
+                        paintFillTemp.style = Paint.Style.FILL
+                        paintFillTemp.color = fillNodo
+                        paintStrokeTemp.reset()
+                        paintStrokeTemp.isAntiAlias = true
+                        paintStrokeTemp.style = Paint.Style.STROKE
+                        paintStrokeTemp.strokeWidth = (1.6f * densidad / escala).coerceIn(0.9f, 3.2f)
+                        paintStrokeTemp.color = accentArgb
+                        for ((nx, ny) in formaViva.nodosSplinePt) {
+                            canvas.drawCircle(nx, ny, rNodo, paintFillTemp)
+                            canvas.drawCircle(nx, ny, rNodo, paintStrokeTemp)
+                        }
+                    }
+                    canvas.restore()
+                }
+
+                // 5c. Rectángulos resaltados de selección de texto PDF (`F4.6`)
+                val selTxtPdf = ov.seleccionTextoPdf
+                if (selTxtPdf != null && selTxtPdf.paginaIndice == marco.indice) {
+                    paintFillTemp.reset()
+                    paintFillTemp.isAntiAlias = true
+                    paintFillTemp.style = Paint.Style.FILL
+                    paintFillTemp.color = if (esModoNoche) 0x455AA9FF else 0x38007AFF
+                    for (r in selTxtPdf.rectangulosPt) {
+                        canvas.drawRect(
+                            leftPx + r.left * escala,
+                            topPx + r.top * escala,
+                            leftPx + r.right * escala,
+                            topPx + r.bottom * escala,
+                            paintFillTemp,
+                        )
+                    }
+                }
+
+                // 5d. Guía interactiva de Espacio Vertical (`F4.4`: banda + corte + píldora cm)
+                val vspace = ov.espacioVertical
+                if (vspace != null && vspace.paginaIndice == marco.indice) {
+                    val yCortePx = topPx + vspace.yCortePt * escala
+                    val yActualPx = topPx + vspace.yActualPt * escala
+                    val accentArgb = if (esModoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val bandaArgb = if (esModoNoche) 0x265AA9FF else 0x1A007AFF
+                    paintFillTemp.reset()
+                    paintFillTemp.style = Paint.Style.FILL
+                    paintFillTemp.color = bandaArgb
+                    canvas.drawRect(leftPx, min(yCortePx, yActualPx), rightPx, max(yCortePx, yActualPx), paintFillTemp)
+
+                    paintStrokeTemp.reset()
+                    paintStrokeTemp.isAntiAlias = true
+                    paintStrokeTemp.style = Paint.Style.STROKE
+                    paintStrokeTemp.strokeWidth = 1.6f * densidad
+                    paintStrokeTemp.color = accentArgb
+                    paintStrokeTemp.pathEffect = DashPathEffect(floatArrayOf(7f * densidad, 4f * densidad), 0f)
+                    canvas.drawLine(leftPx, yCortePx, rightPx, yCortePx, paintStrokeTemp)
+                    paintStrokeTemp.pathEffect = null
+                    paintStrokeTemp.strokeWidth = 2.0f * densidad
+                    canvas.drawLine(leftPx, yActualPx, rightPx, yActualPx, paintStrokeTemp)
+
+                    val signo = if (vspace.deltaCm >= 0f) "+" else "−"
+                    val textoCm = String.format(Locale.US, "%s%.1f cm", signo, abs(vspace.deltaCm))
+                    val cxPill = (leftPx + rightPx) * 0.5f
+                    val cyPill = yActualPx - 18f * densidad
+                    val pillW = 68f * densidad
+                    val pillH = 22f * densidad
+                    paintFillTemp.color = accentArgb
+                    canvas.drawRoundRect(
+                        cxPill - pillW * 0.5f,
+                        cyPill - pillH * 0.5f,
+                        cxPill + pillW * 0.5f,
+                        cyPill + pillH * 0.5f,
+                        pillH * 0.5f,
+                        pillH * 0.5f,
+                        paintFillTemp,
+                    )
+                    paintFillTemp.color = Color.WHITE
+                    paintFillTemp.textAlign = Paint.Align.CENTER
+                    paintFillTemp.textSize = 11f * densidad
+                    paintFillTemp.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    canvas.drawText(textoCm, cxPill, cyPill + 4f * densidad, paintFillTemp)
+                    paintFillTemp.textAlign = Paint.Align.LEFT
+                    paintFillTemp.typeface = Typeface.DEFAULT
+                }
+
+                // 5e. Gesto activo de Lazo / Rectángulo / Texto PDF (`F4.3` / `F4.6`)
+                val gestoSel = ov.gestoSeleccion
+                if (gestoSel != null && gestoSel.paginaIndice == marco.indice) {
+                    val accentArgb = if (esModoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val fillArgb = if (esModoNoche) 0x245AA9FF else 0x18007AFF
+                    paintFillTemp.reset()
+                    paintFillTemp.isAntiAlias = true
+                    paintFillTemp.style = Paint.Style.FILL
+                    paintFillTemp.color = fillArgb
+                    paintStrokeTemp.reset()
+                    paintStrokeTemp.isAntiAlias = true
+                    paintStrokeTemp.style = Paint.Style.STROKE
+                    paintStrokeTemp.strokeWidth = 1.6f * densidad
+                    paintStrokeTemp.color = accentArgb
+                    paintStrokeTemp.pathEffect = DashPathEffect(floatArrayOf(6f * densidad, 4f * densidad), 0f)
+                    if (gestoSel.modo == ModoSeleccionUi.LAZO && gestoSel.poligonoPt.size >= 4) {
+                        pathTemp.reset()
+                        val pts = gestoSel.poligonoPt
+                        pathTemp.moveTo(leftPx + pts[0] * escala, topPx + pts[1] * escala)
+                        var i = 2
+                        while (i + 1 < pts.size) {
+                            pathTemp.lineTo(leftPx + pts[i] * escala, topPx + pts[i + 1] * escala)
+                            i += 2
+                        }
+                        pathTemp.close()
+                        canvas.drawPath(pathTemp, paintFillTemp)
+                        canvas.drawPath(pathTemp, paintStrokeTemp)
+                    } else if (
+                        (gestoSel.modo == ModoSeleccionUi.RECTANGULO || gestoSel.modo == ModoSeleccionUi.TEXTO_PDF) &&
+                        gestoSel.rectPt != null
+                    ) {
+                        val r = gestoSel.rectPt
+                        val rl = leftPx + r.left * escala
+                        val rt = topPx + r.top * escala
+                        val rr = leftPx + r.right * escala
+                        val rb = topPx + r.bottom * escala
+                        canvas.drawRect(rl, rt, rr, rb, paintFillTemp)
+                        canvas.drawRect(rl, rt, rr, rb, paintStrokeTemp)
+                    }
+                    paintStrokeTemp.pathEffect = null
+                }
+
+                // 5f. Puntero láser efímero (`F5.2`, fadeOut 550 ms sin mutar Documento)
+                val ptsLaser = ov.puntosLaser
+                if (ptsLaser.size >= 2) {
+                    paintStrokeTemp.reset()
+                    paintStrokeTemp.isAntiAlias = true
+                    paintStrokeTemp.style = Paint.Style.STROKE
+                    paintStrokeTemp.strokeCap = Paint.Cap.ROUND
+                    paintStrokeTemp.strokeJoin = Paint.Join.ROUND
+                    val durMs = DURACION_LASER_MS.toFloat()
+                    for (i in 1 until ptsLaser.size) {
+                        val a = ptsLaser[i - 1]
+                        val b = ptsLaser[i]
+                        if (a.paginaIndice != marco.indice || b.paginaIndice != marco.indice) continue
+                        if ((b.tiempoMs - a.tiempoMs) > 120L || a.modo != b.modo) continue
+                        val edad = (ahoraLaserMs - b.tiempoMs).coerceAtLeast(0L)
+                        val vida = (1f - edad / durMs).coerceIn(0f, 1f)
+                        if (vida <= 0.01f) continue
+                        hayLaserVivo = true
+                        val ax = leftPx + a.xPt * escala
+                        val ay = topPx + a.yPt * escala
+                        val bx = leftPx + b.xPt * escala
+                        val by = topPx + b.yPt * escala
+                        if (b.modo == ModoLaser.RESALTADOR) {
+                            paintStrokeTemp.strokeWidth = max(4f, 18f * densidad * vida)
+                            paintStrokeTemp.color = (((vida * 115f).toInt().coerceIn(0, 255)) shl 24) or 0xFFE600
+                            canvas.drawLine(ax, ay, bx, by, paintStrokeTemp)
+                        } else {
+                            paintStrokeTemp.strokeWidth = max(2f, 9f * densidad * vida)
+                            paintStrokeTemp.color = (((vida * 130f).toInt().coerceIn(0, 255)) shl 24) or 0xFF2D3A
+                            canvas.drawLine(ax, ay, bx, by, paintStrokeTemp)
+                            paintStrokeTemp.strokeWidth = max(1f, 3f * densidad * vida)
+                            paintStrokeTemp.color = (((vida * 245f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF
+                            canvas.drawLine(ax, ay, bx, by, paintStrokeTemp)
+                        }
+                    }
+                }
+
                 canvas.restore()
 
                 // 6. Borde hairline 0.5dp alrededor de la hoja
                 canvas.drawRoundRect(rectHojaPx, radioEsquina, radioEsquina, paintBorde)
+
+                // 6-audio. Fichas/marcadores de audio cómodos y clicables en 1 toque sobre la hoja (`F5.A4` / `F5.A9`)
+                if (ov.marcadoresAudio.isNotEmpty()) {
+                    val accentArgb = if (esModoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val fondoPillArgb = if (esModoNoche) 0xEB222429.toInt() else 0xF5FCFBF8.toInt()
+                    val fondoActivoArgb = if (esModoNoche) 0x385AA9FF else 0x1F007AFF
+                    val fondoBadgeIdleArgb = if (esModoNoche) 0x335AA9FF else 0x22007AFF
+                    val sombraPillArgb = if (esModoNoche) 0x52000000 else 0x1E1D1F24
+                    val textoInkArgb = if (esModoNoche) 0xFFEAE8E3.toInt() else 0xFF1D1F24.toInt()
+                    val altoPill = 42f * densidad
+                    val radioPill = altoPill * 0.5f
+                    val radioBadge = 13.5f * densidad
+
+                    for (m in ov.marcadoresAudio) {
+                        if (m.paginaIndice != marco.indice) continue
+                        val reproduciendoEste = ov.audioReproduciendoActivo && ov.archivoAudioReproduciendo == m.archivo
+                        val textoPill = m.etiqueta.ifBlank { "Audio" }
+
+                        paintTextoTemp.reset()
+                        paintTextoTemp.isAntiAlias = true
+                        paintTextoTemp.textSize = 14.5f * densidad
+                        paintTextoTemp.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                        val anchoTexto = paintTextoTemp.measureText(textoPill)
+                        val anchoPill = max(128f * densidad, anchoTexto + 54f * densidad)
+
+                        val ax = leftPx + m.xPt * escala - 6f * densidad
+                        val ay = topPx + m.yPt * escala - altoPill * 0.5f
+
+                        // Sombra suave Papel Calmo
+                        rectTileDstPx.set(ax, ay + 2f * densidad, ax + anchoPill, ay + altoPill + 2f * densidad)
+                        paintFillTemp.reset()
+                        paintFillTemp.isAntiAlias = true
+                        paintFillTemp.style = Paint.Style.FILL
+                        paintFillTemp.color = sombraPillArgb
+                        canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintFillTemp)
+
+                        // Cuerpo de la cápsula
+                        rectTileDstPx.set(ax, ay, ax + anchoPill, ay + altoPill)
+                        paintFillTemp.color = fondoPillArgb
+                        canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintFillTemp)
+                        if (reproduciendoEste) {
+                            paintFillTemp.color = fondoActivoArgb
+                            canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintFillTemp)
+                        }
+
+                        paintStrokeTemp.reset()
+                        paintStrokeTemp.isAntiAlias = true
+                        paintStrokeTemp.style = Paint.Style.STROKE
+                        paintStrokeTemp.strokeWidth = 1.4f * densidad
+                        paintStrokeTemp.color = if (reproduciendoEste) accentArgb else (accentArgb and 0x00FFFFFF) or 0x7A000000
+                        canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintStrokeTemp)
+
+                        // Círculo izquierdo de reproducción/pausa con icono vectorial nítido
+                        val badgeCx = rectTileDstPx.left + 7.5f * densidad + radioBadge
+                        val badgeCy = rectTileDstPx.centerY()
+                        paintFillTemp.color = if (reproduciendoEste) accentArgb else fondoBadgeIdleArgb
+                        canvas.drawCircle(badgeCx, badgeCy, radioBadge, paintFillTemp)
+
+                        paintFillTemp.color = if (reproduciendoEste) Color.WHITE else accentArgb
+                        if (reproduciendoEste) {
+                            val barW = 3.2f * densidad
+                            val barH = 11f * densidad
+                            val gap = 2.4f * densidad
+                            canvas.drawRoundRect(
+                                badgeCx - gap * 0.5f - barW,
+                                badgeCy - barH * 0.5f,
+                                badgeCx - gap * 0.5f,
+                                badgeCy + barH * 0.5f,
+                                1.2f * densidad,
+                                1.2f * densidad,
+                                paintFillTemp,
+                            )
+                            canvas.drawRoundRect(
+                                badgeCx + gap * 0.5f,
+                                badgeCy - barH * 0.5f,
+                                badgeCx + gap * 0.5f + barW,
+                                badgeCy + barH * 0.5f,
+                                1.2f * densidad,
+                                1.2f * densidad,
+                                paintFillTemp,
+                            )
+                        } else {
+                            pathTemp.reset()
+                            val rTri = 5.6f * densidad
+                            pathTemp.moveTo(badgeCx - rTri * 0.55f, badgeCy - rTri)
+                            pathTemp.lineTo(badgeCx + rTri * 1.05f, badgeCy)
+                            pathTemp.lineTo(badgeCx - rTri * 0.55f, badgeCy + rTri)
+                            pathTemp.close()
+                            canvas.drawPath(pathTemp, paintFillTemp)
+                        }
+
+                        paintTextoTemp.color = if (reproduciendoEste) accentArgb else textoInkArgb
+                        val fm = paintTextoTemp.fontMetrics
+                        val baseY = rectTileDstPx.centerY() - (fm.ascent + fm.descent) * 0.5f
+                        canvas.drawText(textoPill, badgeCx + radioBadge + 9f * densidad, baseY, paintTextoTemp)
+                    }
+                }
+
+                // 6a. Caja de transformación «Papel Calmo» de Selección Avanzada (4 esquinas + manija superior ↻)
+                val selAct = ov.seleccionActiva
+                val arrastreCaja = arrastreSeleccionVivo ?: ov.arrastreSeleccion
+                if (selAct != null && selAct.paginaIndice == marco.indice && !selAct.estaVacia) {
+                    val caja = if (arrastreCaja != null && arrastreCaja.paginaIndice == marco.indice) {
+                        arrastreCaja.cajaActualPt
+                    } else {
+                        selAct.cajaPt
+                    }
+                    val sL = leftPx + caja.left * escala
+                    val sT = topPx + caja.top * escala
+                    val sR = leftPx + caja.right * escala
+                    val sB = topPx + caja.bottom * escala
+                    val accentArgb = if (esModoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val fillManija = if (esModoNoche) 0xFF212328.toInt() else 0xFFFCFBF8.toInt()
+
+                    paintStrokeTemp.reset()
+                    paintStrokeTemp.isAntiAlias = true
+                    paintStrokeTemp.style = Paint.Style.STROKE
+                    paintStrokeTemp.strokeWidth = 1.65f * densidad
+                    paintStrokeTemp.color = accentArgb
+                    paintStrokeTemp.pathEffect = DashPathEffect(floatArrayOf(6f * densidad, 4f * densidad), 0f)
+                    canvas.drawRect(sL, sT, sR, sB, paintStrokeTemp)
+                    paintStrokeTemp.pathEffect = null
+
+                    val rotX = (sL + sR) * 0.5f
+                    val rotY = sT - 26f * densidad
+                    val rRot = 10f * densidad
+                    paintStrokeTemp.strokeWidth = 1.5f * densidad
+                    canvas.drawLine(rotX, sT, rotX, rotY + rRot, paintStrokeTemp)
+
+                    paintFillTemp.reset()
+                    paintFillTemp.isAntiAlias = true
+                    paintFillTemp.style = Paint.Style.FILL
+                    paintFillTemp.color = fillManija
+                    paintStrokeTemp.strokeWidth = 1.8f * densidad
+                    val rManija = 6f * densidad
+                    val esquinas = floatArrayOf(sL, sT, sR, sT, sL, sB, sR, sB)
+                    var ei = 0
+                    while (ei < esquinas.size) {
+                        canvas.drawCircle(esquinas[ei], esquinas[ei + 1], rManija, paintFillTemp)
+                        canvas.drawCircle(esquinas[ei], esquinas[ei + 1], rManija, paintStrokeTemp)
+                        ei += 2
+                    }
+                    canvas.drawCircle(rotX, rotY, rRot, paintFillTemp)
+                    canvas.drawCircle(rotX, rotY, rRot, paintStrokeTemp)
+                    val rArc = 4.5f * densidad
+                    canvas.drawArc(
+                        rotX - rArc,
+                        rotY - rArc,
+                        rotX + rArc,
+                        rotY + rArc,
+                        -55f,
+                        275f,
+                        false,
+                        paintStrokeTemp,
+                    )
+                }
 
                 // 6b. Marco de transformación Papel Calmo para imagen seleccionada (`F3.6`)
                 val imgSel = imagenActiva
@@ -1816,6 +2746,15 @@ class VistaLienzo @JvmOverloads constructor(
                 }
             }
 
+            // 6c. Instrumento geométrico directo (`F4.1`: Regla / Escuadra / Compás + píldora en vivo)
+            renderizadorInstrumentos.dibujar(
+                canvas = canvas,
+                motor = motorInstrumentos,
+                camara = camara,
+                densidad = densidad,
+                modoNoche = esModoNoche,
+            )
+
             // 7. Cursor circular minimalista del borrador (`deleteStroke` / `standard`)
             if (cursorBorradorActivo && cursorBorradorRadioPx > 1f) {
                 paintFillTemp.reset()
@@ -1830,6 +2769,12 @@ class VistaLienzo @JvmOverloads constructor(
                 paintStrokeTemp.strokeWidth = max(1.2f, 1.2f * densidad)
                 paintStrokeTemp.color = if (esModoNoche) 0x8CEAE8E3.toInt() else 0x7A1D1F24
                 canvas.drawCircle(cursorBorradorXPx, cursorBorradorYPx, cursorBorradorRadioPx, paintStrokeTemp)
+            }
+
+            if (hayLaserVivo) {
+                postInvalidateOnAnimation()
+            } else if (overlaysAvanzados.puntosLaser.isNotEmpty()) {
+                post { alExpirarPuntosLaser?.invoke() }
             }
         }
 
@@ -1955,3 +2900,5 @@ object TransformadorImagen {
 
     private data class QuadFloat(val a: Float, val b: Float, val c: Float, val d: Float)
 }
+
+const val DURACION_LASER_MS = 550L

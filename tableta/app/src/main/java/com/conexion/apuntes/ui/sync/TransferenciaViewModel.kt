@@ -10,6 +10,8 @@ import com.conexion.apuntes.Drive
 import com.conexion.apuntes.Envio
 import com.conexion.apuntes.Portapapeles
 import com.conexion.apuntes.ServicioPortapapeles
+import com.conexion.apuntes.datos.RepositorioApuntes
+import com.conexion.apuntes.datos.SincronizadorBidireccional
 import com.conexion.apuntes.datos.ActualizadorAndroid
 import com.conexion.apuntes.datos.PaqueteActualizacion
 import com.conexion.apuntes.motor.AccionBotonLapiz
@@ -366,14 +368,60 @@ class TransferenciaViewModel(application: Application) : AndroidViewModel(applic
 
     fun sincronizarAhora() {
         if (_ui.value.sincronizando) return
-        _ui.update { it.copy(sincronizando = true, mensajeEstado = "Sincronizando pendientes…") }
+        _ui.update { it.copy(sincronizando = true, mensajeEstado = "Sincronizando con Drive…") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = Envio.enviarPendientes(app)
+            val repo = RepositorioApuntes(app)
+            val sync = SincronizadorBidireccional(app, repo)
+            val partes = ArrayList<String>()
+            val rEnvio = res.resumen()
+            if (rEnvio.isNotBlank() && rEnvio != "Nada pendiente.") partes += rEnvio
+
+            // 1. Canal principal rápido: Google Drive (materias + bajas + bidireccional sin bloquear por LAN)
+            if (Drive.tieneAccesoLecturaClases(app)) {
+                try {
+                    repo.sincronizarMateriasConDrive()
+                } catch (_: Throwable) {
+                }
+                val notasDrive = try {
+                    repo.consultarNotasDrive()
+                } catch (_: Throwable) {
+                    null
+                }
+                if (notasDrive != null) {
+                    val bajas = try {
+                        repo.sincronizarBajasDesdeDrive(notasDrive)
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    val resDrive = sync.sincronizarConDrive(notasDrive)
+                    if (resDrive.descargados > 0 || resDrive.conflictosResguardados > 0) {
+                        partes += "Drive: ${resDrive.resumen()}"
+                    } else if (resDrive.reconciliados > 0 && partes.isEmpty()) {
+                        partes += "Drive al día"
+                    }
+                    if (bajas.isNotEmpty()) {
+                        partes += if (bajas.size == 1) "1 baja aplicada" else "${bajas.size} bajas aplicadas"
+                    }
+                }
+            }
+
+            // 2. Canal LAN opcional (:8787) sin doble sondeo ni espera si no hay PC configurada
+            val hostsLan = listOf(Envio.direccion(app, Envio.PC1), Envio.direccion(app, Envio.PC2))
+                .filter { it.isNotBlank() }
+            for (hostLan in hostsLan) {
+                val resLan = sync.sincronizarConPcLan(hostLan)
+                if (resLan.descargados > 0 || resLan.conflictosResguardados > 0) {
+                    partes += "PC: ${resLan.resumen()}"
+                    break
+                }
+            }
+
             comprobarPcsSilencioso()
             _ui.update {
                 it.copy(
                     sincronizando = false,
-                    mensajeEstado = res.resumen(),
+                    mensajeEstado = if (partes.isEmpty()) "Todo al día" else partes.joinToString(" · "),
                 )
             }
             refrescar()

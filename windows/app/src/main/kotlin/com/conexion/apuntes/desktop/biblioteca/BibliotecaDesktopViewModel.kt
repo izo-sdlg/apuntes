@@ -119,6 +119,7 @@ data class EstadoBibliotecaDesktopUi(
     val rutaClases: String = "",
     val rutaBuzonTableta: String? = null,
     val archivar: Boolean = true,
+    val conflictoArchivadorEquipo: String? = null,
     val puertoServidor: Int = 8787,
     val servidorActivo: Boolean = false,
     val ipLocal: String = "",
@@ -214,6 +215,20 @@ class BibliotecaDesktopViewModel(
         archivadorBandejas = ArchivadorBandejas(
             proveedorConfig = { config },
             baseDatos = baseDatos,
+            proveedorMateriasOcultas = { materiasOcultas.toSet() },
+            onConflictoArchivador = { equipoPropietario ->
+                _ui.update { st ->
+                    if (st.conflictoArchivadorEquipo == equipoPropietario) st
+                    else st.copy(
+                        conflictoArchivadorEquipo = equipoPropietario,
+                        mensajeEstado = if (equipoPropietario != null) {
+                            "Archivado pausado: «$equipoPropietario» ya es el Archivador en Drive. Cambia este equipo a Lector/Editor en PC + Drive."
+                        } else {
+                            st.mensajeEstado
+                        },
+                    )
+                }
+            },
             onArchivadoCompletado = { resumen ->
                 if (resumen.huboCambios) {
                     refrescar()
@@ -290,19 +305,24 @@ class BibliotecaDesktopViewModel(
 
     /** Cambia en vivo el rol `archivar = true/false` (PC principal vs Laptop 2-en-1) desde el modal `PC + Drive`. */
     fun cambiarRolArchivar(nuevoArchivar: Boolean) = lock.withLock {
-        if (config.archivar == nuevoArchivar) return@withLock
+        if (config.archivar == nuevoArchivar && _ui.value.conflictoArchivadorEquipo == null) return@withLock
         ConfigToml.guardarArchivar(nuevoArchivar, archivoConfig)
         config = config.copy(archivar = nuevoArchivar)
-        if (servidorLocal != null) {
-            if (nuevoArchivar) {
+        if (nuevoArchivar) {
+            archivadorBandejas.reclamarPropiedadArchivadorAhora()
+            if (servidorLocal != null) {
                 archivadorBandejas.iniciar()
-            } else {
+            }
+        } else {
+            if (servidorLocal != null) {
                 archivadorBandejas.close()
             }
+            archivadorBandejas.liberarPropiedadArchivadorSiEsMia()
         }
         _ui.update {
             it.copy(
                 archivar = nuevoArchivar,
+                conflictoArchivadorEquipo = null,
                 mensajeEstado = if (nuevoArchivar) {
                     "Rol cambiado a PC principal (Archivador activado)"
                 } else {
@@ -405,11 +425,17 @@ class BibliotecaDesktopViewModel(
     fun refrescar() = lock.withLock {
         val estadoActual = _ui.value
         val todasNotas = baseDatos.todas(CriterioOrdenBiblioteca.RECIENTES)
+        val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(materiasOcultas)
         val conteoPorClave = LinkedHashMap<String, Int>()
         val nombrePorClave = LinkedHashMap<String, String>()
 
         for (n in todasNotas) {
-            val mat = n.materia.trim().ifBlank { EstadoBibliotecaDesktopUi.SIN_CLASIFICAR }
+            val matCruda = n.materia.trim().ifBlank { EstadoBibliotecaDesktopUi.SIN_CLASIFICAR }
+            val mat = if (esMateriaOcultaOColision(matCruda, ocultasExp)) {
+                EstadoBibliotecaDesktopUi.SIN_CLASIFICAR
+            } else {
+                matCruda
+            }
             val k = ManifiestoSincronizacionDrive.claveCanonicaMateria(mat)
             conteoPorClave[k] = (conteoPorClave[k] ?: 0) + 1
             nombrePorClave.putIfAbsent(k, mat)
@@ -501,12 +527,26 @@ class BibliotecaDesktopViewModel(
             EstadoBibliotecaDesktopUi.TODAS
         }
 
-        val notasFiltradas = baseDatos.buscar(
-            consulta = estadoActual.consultaBusqueda,
-            materia = selValida,
-            orden = estadoActual.orden,
-            limite = 400,
-        )
+        val notasFiltradas = if (selValida.equals(EstadoBibliotecaDesktopUi.SIN_CLASIFICAR, ignoreCase = true)) {
+            baseDatos.buscar(
+                consulta = estadoActual.consultaBusqueda,
+                materia = EstadoBibliotecaDesktopUi.TODAS,
+                orden = estadoActual.orden,
+                limite = 400,
+            ).filter { n ->
+                val m = n.materia.trim()
+                m.isBlank() ||
+                    m.equals(EstadoBibliotecaDesktopUi.SIN_CLASIFICAR, ignoreCase = true) ||
+                    esMateriaOcultaOColision(m, ocultasExp)
+            }
+        } else {
+            baseDatos.buscar(
+                consulta = estadoActual.consultaBusqueda,
+                materia = selValida,
+                orden = estadoActual.orden,
+                limite = 400,
+            )
+        }
 
         val tarjetasCrudas = notasFiltradas.map { nota ->
             mapearTarjeta(nota, mapaColorPorClave, mapaCortoPorClave)
@@ -537,15 +577,36 @@ class BibliotecaDesktopViewModel(
         }
     }
 
+    private fun esMateriaOcultaOColision(nombreMateria: String, ocultasExp: Set<String>): Boolean {
+        val limpio = nombreMateria.trim()
+        if (limpio.isEmpty() || GestorMateriasPuro.esNombreReservado(limpio)) return false
+        if (ManifiestoSincronizacionDrive.esNombreColisionDrive(limpio)) return true
+        val base = ManifiestoSincronizacionDrive.quitarSufijoColisionDrive(limpio)
+        return GestorMateriasPuro.normalizarClave(limpio) in ocultasExp ||
+            GestorMateriasPuro.normalizarClave(base) in ocultasExp ||
+            ManifiestoSincronizacionDrive.claveCanonicaMateria(base) in ocultasExp
+    }
+
     private fun mapearTarjeta(
         nota: NotaIndexada,
         mapaColor: Map<String, Color>,
         mapaCorto: Map<String, String>,
     ): CuadernoDesktopUi {
-        val mat = nota.materia.trim().ifBlank { EstadoBibliotecaDesktopUi.SIN_CLASIFICAR }
+        val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(materiasOcultas)
+        val matCruda = nota.materia.trim().ifBlank { EstadoBibliotecaDesktopUi.SIN_CLASIFICAR }
+        val esOculta = esMateriaOcultaOColision(matCruda, ocultasExp)
+        val mat = if (esOculta) EstadoBibliotecaDesktopUi.SIN_CLASIFICAR else matCruda
         val kMat = GestorMateriasPuro.normalizarClave(mat)
-        val colorMat = mapaColor[kMat] ?: ColoresMaterias.colorDe(mat)
-        val cortoMat = mapaCorto[kMat] ?: resolverEtiquetaCorta(mat, mat)
+        val colorMat = if (esOculta || mat.equals(EstadoBibliotecaDesktopUi.SIN_CLASIFICAR, ignoreCase = true)) {
+            ColoresMaterias.Todas
+        } else {
+            mapaColor[kMat] ?: ColoresMaterias.colorDe(mat)
+        }
+        val cortoMat = if (esOculta) {
+            EstadoBibliotecaDesktopUi.SIN_CLASIFICAR
+        } else {
+            mapaCorto[kMat] ?: resolverEtiquetaCorta(mat, mat)
+        }
 
         val esPdfSolo = nota.tipo.equals("pdf", ignoreCase = true) && nota.rutaXopp.isBlank()
         val formato = when {
@@ -787,12 +848,26 @@ class BibliotecaDesktopViewModel(
         return try {
             val sidecarViejo = archivoSidecarBgPdf(actual)
             val sidecarNuevo = archivoSidecarBgPdf(destino)
+            val audiosViejos = if (actual.name.endsWith(".xopp", ignoreCase = true)) {
+                extraerAudiosDeXopp(actual)
+            } else {
+                emptyList()
+            }
             if (sidecarViejo != null) RenderizadorPdfDesktop.cerrarArchivo(sidecarViejo)
             if (cuaderno.esPdfSolo) RenderizadorPdfDesktop.cerrarArchivo(actual)
 
             moverArchivoSeguro(actual, destino)
             if (sidecarViejo != null && sidecarViejo.isFile && sidecarNuevo != null) {
                 moverArchivoSeguro(sidecarViejo, sidecarNuevo)
+            }
+            for (audioOrig in audiosViejos) {
+                val destAudio = File(carpetaDestino, audioOrig.name)
+                if (audioOrig.isFile && !mismoArchivo(audioOrig, destAudio)) {
+                    try {
+                        moverArchivoSeguro(audioOrig, destAudio)
+                    } catch (_: Throwable) {
+                    }
+                }
             }
 
             baseDatos.moverNotaAMateria(
@@ -829,6 +904,11 @@ class BibliotecaDesktopViewModel(
         for (cuaderno in cuadernos) {
             try {
                 val archivo = cuaderno.archivo
+                val audiosNota = if (archivo.name.endsWith(".xopp", ignoreCase = true)) {
+                    extraerAudiosDeXopp(archivo)
+                } else {
+                    emptyList()
+                }
                 val sidecar = archivoSidecarBgPdf(archivo)
                 if (sidecar != null) {
                     RenderizadorPdfDesktop.cerrarArchivo(sidecar)
@@ -839,6 +919,9 @@ class BibliotecaDesktopViewModel(
                 }
                 if (archivo.isFile) {
                     archivo.delete()
+                }
+                for (audioFile in audiosNota) {
+                    if (audioFile.isFile) audioFile.delete()
                 }
                 // Borrar también posible .pdf espejo con el mismo nombre base en la misma carpeta
                 if (archivo.name.endsWith(".xopp", ignoreCase = true)) {
@@ -881,6 +964,17 @@ class BibliotecaDesktopViewModel(
         }
         _ui.update { it.copy(mensajeEstado = msg) }
         eliminados
+    }
+
+    private fun extraerAudiosDeXopp(archivoXopp: File): List<File> {
+        val dir = archivoXopp.parentFile ?: return emptyList()
+        return try {
+            val doc = CodecXopp.leerArchivo(archivoXopp)
+            com.conexion.apuntes.motor.UtilAudioXopp.archivosAudioReferenciados(doc)
+                .mapNotNull { com.conexion.apuntes.motor.UtilAudioXopp.resolverArchivoAudioEnCarpeta(dir, it) }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     fun abrirCarpetaEnExplorador(archivo: File) {
@@ -1148,19 +1242,21 @@ class BibliotecaDesktopViewModel(
      * Nunca borra una carpeta que todavía contenga archivos.
      */
     private fun limpiarCarpetasMateriasOcultasVacias() {
-        if (!config.archivar || materiasOcultas.isEmpty()) return
+        if (!config.archivar) return
         val ocultasExp = ManifiestoSincronizacionDrive.expandirOcultasConAliases(materiasOcultas)
         val carpetas = config.apuntes.listFiles() ?: return
         for (dir in carpetas) {
             if (!dir.isDirectory || dir.name.startsWith(".") || dir.name.startsWith("_")) continue
             val nom = dir.name.trim()
             if (GestorMateriasPuro.esNombreReservado(nom)) continue
+            val esColisionDrive = ManifiestoSincronizacionDrive.esNombreColisionDrive(nom)
+            val nomBase = ManifiestoSincronizacionDrive.quitarSufijoColisionDrive(nom)
             val kNorm = GestorMateriasPuro.normalizarClave(nom)
-            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nom)
-            if (kNorm in ocultasExp || kCanon in ocultasExp) {
-                if (estaDirectorioSinArchivos(dir)) {
-                    eliminarDirectorioVacioRecursivo(dir)
-                }
+            val kBase = GestorMateriasPuro.normalizarClave(nomBase)
+            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nomBase)
+            val debeLimpiar = esColisionDrive || kNorm in ocultasExp || kBase in ocultasExp || kCanon in ocultasExp
+            if (debeLimpiar && estaDirectorioSinArchivos(dir)) {
+                eliminarDirectorioVacioRecursivo(dir)
             }
         }
     }
@@ -1210,10 +1306,25 @@ class BibliotecaDesktopViewModel(
             return
         }
         val mtime = archivo.lastModified()
-        if (!forzar && mtime > 0L && mtime == ultimoMtimeManifiestoActualizacion) return
-        ultimoMtimeManifiestoActualizacion = mtime
+        val hayPendienteSinBinario = ActualizadorDesktop.buscarActualizacion(
+            carpetaRaizApuntes = config.raiz,
+            exigirBinarioEnDrive = false,
+            dirDatosApp = directorioDatosApp,
+        )
+        if (!forzar && mtime > 0L && mtime == ultimoMtimeManifiestoActualizacion &&
+            (_ui.value.actualizacion.disponible != null || hayPendienteSinBinario == null)
+        ) {
+            return
+        }
 
-        val paquete = ActualizadorDesktop.buscarActualizacion(config.raiz)
+        val paquete = ActualizadorDesktop.buscarActualizacion(
+            carpetaRaizApuntes = config.raiz,
+            exigirBinarioEnDrive = true,
+            dirDatosApp = directorioDatosApp,
+        )
+        if (paquete != null || hayPendienteSinBinario == null) {
+            ultimoMtimeManifiestoActualizacion = mtime
+        }
         _ui.update { st ->
             val anterior = st.actualizacion.disponible
             val descartado = if (paquete != null && anterior?.versionCode == paquete.versionCode) {
@@ -1250,10 +1361,20 @@ class BibliotecaDesktopViewModel(
                         )
                     }
                 } else {
+                    val pendienteSync = ActualizadorDesktop.buscarActualizacion(
+                        carpetaRaizApuntes = config.raiz,
+                        exigirBinarioEnDrive = false,
+                        dirDatosApp = directorioDatosApp,
+                    )
+                    val msg = if (pendienteSync != null) {
+                        "v${pendienteSync.versionName} anunciada, pero Google Drive aún está sincronizando ${pendienteSync.archivo}."
+                    } else {
+                        "Ya tienes la última versión (v${ActualizadorDesktop.versionActual.versionName})."
+                    }
                     _ui.update { st ->
                         st.copy(
                             actualizacion = st.actualizacion.copy(verificando = false),
-                            mensajeEstado = "Ya tienes la última versión (v${ActualizadorDesktop.versionActual.versionName}).",
+                            mensajeEstado = msg,
                         )
                     }
                 }

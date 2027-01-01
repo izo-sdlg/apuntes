@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -43,6 +45,8 @@ data class ClaveTesela(
     val tileX: Int,
     val tileY: Int,
     val modoNoche: Boolean,
+    val recolorearPdfNoche: Boolean = false,
+    val ocultarFondo: Boolean = false,
 )
 
 /**
@@ -206,6 +210,10 @@ class CacheTeselas(
 
     @Volatile
     private var cerrado = false
+    @Volatile
+    var paginaElementosOcultos: Int = -1
+    @Volatile
+    var idsElementosOcultos: Set<Long> = emptySet()
 
     /** Asocia un documento, su índice espacial y la ruta en disco (para resolver PDFs `domain="attach"`). */
     fun configurarDocumento(
@@ -298,7 +306,15 @@ class CacheTeselas(
             val tilePtMenor = GeometriaTeselas.TAMANO_TESELA_PX / pxMenor
             val tx = floor(centroX / tilePtMenor).toInt().coerceAtLeast(0)
             val ty = floor(centroY / tilePtMenor).toInt().coerceAtLeast(0)
-            val claveCand = ClaveTesela(claveObjetivo.paginaIndice, nivelMenor, tx, ty, claveObjetivo.modoNoche)
+            val claveCand = ClaveTesela(
+                paginaIndice = claveObjetivo.paginaIndice,
+                nivelZoomIdx = nivelMenor,
+                tileX = tx,
+                tileY = ty,
+                modoNoche = claveObjetivo.modoNoche,
+                recolorearPdfNoche = claveObjetivo.recolorearPdfNoche,
+                ocultarFondo = claveObjetivo.ocultarFondo,
+            )
             val cand = cache.get(claveCand) ?: continue
 
             val rectCandPt = GeometriaTeselas.rectPtDeTesela(tx, ty, pxMenor)
@@ -388,36 +404,73 @@ class CacheTeselas(
         val regionPt = RectanguloPt(tileLeftPt, tileTopPt, tileRightPt, tileBottomPt)
 
         // 1. Fondo de página (sólido vectorial vía RenderizadorFondo, PDF nativo o imagen)
+        val recolorearPdf = clave.modoNoche && clave.recolorearPdfNoche
         val esPapelOscuroVisual = when (val fondo = pagina.fondo) {
             is FondoPagina.Solido -> {
                 val colorVisual = RenderizadorFondo.resolverColorPapelVisual(fondo.colorArgb, clave.modoNoche)
                 canvas.drawColor(colorVisual)
-                canvas.save()
-                canvas.scale(pxPorPt, pxPorPt)
-                canvas.translate(-tileLeftPt, -tileTopPt)
-                RenderizadorFondo.dibujarFondoSolido(
-                    canvas = canvas,
-                    pagina = pagina,
+                if (!clave.ocultarFondo) {
+                    canvas.save()
+                    canvas.scale(pxPorPt, pxPorPt)
+                    canvas.translate(-tileLeftPt, -tileTopPt)
+                    RenderizadorFondo.dibujarFondoSolido(
+                        canvas = canvas,
+                        pagina = pagina,
+                        fondo = fondo,
+                        regionPt = regionPt,
+                        pxPorPt = pxPorPt,
+                        modoNoche = clave.modoNoche,
+                    )
+                    canvas.restore()
+                }
+                RenderizadorFondo.debeRecolorearTintaOscura(
                     fondo = fondo,
-                    regionPt = regionPt,
-                    pxPorPt = pxPorPt,
                     modoNoche = clave.modoNoche,
+                    recolorearPdfNoche = clave.recolorearPdfNoche,
+                    ocultarFondo = clave.ocultarFondo,
                 )
-                canvas.restore()
-                RenderizadorFondo.debeRecolorearTintaOscura(fondo, clave.modoNoche)
             }
 
             is FondoPagina.Pdf -> {
-                canvas.drawColor(if (clave.modoNoche) RenderizadorFondo.COLOR_PAPEL_BLANCO_PDF_ARGB else Color.WHITE)
-                dibujarFondoPdfTesela(
-                    bmp = bmp,
-                    fondo = fondo,
-                    pagina = pagina,
-                    pxPorPt = pxPorPt,
-                    tileLeftPx = tileLeftPx,
-                    tileTopPx = tileTopPx,
-                )
-                false
+                if (clave.ocultarFondo) {
+                    canvas.drawColor(
+                        if (clave.modoNoche) RenderizadorFondo.COLOR_PAPEL_NOCHE_ARGB
+                        else RenderizadorFondo.COLOR_PAPEL_CALIDO_ARGB,
+                    )
+                    clave.modoNoche
+                } else if (recolorearPdf) {
+                    canvas.drawColor(RenderizadorFondo.COLOR_PAPEL_NOCHE_ARGB)
+                    val bmpTemp = Bitmap.createBitmap(anchoBmp, altoBmp, Bitmap.Config.ARGB_8888)
+                    try {
+                        bmpTemp.eraseColor(Color.WHITE)
+                        dibujarFondoPdfTesela(
+                            bmp = bmpTemp,
+                            fondo = fondo,
+                            pagina = pagina,
+                            pxPorPt = pxPorPt,
+                            tileLeftPx = tileLeftPx,
+                            tileTopPx = tileTopPx,
+                        )
+                        val pFiltro = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                            colorFilter = RenderizadorFondo.crearFiltroRecoloracionPdfNoche()
+                        }
+                        canvas.drawBitmap(bmpTemp, 0f, 0f, pFiltro)
+                    } finally {
+                        bmpTemp.recycle()
+                    }
+                    true
+                } else {
+                    canvas.drawColor(if (clave.modoNoche) RenderizadorFondo.COLOR_PAPEL_BLANCO_PDF_ARGB else Color.WHITE)
+                    dibujarFondoPdfTesela(
+                        bmp = bmp,
+                        fondo = fondo,
+                        pagina = pagina,
+                        pxPorPt = pxPorPt,
+                        tileLeftPx = tileLeftPx,
+                        tileTopPx = tileTopPx,
+                    )
+                    false
+                }
             }
 
             is FondoPagina.Imagen -> {
@@ -427,15 +480,17 @@ class CacheTeselas(
                         clave.modoNoche,
                     ),
                 )
-                dibujarFondoImagenTesela(
-                    canvas = canvas,
-                    fondo = fondo,
-                    pagina = pagina,
-                    pxPorPt = pxPorPt,
-                    tileLeftPt = tileLeftPt,
-                    tileTopPt = tileTopPt,
-                )
-                false
+                if (!clave.ocultarFondo) {
+                    dibujarFondoImagenTesela(
+                        canvas = canvas,
+                        fondo = fondo,
+                        pagina = pagina,
+                        pxPorPt = pxPorPt,
+                        tileLeftPt = tileLeftPt,
+                        tileTopPt = tileTopPt,
+                    )
+                }
+                clave.ocultarFondo && clave.modoNoche
             }
         }
 
@@ -466,7 +521,9 @@ class CacheTeselas(
             val pathTemporal = Path()
             val rectDestino = RectF()
 
+            val ocultos = if (clave.paginaIndice == paginaElementosOcultos) idsElementosOcultos else emptySet()
             for (el in elementos) {
+                if (ocultos.isNotEmpty() && el.id in ocultos) continue
                 when (el) {
                     is ElementoPagina.Trazo -> {
                         MotorTrazo.dibujarTrazo(
@@ -490,10 +547,17 @@ class CacheTeselas(
                     }
 
                     is ElementoPagina.TexImage -> {
-                        val texBmp = obtenerBitmapElemento(el.id, el.previewBytes)
+                        val claveTex = el.id * 31L + el.previewBytes.contentHashCode().toLong()
+                        val texBmp = obtenerBitmapElemento(claveTex, el.previewBytes)
                         if (texBmp != null) {
                             rectDestino.set(el.left, el.top, el.right, el.bottom)
-                            canvas.drawBitmap(texBmp, null, rectDestino, paintBitmap)
+                            if (esPapelOscuroVisual) {
+                                paintBitmap.colorFilter = FILTRO_TEXIMAGE_NOCHE
+                                canvas.drawBitmap(texBmp, null, rectDestino, paintBitmap)
+                                paintBitmap.colorFilter = null
+                            } else {
+                                canvas.drawBitmap(texBmp, null, rectDestino, paintBitmap)
+                            }
                         }
                     }
 
@@ -513,7 +577,7 @@ class CacheTeselas(
         return bmp
     }
 
-    private fun obtenerBitmapElemento(idElemento: Long, bytes: ByteArray): Bitmap? {
+    internal fun obtenerBitmapElemento(idElemento: Long, bytes: ByteArray): Bitmap? {
         if (bytes.isEmpty()) return null
         cacheImagenes.get(idElemento)?.let { return it }
         val decodificado = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
@@ -521,7 +585,7 @@ class CacheTeselas(
         return decodificado
     }
 
-    private fun dibujarTextoElemento(
+    internal fun dibujarTextoElemento(
         canvas: Canvas,
         texto: ElementoPagina.Texto,
         paintTexto: Paint,
@@ -678,6 +742,20 @@ class CacheTeselas(
 
     companion object {
         private const val MEMORIA_CACHE_IMAGENES_BYTES = 32 * 1024 * 1024 // 32 MB para imágenes decodificadas
+
+        /** Mapea tinta oscura de `<teximage>` a `#EAE8E3` en Noche Mate preservando canal alfa. */
+        internal val FILTRO_TEXIMAGE_NOCHE by lazy {
+            ColorMatrixColorFilter(
+                ColorMatrix(
+                    floatArrayOf(
+                        -0.82f, 0f, 0f, 0f, 234f,
+                        0f, -0.82f, 0f, 0f, 232f,
+                        0f, 0f, -0.82f, 0f, 227f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+        }
 
         private fun calcularPresupuestoMemoriaBytes(): Int {
             val maxMem = Runtime.getRuntime().maxMemory().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

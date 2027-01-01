@@ -434,4 +434,138 @@ class ArchivadorBandejasTest {
             assertTrue(archivosArqui.any { it.contains("conflicto") && it.endsWith(".xopp") })
         }
     }
+
+    @Test
+    fun f5A6LeaseAntiDobleArchivadorPausaSegundoEquipoYConfigTomlPorDefectoEsLector() {
+        val (cfg, dirApp, buzonDrive) = crearConfig(archivar = true)
+        var reloj = 1_767_300_000_000L
+
+        // 1. PC-PRINCIPAL registra su propiedad del archivador en Drive
+        val archivoLease = File(cfg.raiz, com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.ARCHIVO_ARCHIVADOR_PROPIETARIO)
+        archivoLease.writeText(
+            com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.codificarPropietarioArchivadorJson(
+                com.conexion.apuntes.datos.PropietarioArchivadorDrive(
+                    equipo = "PC-PRINCIPAL",
+                    activo = true,
+                    actualizadoUtc = reloj,
+                ),
+            ),
+            StandardCharsets.UTF_8,
+        )
+
+        // 2. Un equipo nuevo sin `[pc] archivar` en conexion.toml debe detectar a PC-PRINCIPAL y arrancar como Lector (archivar=false)
+        val tomlNuevo = File(dirApp, "conexion_laptop_nueva.toml")
+        tomlNuevo.writeText(
+            """
+            [rutas]
+            raiz = "${cfg.raiz.absolutePath.replace("\\", "/")}"
+            apuntes = "Clases"
+            """.trimIndent() + "\n",
+            StandardCharsets.UTF_8,
+        )
+        assertTrue(ConfigToml.hayOtroArchivadorRegistradoEnRaiz(cfg.raiz, miEquipo = "LAPTOP-IDEAPAD"))
+        assertFalse(ConfigToml.hayOtroArchivadorRegistradoEnRaiz(cfg.raiz, miEquipo = "PC-PRINCIPAL"))
+        val cfgLaptop = ConfigToml.cargar(tomlNuevo, dirApp, unidades = emptyList())
+        assertFalse("Un equipo adicional debe arrancar en modo Lector cuando ya existe otro archivador", cfgLaptop.archivar)
+
+        // 3. Incluso si la laptop tenía archivar=true, el lease pausa el archivado y avisa el equipo propietario
+        val dirSub = File(buzonDrive, "discretas").apply { mkdirs() }
+        val xoppBuzon = File(dirSub, "Grafos.xopp").apply {
+            writeBytes(crearXoppValidoBytes("Grafos", conPdfFondo = false))
+        }
+        var conflictoReportado: String? = null
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            ArchivadorBandejas(
+                proveedorConfig = { cfg },
+                baseDatos = bd,
+                esperaEstableMs = 0L,
+                onConflictoArchivador = { conflictoReportado = it },
+                relojMs = { reloj },
+                nombreEquipo = "LAPTOP-IDEAPAD",
+                ttlLeaseArchivadorMs = 60_000L,
+            ).use { archLaptop ->
+                val resPausado = archLaptop.archivarAhora()
+                assertEquals(ResumenArchivado(0, 0, 0), resPausado)
+                assertEquals("PC-PRINCIPAL", conflictoReportado)
+                assertTrue("No debe mover archivos mientras otro PC es propietario", xoppBuzon.isFile)
+
+                // Al expirar el TTL del otro equipo, puede tomar control si sigue en modo Archivador
+                reloj += 120_000L
+                val resRetomado = archLaptop.archivarAhora()
+                assertEquals(1, resRetomado.archivadas)
+                assertEquals(null, conflictoReportado)
+                assertFalse(xoppBuzon.exists())
+            }
+        }
+    }
+
+    @Test
+    fun f5A6MateriaOcultaYColisionDriveSeEnrutanASinClasificarSinCrearCalcUno() {
+        val (cfg, _, buzonDrive) = crearConfig(archivar = true)
+        val dirCalcColision = File(buzonDrive, "Calc (1)").apply { mkdirs() }
+        File(dirCalcColision, "Nota prueba.xopp").writeBytes(crearXoppValidoBytes("Nota prueba", conPdfFondo = false))
+        File(dirCalcColision, "Nota prueba.xopp.conexion.json").writeText(
+            """{"doc_id":"doc_calc_oculto","rol":"xopp","titulo":"Nota prueba","materia":"calc","modificado":"2027-01-01T01:00:00Z"}""",
+            StandardCharsets.UTF_8,
+        )
+
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            ArchivadorBandejas(
+                proveedorConfig = { cfg },
+                baseDatos = bd,
+                esperaEstableMs = 0L,
+                proveedorMateriasOcultas = { setOf("calc", "calculo ii") },
+                nombreEquipo = "PC-UNICO",
+            ).use { arch ->
+                val res = arch.archivarAhora()
+                assertEquals(1, res.archivadas)
+                val nota = bd.porDocId("doc_calc_oculto")
+                assertNotNull(nota)
+                assertEquals("Sin clasificar", nota!!.materia)
+                assertFalse("No debe crear carpeta fantasma Calc (1)", File(cfg.apuntes, "Calc (1)").exists())
+                assertFalse("No debe recrear carpeta oculta Calc", File(cfg.apuntes, "Calc").exists())
+                assertFalse("No debe recrear carpeta oculta Cálculo II", File(cfg.apuntes, "Cálculo II").exists())
+                assertTrue("Debe archivar dentro de Sin clasificar", File(nota.rutaXopp).absolutePath.contains("Sin clasificar"))
+            }
+        }
+    }
+
+    @Test
+    fun f5A10ArchivadorGuardaAudioM4aJuntoAlXoppSinCrearFilaNota() {
+        val (cfg, _, buzonDrive) = crearConfig(archivar = true)
+        val dirDiscretas = File(buzonDrive, "discretas").apply { mkdirs() }
+        val docId = "doc_audio_f5a10"
+
+        File(dirDiscretas, "Clase Audio.xopp").writeBytes(crearXoppValidoBytes("Clase Audio", conPdfFondo = false))
+        File(dirDiscretas, "Clase Audio.xopp.conexion.json").writeText(
+            """{"doc_id":"$docId","rol":"xopp","titulo":"Clase Audio","materia":"discretas","modificado":"2027-01-01T07:00:00Z"}""",
+            StandardCharsets.UTF_8,
+        )
+        val bytesAudio = byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())
+        File(dirDiscretas, "audio_1767200000000.m4a").writeBytes(bytesAudio)
+        File(dirDiscretas, "audio_1767200000000.m4a.conexion.json").writeText(
+            """{"doc_id":"$docId","rol":"audio:audio_1767200000000.m4a","titulo":"Clase Audio","materia":"discretas","modificado":"2027-01-01T07:00:00Z","archivo":"audio_1767200000000.m4a"}""",
+            StandardCharsets.UTF_8,
+        )
+
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            ArchivadorBandejas(
+                proveedorConfig = { cfg },
+                baseDatos = bd,
+                esperaEstableMs = 0L,
+                nombreEquipo = "PC-AUDIO",
+            ).use { arch ->
+                val res = arch.archivarAhora()
+                assertEquals(2, res.archivadas)
+                assertEquals("El .m4a nunca debe crear una tarjeta/fila extra en SQLite", 1, bd.todas().size)
+                val nota = bd.porDocId(docId)
+                assertNotNull(nota)
+                val carpetaXopp = File(nota!!.rutaXopp).parentFile
+                val audioArchivado = File(carpetaXopp, "audio_1767200000000.m4a")
+                assertTrue("El .m4a debe quedar junto al .xopp conservando su nombre exacto", audioArchivado.isFile)
+                assertArrayEquals(bytesAudio, audioArchivado.readBytes())
+                assertTrue("Los manifiestos deben limpiarse del buzón", dirDiscretas.listFiles().orEmpty().isEmpty())
+            }
+        }
+    }
 }

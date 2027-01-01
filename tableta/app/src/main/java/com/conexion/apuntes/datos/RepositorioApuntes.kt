@@ -27,6 +27,7 @@ import com.conexion.apuntes.documento.OrientacionPagina
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.TamanoHojaPreset
 import com.conexion.apuntes.motor.RenderizadorPreview
+import com.conexion.apuntes.motor.UtilAudioXopp
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,6 +70,7 @@ data class NotaRemotaPc(
     val drivePdfFileId: String = "",
     val docIdRemoto: String = "",
     val driveThumbnailLink: String = "",
+    val driveAudioFileIds: Map<String, String> = emptyMap(),
 )
 
 data class ResultadoRemotoPc(
@@ -798,11 +800,33 @@ class RepositorioApuntes(private val context: Context) {
                 false
             } else {
                 val remoto = ManifiestoSincronizacionDrive.decodificarMateriasJson(texto) ?: return false
-                GestorMaterias.aplicarManifiestoDesdeDrive(app, remoto)
+                val aplico = GestorMaterias.aplicarManifiestoDesdeDrive(app, remoto)
+                migrarCuadernosDeMateriasOcultas()
+                aplico
             }
         } catch (_: Throwable) {
             false
         }
+    }
+
+    /**
+     * Reasigna automáticamente a «Sin clasificar» cualquier cuaderno local cuya materia fue eliminada/ocultada
+     * (`materias.json`) o provenga de una colisión de Drive (`Calc (1)`), sin borrar jamás apuntes (`F5.A9`).
+     */
+    fun migrarCuadernosDeMateriasOcultas(): Int {
+        var migrados = 0
+        for (reg in bd.listarTodos()) {
+            val esReservada = GestorMaterias.esNombreReservado(reg.materiaNombre) && reg.materiaCorta.isBlank()
+            if (esReservada) continue
+            val oculta = GestorMaterias.estaOculta(app, reg.materiaNombre, reg.materiaCorta) ||
+                ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaNombre) ||
+                ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaCorta)
+            if (oculta) {
+                bd.cambiarMateria(reg.docId, "", "Sin clasificar")
+                migrados++
+            }
+        }
+        return migrados
     }
 
     /** Publica las materias y materias ocultas actuales en `Apuntes/materias.json` de Google Drive. */
@@ -1020,21 +1044,47 @@ class RepositorioApuntes(private val context: Context) {
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
 
         val tituloEnvio = reg?.titulo?.takeIf { it.isNotBlank() } ?: snapshotDocumento.titulo
-        val materiaEnvio = reg?.materiaCorta?.takeIf { it.isNotBlank() } ?: snapshotDocumento.materiaCorta
+        val materiaCruda = reg?.materiaCorta?.takeIf { it.isNotBlank() } ?: snapshotDocumento.materiaCorta
+        val materiaNombreCruda = reg?.materiaNombre.orEmpty()
+        val materiaEnvio = if (
+            GestorMaterias.estaOculta(app, materiaNombreCruda, materiaCruda) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaCruda) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaNombreCruda)
+        ) {
+            ""
+        } else {
+            materiaCruda
+        }
 
         // Sincronizar únicamente el `.xopp` nativo (y `.xopp.bg.pdf` si anota un PDF de fondo),
         // sin generar ni subir un `.pdf` espejo duplicado.
+        val ahoraIso = Envio.ahoraIsoUtc()
         Envio.encolarCuaderno(
             app,
             compilado.docId,
             tituloEnvio,
             materiaEnvio,
-            Envio.ahoraIsoUtc(),
+            ahoraIso,
             rutas.archivoXopp,
             null,
             bgPdf,
         )
+        val audiosRef = UtilAudioXopp.archivosAudioReferenciados(snapshotDocumento)
+            .mapNotNull { nombreAudio -> UtilAudioXopp.resolverArchivoAudioEnCarpeta(rutas.directorio, nombreAudio) }
+        if (audiosRef.isNotEmpty()) {
+            Envio.encolarAudiosCuaderno(
+                app,
+                compilado.docId,
+                tituloEnvio,
+                materiaEnvio,
+                ahoraIso,
+                audiosRef,
+            )
+        }
         val resultadoEnvio = Envio.enviarPendientes(app)
+        if (Drive.autorizado(app) && Envio.DRIVE !in Envio.destinosPendientesDeDoc(app, compilado.docId)) {
+            SincronizadorBidireccional.guardarHashBaseDriveGlobal(app, compilado.docId, md5Archivo(rutas.archivoXopp))
+        }
         return compilado to resultadoEnvio
     }
 
@@ -1077,18 +1127,44 @@ class RepositorioApuntes(private val context: Context) {
         }
 
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
+        val materiaEnvio = if (
+            GestorMaterias.estaOculta(app, reg.materiaNombre, reg.materiaCorta) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaNombre) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaCorta)
+        ) {
+            ""
+        } else {
+            reg.materiaCorta
+        }
 
+        val ahoraIso = Envio.ahoraIsoUtc()
         Envio.encolarCuaderno(
             app,
             reg.docId,
             reg.titulo,
-            reg.materiaCorta,
-            Envio.ahoraIsoUtc(),
+            materiaEnvio,
+            ahoraIso,
             rutas.archivoXopp,
             null,
             bgPdf,
         )
-        return Envio.enviarPendientes(app)
+        val audiosRef = UtilAudioXopp.archivosAudioReferenciados(docBase)
+            .mapNotNull { nombreAudio -> UtilAudioXopp.resolverArchivoAudioEnCarpeta(rutas.directorio, nombreAudio) }
+        if (audiosRef.isNotEmpty()) {
+            Envio.encolarAudiosCuaderno(
+                app,
+                reg.docId,
+                reg.titulo,
+                materiaEnvio,
+                ahoraIso,
+                audiosRef,
+            )
+        }
+        val resultadoEnvio = Envio.enviarPendientes(app)
+        if (Drive.autorizado(app) && Envio.DRIVE !in Envio.destinosPendientesDeDoc(app, reg.docId)) {
+            SincronizadorBidireccional.guardarHashBaseDriveGlobal(app, reg.docId, md5Archivo(rutas.archivoXopp))
+        }
+        return resultadoEnvio
     }
 
     // --- Integración remota con Google Drive (Apuntes/Clases/) y PC (:8787) ---
@@ -1120,6 +1196,7 @@ class RepositorioApuntes(private val context: Context) {
                     drivePdfFileId = a.pdfFileId,
                     docIdRemoto = a.docId,
                     driveThumbnailLink = a.thumbnailLink,
+                    driveAudioFileIds = a.audioFileIds,
                 )
             }
             try {
@@ -1224,6 +1301,7 @@ class RepositorioApuntes(private val context: Context) {
                     tempXopp.delete()
                 }
                 journal.limpiarJournal(reg.docId)
+                descargarAudiosFaltantesDesdeDrive(doc, rutas.directorio, pareja.driveAudioFileIds)
 
                 // Regenerar miniatura real PNG para la Biblioteca
                 val previewBytes = doc.previewPng
@@ -1275,6 +1353,30 @@ class RepositorioApuntes(private val context: Context) {
             }
         }
         return actualizados
+    }
+
+    /** Descarga clips `.m4a` referenciados en [doc] que aún no existan en [directorioCuaderno] (`F5.A10`). */
+    private fun descargarAudiosFaltantesDesdeDrive(
+        doc: Documento,
+        directorioCuaderno: File,
+        audioFileIds: Map<String, String>,
+    ) {
+        if (audioFileIds.isEmpty()) return
+        val requeridos = UtilAudioXopp.archivosAudioReferenciados(doc)
+        if (requeridos.isEmpty()) return
+        directorioCuaderno.mkdirs()
+        for (nombre in requeridos) {
+            val destino = File(directorioCuaderno, nombre)
+            if (destino.isFile && destino.length() > 0L) continue
+            val fid = audioFileIds[nombre]
+                ?: audioFileIds.entries.firstOrNull { it.key.equals(nombre, ignoreCase = true) }?.value
+                ?: continue
+            try {
+                Drive.descargarArchivo(app, fid, destino)
+            } catch (_: Throwable) {
+                destino.delete()
+            }
+        }
     }
 
     /** Devuelve la ruta de miniatura cacheada localmente para una nota de Drive, o `""` si aún no existe. */
@@ -1480,7 +1582,7 @@ class RepositorioApuntes(private val context: Context) {
                     }
                 }
                 try {
-                    importarXoppDesdeArchivo(
+                    val regImportado = importarXoppDesdeArchivo(
                         archivoXopp = descargado,
                         tituloOpcional = nota.titulo,
                         materiaCorta = materiaCorta,
@@ -1496,6 +1598,15 @@ class RepositorioApuntes(private val context: Context) {
                             EstadoSync.LOCAL
                         },
                     )
+                    if (nota.origen == OrigenNotaRemota.GOOGLE_DRIVE && nota.driveAudioFileIds.isNotEmpty()) {
+                        try {
+                            val rutasImp = journal.rutas(regImportado.docId)
+                            val docImp = CodecXopp.leerArchivo(rutasImp.archivoXopp, regImportado.docId)
+                            descargarAudiosFaltantesDesdeDrive(docImp, rutasImp.directorio, nota.driveAudioFileIds)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    regImportado
                 } finally {
                     bgDescargado?.delete()
                 }

@@ -1,6 +1,8 @@
 package com.conexion.apuntes.motor
 
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import com.conexion.apuntes.documento.ConstantesXopp
 import com.conexion.apuntes.documento.EstiloFondoSolido
@@ -121,9 +123,47 @@ object RenderizadorFondo {
     }
 
     /** Indica si las tintas negras deben recolorearse a claro cálido `#EAE8E3` sobre esta hoja. */
-    fun debeRecolorearTintaOscura(fondo: FondoPagina, modoNoche: Boolean): Boolean = when (fondo) {
-        is FondoPagina.Solido -> (modoNoche && esColorBlancoPorDefecto(fondo.colorArgb)) || esColorOscuro(fondo.colorArgb)
-        else -> false
+    fun debeRecolorearTintaOscura(
+        fondo: FondoPagina,
+        modoNoche: Boolean,
+        recolorearPdfNoche: Boolean = false,
+        ocultarFondo: Boolean = false,
+    ): Boolean {
+        if (ocultarFondo) return modoNoche
+        return when (fondo) {
+            is FondoPagina.Solido -> (modoNoche && esColorBlancoPorDefecto(fondo.colorArgb)) || esColorOscuro(fondo.colorArgb)
+            is FondoPagina.Pdf -> modoNoche && recolorearPdfNoche
+            else -> false
+        }
+    }
+
+    /**
+     * Matriz de recoloración inteligente para PDFs en **Noche Mate** (offsets en escala `0..255`
+     * de Android `ColorMatrix`, equivalente exacto 1:1 a la matriz Skia `0..1` de Windows):
+     * mapea blanco puro `#FFFFFF` → papel Noche Mate y negro `#000000` → tinta clara `#E7E8EC`,
+     * sin alterar jamás el PDF original en disco ni la exportación.
+     */
+    val MATRIZ_RECOLOR_PDF_NOCHE: FloatArray = floatArrayOf(
+        0.4592f, -1.1440f, -0.1152f, 0f, 231.03f,
+        -0.3408f, -0.3440f, -0.1152f, 0f, 232.05f,
+        -0.3408f, -1.1440f, 0.6848f, 0f, 235.875f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+
+    fun crearFiltroRecoloracionPdfNoche(): ColorMatrixColorFilter =
+        ColorMatrixColorFilter(ColorMatrix(MATRIZ_RECOLOR_PDF_NOCHE))
+
+    /** Evaluación pura JVM de [MATRIZ_RECOLOR_PDF_NOCHE] sobre un color ARGB (ideal para tests unitarios). */
+    fun aplicarMatrizRecolorPdfNocheArgb(argb: Int): Int {
+        val m = MATRIZ_RECOLOR_PDF_NOCHE
+        val a = (argb ushr 24) and 0xFF
+        val r = ((argb ushr 16) and 0xFF).toFloat()
+        val g = ((argb ushr 8) and 0xFF).toFloat()
+        val b = (argb and 0xFF).toFloat()
+        val nr = (m[0] * r + m[1] * g + m[2] * b + m[4]).toInt().coerceIn(0, 255)
+        val ng = (m[5] * r + m[6] * g + m[7] * b + m[9]).toInt().coerceIn(0, 255)
+        val nb = (m[10] * r + m[11] * g + m[12] * b + m[14]).toInt().coerceIn(0, 255)
+        return (a shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 
     /**

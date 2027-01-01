@@ -62,6 +62,79 @@ data class CurvaPresion(
 }
 
 /**
+ * Niveles del estabilizador de trazo (`F4.6`) para reducir temblor sin sacrificar esquinas agudas.
+ */
+enum class NivelEstabilizador(
+    val etiqueta: String,
+    val radioZonaMuertaPt: Float,
+    val factorEma: Float,
+) {
+    OFF("Off", 0f, 1.0f),
+    SUAVE("Suave", 0.35f, 0.58f),
+    MEDIO("Medio", 0.80f, 0.36f),
+    FIRME("Firme", 1.45f, 0.22f),
+}
+
+/**
+ * Filtro puro JVM de estabilización de trazo (zona muerta + detección de cúspide `cos < -0.15`
+ * + media exponencial EMA), conservando exactamente el primer y el último punto real del lápiz.
+ */
+class FiltroEstabilizadorTrazo(
+    val nivel: NivelEstabilizador = NivelEstabilizador.OFF,
+) {
+    private var inicializado = false
+    private var fx = 0f
+    private var fy = 0f
+    private var prevRawX = 0f
+    private var prevRawY = 0f
+    private var prevDirX = 0f
+    private var prevDirY = 0f
+    private var tieneDir = false
+
+    fun reiniciar() {
+        inicializado = false
+        tieneDir = false
+    }
+
+    /** Filtra `(xPt, yPt)`. Devuelve `null` si el punto cae dentro de la zona muerta. */
+    fun filtrar(xPt: Float, yPt: Float): Pair<Float, Float>? {
+        if (nivel == NivelEstabilizador.OFF) return xPt to yPt
+        if (!inicializado) {
+            fx = xPt
+            fy = yPt
+            prevRawX = xPt
+            prevRawY = yPt
+            inicializado = true
+            tieneDir = false
+            return fx to fy
+        }
+        val dxRaw = xPt - prevRawX
+        val dyRaw = yPt - prevRawY
+        val distRaw = hypot(dxRaw, dyRaw)
+        if (distRaw < nivel.radioZonaMuertaPt) return null
+
+        val dirX = dxRaw / distRaw
+        val dirY = dyRaw / distRaw
+        val esCuspide = tieneDir && (prevDirX * dirX + prevDirY * dirY) < -0.15f
+        prevDirX = dirX
+        prevDirY = dirY
+        tieneDir = true
+        prevRawX = xPt
+        prevRawY = yPt
+
+        if (esCuspide) {
+            fx = xPt
+            fy = yPt
+        } else {
+            val a = nivel.factorEma
+            fx += a * (xPt - fx)
+            fy += a * (yPt - fy)
+        }
+        return fx to fy
+    }
+}
+
+/**
  * Muestras suavizadas en coordenadas `pt`: arreglo plano `[x0, y0, w0, x1, y1, w1, ...]`.
  */
 class MuestrasTrazo(
@@ -712,7 +785,12 @@ class ConstructorTrazoHumedo(
     val rellenoAlpha: Int? = null,
     val curvaPresion: CurvaPresion = CurvaPresion.POR_DEFECTO,
     private val distanciaMinimaPt: Float = 0.20f,
+    val nivelEstabilizador: NivelEstabilizador = NivelEstabilizador.OFF,
 ) {
+    private val estabilizador = FiltroEstabilizadorTrazo(nivelEstabilizador)
+    private var ultimoRawX = Float.NaN
+    private var ultimoRawY = Float.NaN
+    private var ultimoRawPresion = 1f
     private var cap = 64
     private var puntos = FloatArray(cap * 2)
     private var anchos = FloatArray(cap)
@@ -725,11 +803,77 @@ class ConstructorTrazoHumedo(
     private var maxY = Float.NEGATIVE_INFINITY
     private var maxAncho = anchoBasePt
     private var presionSuavizada = Float.NaN
+    private var forzarUniformeSinPresion = false
 
     val numPuntos: Int get() = cantidad
 
+    fun puntosCrudos(): FloatArray = puntos.copyOf(cantidad * 2)
+
+    /**
+     * Fija el trazo húmedo como una línea recta exacta de 2 puntos `[x0, y0, x1, y1]` con ancho
+     * uniforme `anchoBasePt` (usado por Regla recta y Escuadra en `F4.1` para rectas 100 % limpias).
+     */
+    fun fijarLineaRecta(x0Pt: Float, y0Pt: Float, x1Pt: Float, y1Pt: Float) {
+        if (!x0Pt.isFinite() || !y0Pt.isFinite() || !x1Pt.isFinite() || !y1Pt.isFinite()) return
+        forzarUniformeSinPresion = true
+        puntos[0] = x0Pt
+        puntos[1] = y0Pt
+        puntos[2] = x1Pt
+        puntos[3] = y1Pt
+        anchos[0] = anchoBasePt
+        anchos[1] = anchoBasePt
+        cantidad = 2
+        ultimoIndiceEmitido = 2
+        minX = min(x0Pt, x1Pt)
+        maxX = max(x0Pt, x1Pt)
+        minY = min(y0Pt, y1Pt)
+        maxY = max(y0Pt, y1Pt)
+        maxAncho = anchoBasePt
+    }
+
+    /**
+     * Añade un punto geométrico exacto de ancho uniforme (usado por el Compás en `F4.1` para arcos
+     * y circunferencias suaves sin jitter de presión ni filtrado excesivo de distancia).
+     */
+    fun agregarPuntoExacto(xPt: Float, yPt: Float): Boolean {
+        if (!xPt.isFinite() || !yPt.isFinite()) return false
+        forzarUniformeSinPresion = true
+        if (cantidad > 0) {
+            val prevX = puntos[(cantidad - 1) * 2]
+            val prevY = puntos[(cantidad - 1) * 2 + 1]
+            if (hypot(xPt - prevX, yPt - prevY) < 0.04f) return false
+        }
+        if (cantidad >= cap) {
+            cap *= 2
+            puntos = puntos.copyOf(cap * 2)
+            anchos = anchos.copyOf(cap)
+        }
+        puntos[cantidad * 2] = xPt
+        puntos[cantidad * 2 + 1] = yPt
+        anchos[cantidad] = anchoBasePt
+        cantidad++
+        if (xPt < minX) minX = xPt
+        if (xPt > maxX) maxX = xPt
+        if (yPt < minY) minY = yPt
+        if (yPt > maxY) maxY = yPt
+        if (anchoBasePt > maxAncho) maxAncho = anchoBasePt
+        return true
+    }
+
     fun agregarPunto(xPt: Float, yPt: Float, presionCruda: Float): Boolean {
         if (!xPt.isFinite() || !yPt.isFinite()) return false
+        ultimoRawX = xPt
+        ultimoRawY = yPt
+        ultimoRawPresion = presionCruda
+
+        val coord = if (!forzarUniformeSinPresion && nivelEstabilizador != NivelEstabilizador.OFF) {
+            estabilizador.filtrar(xPt, yPt) ?: return false
+        } else {
+            xPt to yPt
+        }
+        val ex = coord.first
+        val ey = coord.second
+
         val presionFiltrada = if (presionSuavizada.isNaN()) {
             presionCruda
         } else {
@@ -744,7 +888,7 @@ class ConstructorTrazoHumedo(
         if (cantidad > 0) {
             val prevX = puntos[(cantidad - 1) * 2]
             val prevY = puntos[(cantidad - 1) * 2 + 1]
-            val dist = hypot(xPt - prevX, yPt - prevY)
+            val dist = hypot(ex - prevX, ey - prevY)
             if (dist < distanciaMinimaPt) return false
         }
         presionSuavizada = presionFiltrada
@@ -755,15 +899,15 @@ class ConstructorTrazoHumedo(
             anchos = anchos.copyOf(cap)
         }
 
-        puntos[cantidad * 2] = xPt
-        puntos[cantidad * 2 + 1] = yPt
+        puntos[cantidad * 2] = ex
+        puntos[cantidad * 2 + 1] = ey
         anchos[cantidad] = anchoPt
         cantidad++
 
-        if (xPt < minX) minX = xPt
-        if (xPt > maxX) maxX = xPt
-        if (yPt < minY) minY = yPt
-        if (yPt > maxY) maxY = yPt
+        if (ex < minX) minX = ex
+        if (ex > maxX) maxX = ex
+        if (ey < minY) minY = ey
+        if (ey > maxY) maxY = ey
         if (anchoPt > maxAncho) maxAncho = anchoPt
         return true
     }
@@ -834,7 +978,8 @@ class ConstructorTrazoHumedo(
             pts[cantidad * 2] = puntoPredichoX!!
             pts[cantidad * 2 + 1] = puntoPredichoY!!
         }
-        val pres = if (tool == HerramientaTrazo.PEN && curvaPresion.habilitada && totalPts >= 2) {
+        val usarPresionEfectiva = !forzarUniformeSinPresion && tool == HerramientaTrazo.PEN && curvaPresion.habilitada
+        val pres = if (usarPresionEfectiva && totalPts >= 2) {
             FloatArray(totalPts - 1) { i ->
                 val wA = anchos[min(i, cantidad - 1)]
                 val wB = anchos[min(i + 1, cantidad - 1)]
@@ -862,19 +1007,47 @@ class ConstructorTrazoHumedo(
      */
     fun consolidar(): ElementoPagina.Trazo? {
         if (cantidad == 0) return null
+        // Con estabilizador activo, asegurar que el último punto real exacto quede incluido.
+        if (
+            !forzarUniformeSinPresion &&
+            nivelEstabilizador != NivelEstabilizador.OFF &&
+            ultimoRawX.isFinite() &&
+            ultimoRawY.isFinite() &&
+            cantidad >= 1
+        ) {
+            val prevX = puntos[(cantidad - 1) * 2]
+            val prevY = puntos[(cantidad - 1) * 2 + 1]
+            if (hypot(ultimoRawX - prevX, ultimoRawY - prevY) >= 0.35f) {
+                val anchoFin = if (tool == HerramientaTrazo.PEN && curvaPresion.habilitada) {
+                    curvaPresion.anchoEnPt(anchoBasePt, ultimoRawPresion)
+                } else {
+                    anchoBasePt
+                }
+                if (cantidad >= cap) {
+                    cap *= 2
+                    puntos = puntos.copyOf(cap * 2)
+                    anchos = anchos.copyOf(cap)
+                }
+                puntos[cantidad * 2] = ultimoRawX
+                puntos[cantidad * 2 + 1] = ultimoRawY
+                anchos[cantidad] = anchoFin
+                cantidad++
+            }
+        }
         // Un toque único (< 2 puntos) se consolida como micro-trazo de 2 puntos compatible con Xournal++
         val pts: FloatArray
         val pres: FloatArray?
+        val usarPresionEfectiva = !forzarUniformeSinPresion && tool == HerramientaTrazo.PEN && curvaPresion.habilitada
         if (cantidad == 1) {
             pts = floatArrayOf(puntos[0], puntos[1], puntos[0] + 0.05f, puntos[1] + 0.05f)
-            pres = if (tool == HerramientaTrazo.PEN && curvaPresion.habilitada) {
+            pres = if (usarPresionEfectiva) {
                 floatArrayOf(anchos[0])
             } else {
                 null
             }
         } else {
             pts = puntos.copyOf(cantidad * 2)
-            pres = if (tool == HerramientaTrazo.PEN && curvaPresion.habilitada) {
+            pres = if (usarPresionEfectiva) {
                 FloatArray(cantidad - 1) { i -> (anchos[i] + anchos[i + 1]) * 0.5f }
             } else {
                 null

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -190,6 +191,20 @@ fun PantallaEditorDesktop(
                                         continue
                                     }
 
+                                    // Prioridad 1.5: clic directo sobre una ficha de audio en la hoja (`F5.A10`)
+                                    if (botones.isPrimaryPressed && !vm.gestorEntrada.espacioPanPulsado &&
+                                        !vm.gestorEntrada.tuvoContactoWinInkReciente() &&
+                                        vm.intentarTocarMarcadorAudio(x, y)
+                                    ) {
+                                        mouseArrastrandoInstrumento = false
+                                        mouseArrastrandoImagen = false
+                                        mouseArrastrandoPan = false
+                                        mouseArrastrandoPanUi = false
+                                        mouseArrastrandoTrazo = false
+                                        change.consume()
+                                        continue
+                                    }
+
                                     // Prioridad 2: manipular imagen seleccionada o selección activa (mover, escalar, rotar)
                                     if (botones.isPrimaryPressed && !vm.gestorEntrada.espacioPanPulsado &&
                                         !vm.gestorEntrada.tuvoContactoWinInkReciente()
@@ -317,6 +332,14 @@ fun PantallaEditorDesktop(
         BarraSplineActivaDesktop(
             vm = vm,
             nodos = ui.nodosSplinePendientes,
+            hazeState = hazeState,
+        )
+
+        // Cápsula flotante de Audio Sincronizado cuando el cuaderno contiene clips `.m4a` (`F5.A10`)
+        BarraAudioDesktop(
+            vm = vm,
+            audio = ui.audio,
+            barraFijada = ui.barraFijada,
             hazeState = hazeState,
         )
 
@@ -1136,6 +1159,186 @@ private fun OverlayTextoDesktop(
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     TextoCalmo("Listo", TipografiaPapelCalmo.badge10(Color.White, FontWeight.SemiBold))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cápsula flotante «Papel Calmo» para reproducir los clips `.m4a` sincronizados desde la tablet
+ * o Xournal++ 1.3.8 directamente en Apuntes Windows (`F5.A10`, 0 Material 3).
+ */
+@Composable
+private fun BoxScope.BarraAudioDesktop(
+    vm: EditorDesktopViewModel,
+    audio: EstadoAudioDesktopUi,
+    barraFijada: Boolean,
+    hazeState: HazeState,
+) {
+    val visible = audio.clips.isNotEmpty() || audio.archivoReproduciendo != null
+    if (!visible) {
+        DisposableEffect(Unit) {
+            vm.registrarZonaUi("barra_audio", null)
+            onDispose { vm.registrarZonaUi("barra_audio", null) }
+        }
+        return
+    }
+    val c = LocalPapelCalmo.current
+    val topPad = if (barraFijada) 138.dp else 72.dp
+
+    DisposableEffect(Unit) {
+        onDispose { vm.registrarZonaUi("barra_audio", null) }
+    }
+
+    Column(
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = topPad)
+            .onGloballyPositioned { vm.registrarZonaUi("barra_audio", it.boundsInWindow()) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .height(42.dp)
+                .appleGlass(hazeState = hazeState, shape = CircleShape, elevacion = 10.dp)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (audio.archivoReproduciendo != null) {
+                val posTxt = com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.posicionMs)
+                val durTxt = if (audio.duracionMs > 0L) {
+                    " / ${com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.duracionMs)}"
+                } else {
+                    ""
+                }
+                TextoCalmo(
+                    texto = "$posTxt$durTxt",
+                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
+                )
+                Box(Modifier.width(1.dp).height(14.dp).background(c.border))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { vm.pausarOReanudarAudio() }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    TextoCalmo(
+                        texto = if (audio.reproduciendo) "❚❚ Pausa" else "▶ Reanudar",
+                        estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold),
+                    )
+                }
+                if (audio.clips.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { vm.alternarListaClipsAudio() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    ) {
+                        TextoCalmo(
+                            texto = "Clips (${audio.clips.size})",
+                            estilo = TipografiaPapelCalmo.cuerpo12(
+                                if (audio.mostrarListaClips) c.accent else c.ink,
+                                FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { vm.detenerAudio() }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    TextoCalmo("Cerrar", TipografiaPapelCalmo.cuerpo12(c.muted, FontWeight.Medium))
+                }
+            } else {
+                val primero = audio.clips.firstOrNull()
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            if (primero != null) vm.reproducirOPausarAudio(primero.archivo)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                ) {
+                    TextoCalmo(
+                        texto = if (audio.clips.size == 1) "▶ ${primero?.etiqueta ?: "Audio"}" else "▶ Audio (${audio.clips.size})",
+                        estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold),
+                    )
+                }
+                if (audio.clips.isNotEmpty()) {
+                    Box(Modifier.width(1.dp).height(14.dp).background(c.border))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { vm.alternarListaClipsAudio() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    ) {
+                        TextoCalmo(
+                            texto = "Clips (${audio.clips.size})",
+                            estilo = TipografiaPapelCalmo.cuerpo12(
+                                if (audio.mostrarListaClips) c.accent else c.ink,
+                                FontWeight.Medium,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (audio.mostrarListaClips && audio.clips.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 250.dp, max = 320.dp)
+                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(18.dp), elevacion = 12.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (clip in audio.clips) {
+                    val esActual = audio.archivoReproduciendo.equals(clip.archivo, ignoreCase = true)
+                    val icono = if (esActual && audio.reproduciendo) "❚❚" else "▶"
+                    val sufPag = clip.paginaIndice?.let { " · p.${it + 1}" } ?: ""
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (esActual) c.accentSoft else Color.Transparent)
+                            .clickable { vm.reproducirOPausarAudio(clip.archivo) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (esActual) c.accent else c.accentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextoCalmo(
+                                texto = icono,
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    if (esActual) Color.White else c.accent,
+                                    FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                        TextoCalmo(
+                            texto = "${clip.etiqueta}$sufPag",
+                            estilo = TipografiaPapelCalmo.cuerpo12(
+                                if (esActual) c.accent else c.ink,
+                                if (esActual) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!clip.disponibleEnDisco) {
+                            TextoCalmo("Drive…", TipografiaPapelCalmo.badge10(c.muted))
+                        }
+                    }
                 }
             }
         }

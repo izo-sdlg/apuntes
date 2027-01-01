@@ -558,6 +558,7 @@ class BibliotecaDesktopTest {
         val driveRaiz = tmp.newFolder("drive_upd")
         val dirClases = File(driveRaiz, "Clases").apply { mkdirs() }
         val dirOcultaVacia = File(dirClases, "Estructuras Discretas").apply { mkdirs() }
+        val dirColisionVaciaConMes = File(dirClases, "Calc (1)/2027-01").apply { mkdirs() }
         val dirOcultaConNota = File(dirClases, "Cálculo II").apply { mkdirs() }
         crearXoppDemo(File(dirOcultaConNota, "2026-12/nota_protegida.xopp"), "Protegida")
 
@@ -573,15 +574,16 @@ class BibliotecaDesktopTest {
             Charsets.UTF_8,
         )
         val dirAppDrive = File(driveRaiz, "app").apply { mkdirs() }
+        val dummyMsi = File(dirAppDrive, "Apuntes-9.9.9.msi").apply { writeBytes(ByteArray(128) { 1 }) }
         File(dirAppDrive, "actualizaciones.json").writeText(
             com.conexion.apuntes.datos.ManifiestoActualizaciones.codificarJson(
                 com.conexion.apuntes.datos.ManifiestoActualizaciones(
                     windows = com.conexion.apuntes.datos.PaqueteActualizacion(
                         versionCode = 99,
                         versionName = "9.9.9",
-                        archivo = "Apuntes-9.9.9.msi",
+                        archivo = dummyMsi.name,
                         sha256 = "a".repeat(64),
-                        bytes = 74_000_000L,
+                        bytes = dummyMsi.length(),
                         notas = "Mejoras de prueba",
                     ),
                 ),
@@ -609,7 +611,14 @@ class BibliotecaDesktopTest {
             iniciarServiciosRedAlCrear = false,
         ).use { vm ->
             assertFalse("Carpeta vacía de materia oculta debe eliminarse en PC archivador", dirOcultaVacia.exists())
+            assertFalse("Carpeta vacía de colisión Drive Calc (1) debe eliminarse", dirColisionVaciaConMes.parentFile.exists())
             assertTrue("Carpeta con archivos nunca debe borrarse", dirOcultaConNota.exists())
+
+            vm.vigilanteDrive.escanearEIndexarTodo()
+            vm.refrescar()
+            assertFalse("Calc (1) jamás debe aparecer en sidebar", vm.ui.value.materias.any { it.nombre.contains("Calc", ignoreCase = true) })
+            assertEquals("Tarjeta de materia oculta debe mostrarse como Sin clasificar", "Sin clasificar", vm.ui.value.cuadernos.first().materiaCortaVisible)
+
             val disp = vm.ui.value.actualizacion.disponible
             assertNotNull("Debe detectar actualización disponible en Apuntes/app/actualizaciones.json", disp)
             assertEquals("9.9.9", disp?.versionName)

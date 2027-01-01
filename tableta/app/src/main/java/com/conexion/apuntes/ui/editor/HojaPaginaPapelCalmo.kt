@@ -113,6 +113,12 @@ fun HojaPaginaPapelCalmo(
     var plantillaActiva by remember(estado.paginaActual, estado.versionDocumentoCargado) {
         mutableStateOf(RenderizadorFondo.detectarPreset(fondoInicial))
     }
+    var espaciadoMm by remember(estado.paginaActual, estado.versionDocumentoCargado) {
+        val r1 = fondoInicial.parametrosConfig()["r1"]?.toFloatOrNull()
+        val mm = if (r1 != null && r1 > 2f) r1 / ConstantesXopp.PT_POR_MM.toFloat() else 5f
+        val cercano = listOf(4f, 5f, 7f, 10f).minByOrNull { kotlin.math.abs(it - mm) } ?: 5f
+        mutableStateOf(cercano)
+    }
     var colorPapelArgb by remember(estado.paginaActual, estado.versionDocumentoCargado) {
         mutableIntStateOf(fondoInicial.colorArgb)
     }
@@ -273,6 +279,48 @@ fun HojaPaginaPapelCalmo(
                                     peso = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                 ),
                             )
+                        }
+                    }
+                }
+
+                // 2b. Espaciado de cuadrícula / renglón (4 mm, 5 mm, 7 mm, 10 mm -> r1=...)
+                val esConEspaciado = plantillaActiva.estilo in setOf(
+                    com.conexion.apuntes.documento.EstiloFondoSolido.GRAPH,
+                    com.conexion.apuntes.documento.EstiloFondoSolido.RULED,
+                    com.conexion.apuntes.documento.EstiloFondoSolido.LINED,
+                    com.conexion.apuntes.documento.EstiloFondoSolido.DOTTED,
+                    com.conexion.apuntes.documento.EstiloFondoSolido.ISODOTTED,
+                    com.conexion.apuntes.documento.EstiloFondoSolido.ISOGRAPH,
+                )
+                if (esConEspaciado) {
+                    TextoCalmo("ESPACIADO", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(4f to "4 mm", 5f to "5 mm", 7f to "7 mm", 10f to "10 mm").forEach { (mm, etiq) ->
+                            val sel = kotlin.math.abs(espaciadoMm - mm) < 0.2f
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) c.accentSoft else c.rowHover)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { espaciadoMm = mm },
+                                    )
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TextoCalmo(
+                                    texto = etiq,
+                                    estilo = TipografiaPapelCalmo.subtitulo11(
+                                        color = if (sel) c.accent else c.ink,
+                                        peso = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -541,10 +589,11 @@ fun HojaPaginaPapelCalmo(
                                         }
                                         DimensionesPagina(wPt, hPt)
                                     }
+                                    val cfgFinal = construirConfigConEspaciado(plantillaActiva.config, espaciadoMm)
                                     val fondoNuevo = FondoPagina.Solido(
                                         colorArgb = colorPapelArgb,
                                         estilo = plantillaActiva.estilo,
-                                        config = plantillaActiva.config,
+                                        config = cfgFinal,
                                     )
                                     onAplicarConfigPagina(dim.anchoPt, dim.altoPt, fondoNuevo, aplicarATodas)
                                     onCerrar()
@@ -634,3 +683,21 @@ private fun formatearMedida(v: Float): String =
     } else {
         String.format(Locale.US, "%.1f", v)
     }
+
+/** Preserva parámetros existentes (`m1`, `rm`, `bli`, `blw`) y añade/reemplaza `r1=<pt>`. */
+internal fun construirConfigConEspaciado(configBase: String?, espaciadoMm: Float): String? {
+    val r1Pt = espaciadoMm * ConstantesXopp.PT_POR_MM.toFloat()
+    val partes = configBase?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() && !it.startsWith("r1=") }
+        ?.toMutableList()
+        ?: mutableListOf()
+    val r1Str = String.format(Locale.US, "r1=%.2f", r1Pt)
+    if (kotlin.math.abs(espaciadoMm - 5f) < 0.1f && partes.isEmpty()) {
+        return null
+    }
+    partes.add(0, r1Str)
+    return partes.joinToString(",")
+}

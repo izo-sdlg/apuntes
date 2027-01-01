@@ -260,6 +260,35 @@ sealed interface ComandoDocumento {
         }
     }
 
+    /** Reordena una página moviéndola de [indiceOrigen] a [indiceDestino]. */
+    data class ReordenarPagina(
+        val indiceOrigen: Int,
+        val indiceDestino: Int,
+    ) : ComandoDocumento {
+        override fun aplicar(documento: Documento): EfectoComando =
+            mover(documento, origen = indiceOrigen, destino = indiceDestino)
+
+        override fun revertir(documento: Documento): EfectoComando =
+            mover(documento, origen = indiceDestino, destino = indiceOrigen)
+
+        private fun mover(documento: Documento, origen: Int, destino: Int): EfectoComando {
+            if (origen !in documento.paginas.indices) return EfectoComando()
+            val destinoValido = destino.coerceIn(0, documento.paginas.lastIndex)
+            if (origen == destinoValido) return EfectoComando(paginaAfectada = origen)
+            val pagina = documento.paginas.removeAt(origen)
+            documento.paginas.add(destinoValido, pagina)
+            documento.modificadoUtc = System.currentTimeMillis()
+            return EfectoComando(
+                paginaAfectada = destinoValido,
+                requiereReconstruirLayout = true,
+                requiereInvalidarTodasLasPaginas = true,
+                operacionesJournal = listOf(
+                    OperacionJournal.ReordenarPagina(origen, destinoValido),
+                ),
+            )
+        }
+    }
+
     /** Cambia tamaño o plantilla/fondo de una página. */
     data class ActualizarPagina(
         val indice: Int,

@@ -326,4 +326,72 @@ class EditorDesktopViewModelTest {
             vm.guardarEstadoAlCerrar()
         }
     }
+
+    @Test
+    fun f5A1SegundoClicEnReglasQuitaInstrumentoActivo() {
+        val dirApp = tempFolder.newFolder("apuntes_win_f5a1")
+        val vm = EditorDesktopViewModel(directorioDatosApp = dirApp)
+        try {
+            vm.seleccionarInstrumento(com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico.REGLA)
+            assertEquals(com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico.REGLA, vm.ui.value.instrumentoActivo)
+            assertEquals(PopoverEditorDesktop.NINGUNO, vm.ui.value.popoverAbierto)
+
+            // 1.er clic en Reglas -> abre el popover conservando la regla activa
+            vm.alternarPopover(PopoverEditorDesktop.REGLAS)
+            assertEquals(PopoverEditorDesktop.REGLAS, vm.ui.value.popoverAbierto)
+            assertEquals(com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico.REGLA, vm.ui.value.instrumentoActivo)
+
+            // 2.º clic en Reglas (con popover abierto) -> quita directamente la regla y cierra el popover
+            vm.alternarPopover(PopoverEditorDesktop.REGLAS)
+            assertEquals(PopoverEditorDesktop.NINGUNO, vm.ui.value.popoverAbierto)
+            assertEquals(com.conexion.apuntes.desktop.lienzo.InstrumentoGeometrico.NINGUNO, vm.ui.value.instrumentoActivo)
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
+
+    @Test
+    fun f5A10EditorWindowsExtraeMarcadoresAudioYHitTestEnHoja() {
+        val dirApp = tempFolder.newFolder("apuntes_win_f5a10")
+        val dirNota = tempFolder.newFolder("nota_con_audio")
+        val audioFile = File(dirNota, "audio_1767200000000.m4a").apply { writeBytes(ByteArray(32) { 1 }) }
+        val xoppFile = File(dirNota, "Clase_Audio.xopp")
+
+        val pag = com.conexion.apuntes.documento.Pagina.crear(com.conexion.apuntes.documento.TamanoHojaPreset.A4)
+        pag.capas[0].elementos.add(
+            ElementoPagina.Trazo(
+                tool = HerramientaTrazo.PEN,
+                colorArgb = 0x00000000,
+                anchoBase = 0.2f,
+                puntos = floatArrayOf(90f, 120f, 90.5f, 120.5f),
+                audioFn = audioFile.name,
+                audioTs = 0L,
+            ),
+        )
+        val doc = com.conexion.apuntes.documento.Documento(
+            docId = "doc_win_audio",
+            titulo = "Clase Audio",
+            paginas = mutableListOf(pag),
+        )
+        CodecXopp.escribirArchivo(doc, xoppFile)
+
+        val vm = EditorDesktopViewModel(directorioDatosApp = dirApp)
+        try {
+            vm.actualizarViewport(1280f, 820f, 1.0f)
+            vm.abrirArchivoXopp(xoppFile)
+            assertEquals(1, vm.ui.value.audio.clips.size)
+            assertEquals("Audio 1", vm.ui.value.audio.clips[0].etiqueta)
+            assertTrue(vm.ui.value.audio.clips[0].disponibleEnDisco)
+            assertEquals(1, vm.marcadoresAudioActivos.size)
+
+            val p = vm.pestanaActiva
+            val marco = p.layout.marcos[0]
+            val (sx, sy) = p.camara.docPtAPantalla(marco.leftPt + 90f, marco.topPt + 120f)
+            val hit = vm.buscarMarcadorAudioEnPantalla(sx + 20f, sy)
+            assertNotNull("Clic sobre la píldora de audio en hoja debe detectarse", hit)
+            assertEquals(audioFile.name, hit!!.archivo)
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
 }

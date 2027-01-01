@@ -9,7 +9,9 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import androidx.input.motionprediction.MotionEventPredictor
+import com.conexion.apuntes.ui.editor.ZonaManijaSeleccion
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
@@ -53,6 +55,12 @@ interface CallbacksGestorEntrada {
         pointerIndex: Int,
         esBorradorHardware: Boolean,
     ): Boolean = false
+
+    /** Indica si el lápiz está arrastrando activamente una selección/imagen/instrumento (evita cancelar por Punta quieta, `F5.A3`). */
+    fun estaEnArrastreActivo(): Boolean = false
+
+    /** Toque rápido de 1 dedo sobre un marcador de audio en la hoja (`F5.A4`). */
+    fun alTocarConUnDedo(xPx: Float, yPx: Float): Boolean = false
 }
 
 /**
@@ -100,7 +108,17 @@ class GestorEntradaStylus(
             maquinaPuntaQuieta.umbralInvocacionMs = value.coerceIn(250L, 1200L)
         }
 
-    private enum class ModoActual { NINGUNO, LAPIZ_TRAZO, LAPIZ_INTERCEPTADO, PAN_DEDO, PELLIZCO_DEDOS, DEDO_OBJETO }
+    private enum class ModoActual {
+        NINGUNO,
+        LAPIZ_TRAZO,
+        LAPIZ_INTERCEPTADO,
+        PAN_DEDO,
+        PELLIZCO_DEDOS,
+        DEDO_OBJETO,
+        DEDO_SELECCION,
+        DEDO_INSTRUMENTO,
+        DOS_DEDOS_INSTRUMENTO,
+    }
     private var modo = ModoActual.NINGUNO
 
     private var punteroLapizId = MotionEvent.INVALID_POINTER_ID
@@ -124,6 +142,14 @@ class GestorEntradaStylus(
     private var focoPellizcoInicialX = 0f
     private var focoPellizcoInicialY = 0f
     private var pellizcoSuperoSlop = false
+
+    private var instDedoA = MotionEvent.INVALID_POINTER_ID
+    private var instDedoB = MotionEvent.INVALID_POINTER_ID
+    private var instMtDistInicial = 0f
+    private var instMtFocoInicialX = 0f
+    private var instMtFocoInicialY = 0f
+    private var instMtAnguloInicialRad = 0.0
+    private var instMtSuperoSlop = false
 
     private var velocityTracker: VelocityTracker? = null
     private var haloVisibleActualmente = false
@@ -270,9 +296,22 @@ class GestorEntradaStylus(
                 lapizEsBorradorHardware = esBorradorHw
                 lapizEsDedoTouchDrawing = esDedoTouch
 
-                // Permitir que herramientas futuras (borrador, lazo, reglas) intercepten
+                // Permitir que herramientas futuras (borrador, lazo, formas, reglas) intercepten
                 if (callbacks.interceptarEntradaLapiz(event, actionIdx, esBorradorHw)) {
                     modo = ModoActual.LAPIZ_INTERCEPTADO
+                    // Permitir invocar la barra flotante con «Punta quieta» en modos interceptados
+                    // (p. ej. NINGUNA / TEXTO / BORRADOR), excepto si estamos arrastrando una selección,
+                    // imagen o instrumento (`F5.A3`).
+                    if (!callbacks.estaEnArrastreActivo()) {
+                        val x = event.getX(actionIdx)
+                        val y = event.getY(actionIdx)
+                        maquinaPuntaQuieta.iniciar(x, y, SystemClock.uptimeMillis())
+                        if (necesitaTickActivo()) {
+                            programarSiguienteTick()
+                        }
+                    } else {
+                        maquinaPuntaQuieta.reset()
+                    }
                     return true
                 }
 
@@ -320,7 +359,16 @@ class GestorEntradaStylus(
 
     private fun actualizarMovimientoLapiz(event: MotionEvent, pointerIdx: Int) {
         if (modo == ModoActual.LAPIZ_INTERCEPTADO) {
+            if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
+            val ahora = SystemClock.uptimeMillis()
+            val x = event.getX(pointerIdx)
+            val y = event.getY(pointerIdx)
+            procesarEventoPuntaQuieta(maquinaPuntaQuieta.mover(x, y, ahora))
+            if (maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR) return
             callbacks.interceptarEntradaLapiz(event, pointerIdx, lapizEsBorradorHardware)
+            if (necesitaTickActivo() && !tickProgramado) {
+                programarSiguienteTick()
+            }
             return
         }
         if (modo != ModoActual.LAPIZ_TRAZO) return
@@ -369,7 +417,14 @@ class GestorEntradaStylus(
         ocultarHaloSiVisible()
 
         if (eraInterceptado) {
-            callbacks.interceptarEntradaLapiz(event, pointerIdx, eraBorradorHw)
+            val eraInvocacionBarra = maquinaPuntaQuieta.estado == EstadoPuntaQuieta.SUMMON_TOOLBAR
+            maquinaPuntaQuieta.finalizar()
+            if (eraInvocacionBarra) {
+                // F5.A8: blindar limpieza del círculo del borrador al soltar tras «Punta quieta»
+                vistaLienzo.cancelarBorrado()
+            } else {
+                callbacks.interceptarEntradaLapiz(event, pointerIdx, eraBorradorHw)
+            }
         } else if (modo == ModoActual.LAPIZ_TRAZO) {
             val accion = maquinaPuntaQuieta.finalizar()
             when (accion) {
@@ -406,6 +461,8 @@ class GestorEntradaStylus(
         if (modo == ModoActual.LAPIZ_TRAZO) {
             vistaLienzo.cancelarTrazoHumedo()
         }
+        // F5.A8: garantizar que nunca quede el círculo blanco del borrador atascado al cancelar el lápiz
+        vistaLienzo.cancelarBorrado()
         maquinaPuntaQuieta.cancelar()
         punteroLapizId = MotionEvent.INVALID_POINTER_ID
         lapizEsBorradorHardware = false
@@ -438,7 +495,35 @@ class GestorEntradaStylus(
                 val y = event.getY(actionIdx)
                 callbacks.alTocarPapelConDedo()
 
-                // Si hay una imagen seleccionada y el dedo toca su cuerpo o sus esquinas, mover/redimensionar directo
+                // 1. Instrumento geométrico activo (`F4.1`): 1 dedo sobre manijas/cuerpo manipula directo
+                if (vistaLienzo.tieneInstrumentoActivo() && vistaLienzo.iniciarInteraccionInstrumento(x, y)) {
+                    if (vistaLienzo.motorInstrumentos.estaManipulando) {
+                        modo = ModoActual.DEDO_INSTRUMENTO
+                        punteroPanId = actionPointerId
+                        panOrigenX = x
+                        panOrigenY = y
+                        panSuperoSlop = false
+                        detectorTap.onDedoAbajo(actionPointerId, x, y, totalDedos = 1, tiempoMs = event.eventTime)
+                    } else {
+                        // Se tocó el botón × integrado del instrumento: ya quedó cerrado
+                        modo = ModoActual.NINGUNO
+                        detectorTap.reset()
+                    }
+                    return true
+                }
+
+                // 2. Si hay una selección avanzada activa y el dedo toca sus manijas/cuerpo, manipular directo (`F4.3`)
+                if (vistaLienzo.tieneSeleccionActiva()) {
+                    val zonaSel = vistaLienzo.hitTestSeleccionActiva(x, y)
+                    if (zonaSel != ZonaManijaSeleccion.NINGUNA && vistaLienzo.iniciarArrastreSeleccion(x, y, zonaSel)) {
+                        modo = ModoActual.DEDO_SELECCION
+                        punteroPanId = actionPointerId
+                        detectorTap.reset()
+                        return true
+                    }
+                }
+
+                // 3. Si hay una imagen seleccionada y el dedo toca su cuerpo o sus esquinas, mover/redimensionar directo
                 if (vistaLienzo.tieneImagenSeleccionada() && vistaLienzo.iniciarInteraccionImagen(x, y)) {
                     modo = ModoActual.DEDO_OBJETO
                     punteroPanId = actionPointerId
@@ -478,7 +563,27 @@ class GestorEntradaStylus(
                 }
 
                 if (dedosValidos.size >= 2) {
-                    iniciarPellizcoConDosDedos(event, dedosValidos[0], dedosValidos[1])
+                    if (modo == ModoActual.DOS_DEDOS_INSTRUMENTO) {
+                        return true
+                    }
+                    val idxA = dedosValidos[0]
+                    val idxB = dedosValidos[1]
+                    val xA = event.getX(idxA)
+                    val yA = event.getY(idxA)
+                    val xB = event.getX(idxB)
+                    val yB = event.getY(idxB)
+                    val sobreInstrumento = vistaLienzo.tieneInstrumentoActivo() && (
+                        modo == ModoActual.DEDO_INSTRUMENTO ||
+                            vistaLienzo.dosDedosSobreInstrumento(xA, yA, xB, yB)
+                        )
+                    if (sobreInstrumento) {
+                        if (modo == ModoActual.DEDO_INSTRUMENTO) {
+                            vistaLienzo.finalizarInteraccionInstrumento()
+                        }
+                        iniciarMultitouchInstrumentoConDosDedos(event, idxA, idxB)
+                    } else {
+                        iniciarPellizcoConDosDedos(event, idxA, idxB)
+                    }
                 }
                 return true
             }
@@ -539,6 +644,59 @@ class GestorEntradaStylus(
                         return true
                     }
 
+                    ModoActual.DEDO_INSTRUMENTO -> {
+                        val idx = event.findPointerIndex(punteroPanId)
+                        if (idx >= 0) {
+                            val x = event.getX(idx)
+                            val y = event.getY(idx)
+                            if (!panSuperoSlop && hypot(x - panOrigenX, y - panOrigenY) >= slopPanPx) {
+                                panSuperoSlop = true
+                                detectorTap.invalidar()
+                            }
+                            vistaLienzo.moverInteraccionInstrumento(x, y)
+                        }
+                        return true
+                    }
+
+                    ModoActual.DOS_DEDOS_INSTRUMENTO -> {
+                        val idxA = event.findPointerIndex(instDedoA)
+                        val idxB = event.findPointerIndex(instDedoB)
+                        if (idxA >= 0 && idxB >= 0) {
+                            val xA = event.getX(idxA)
+                            val yA = event.getY(idxA)
+                            val xB = event.getX(idxB)
+                            val yB = event.getY(idxB)
+                            val dist = hypot(xB - xA, yB - yA)
+                            val focoX = (xA + xB) * 0.5f
+                            val focoY = (yA + yB) * 0.5f
+                            val angRad = atan2((yB - yA).toDouble(), (xB - xA).toDouble())
+
+                            if (!instMtSuperoSlop) {
+                                var dAngDeg = Math.toDegrees(angRad - instMtAnguloInicialRad).toFloat() % 360f
+                                if (dAngDeg > 180f) dAngDeg -= 360f
+                                if (dAngDeg < -180f) dAngDeg += 360f
+                                val deltaDist = abs(dist - instMtDistInicial)
+                                val deltaFoco = hypot(focoX - instMtFocoInicialX, focoY - instMtFocoInicialY)
+                                if (deltaDist >= slopPellizcoPx || deltaFoco >= slopPellizcoPx || abs(dAngDeg) >= 2.5f) {
+                                    instMtSuperoSlop = true
+                                    detectorTap.invalidar()
+                                } else {
+                                    return true
+                                }
+                            }
+                            vistaLienzo.moverMultitouchInstrumento(xA, yA, xB, yB)
+                        }
+                        return true
+                    }
+
+                    ModoActual.DEDO_SELECCION -> {
+                        val idx = event.findPointerIndex(punteroPanId)
+                        if (idx >= 0) {
+                            vistaLienzo.moverArrastreSeleccion(event.getX(idx), event.getY(idx))
+                        }
+                        return true
+                    }
+
                     ModoActual.DEDO_OBJETO -> {
                         val idx = event.findPointerIndex(punteroPanId)
                         if (idx >= 0) {
@@ -579,6 +737,16 @@ class GestorEntradaStylus(
                     finalizarLapiz(event, actionIdx)
                     return true
                 }
+                if (modo == ModoActual.DOS_DEDOS_INSTRUMENTO && (actionPointerId == instDedoA || actionPointerId == instDedoB)) {
+                    vistaLienzo.finalizarMultitouchInstrumento()
+                    limpiarEstadoDedos()
+                    return true
+                }
+                if (modo == ModoActual.DEDO_INSTRUMENTO && actionPointerId == punteroPanId) {
+                    vistaLienzo.finalizarInteraccionInstrumento()
+                    limpiarEstadoDedos()
+                    return true
+                }
                 if (modo == ModoActual.PELLIZCO_DEDOS && (actionPointerId == dedoPellizcoA || actionPointerId == dedoPellizcoB)) {
                     val restantes = dedosValidos.filter { event.getPointerId(it) != actionPointerId }
                     if (restantes.size >= 2) {
@@ -604,7 +772,16 @@ class GestorEntradaStylus(
                     return true
                 }
 
-                if (modo == ModoActual.DEDO_OBJETO) {
+                if (modo == ModoActual.DEDO_INSTRUMENTO) {
+                    vistaLienzo.finalizarInteraccionInstrumento()
+                } else if (modo == ModoActual.DOS_DEDOS_INSTRUMENTO) {
+                    vistaLienzo.finalizarMultitouchInstrumento()
+                } else if (modo == ModoActual.DEDO_SELECCION) {
+                    vistaLienzo.finalizarArrastreSeleccion()
+                    limpiarEstadoDedos()
+                    detectorTap.reset()
+                    return true
+                } else if (modo == ModoActual.DEDO_OBJETO) {
                     vistaLienzo.finalizarInteraccionImagen()
                     limpiarEstadoDedos()
                     detectorTap.reset()
@@ -638,6 +815,8 @@ class GestorEntradaStylus(
                             vistaLienzo.aplicarFling(vx, vy)
                         }
                     }
+                } else if (modo == ModoActual.PAN_DEDO && !panSuperoSlop) {
+                    callbacks.alTocarConUnDedo(event.getX(actionIdx), event.getY(actionIdx))
                 }
                 limpiarEstadoDedos()
                 return true
@@ -646,6 +825,12 @@ class GestorEntradaStylus(
             MotionEvent.ACTION_CANCEL -> {
                 if (modo == ModoActual.DEDO_OBJETO) {
                     vistaLienzo.cancelarInteraccionImagen()
+                } else if (modo == ModoActual.DEDO_SELECCION) {
+                    vistaLienzo.finalizarArrastreSeleccion()
+                } else if (modo == ModoActual.DEDO_INSTRUMENTO) {
+                    vistaLienzo.finalizarInteraccionInstrumento()
+                } else if (modo == ModoActual.DOS_DEDOS_INSTRUMENTO) {
+                    vistaLienzo.finalizarMultitouchInstrumento()
                 }
                 if (lapizEsDedoTouchDrawing) {
                     cancelarLapiz()
@@ -703,15 +888,49 @@ class GestorEntradaStylus(
         pellizcoSuperoSlop = false
     }
 
+    private fun iniciarMultitouchInstrumentoConDosDedos(event: MotionEvent, idxA: Int, idxB: Int) {
+        modo = ModoActual.DOS_DEDOS_INSTRUMENTO
+        punteroPanId = MotionEvent.INVALID_POINTER_ID
+        velocityTracker?.recycle()
+        velocityTracker = null
+
+        instDedoA = event.getPointerId(idxA)
+        instDedoB = event.getPointerId(idxB)
+        val xA = event.getX(idxA)
+        val yA = event.getY(idxA)
+        val xB = event.getX(idxB)
+        val yB = event.getY(idxB)
+        instMtDistInicial = hypot(xB - xA, yB - yA)
+        instMtFocoInicialX = (xA + xB) * 0.5f
+        instMtFocoInicialY = (yA + yB) * 0.5f
+        instMtAnguloInicialRad = atan2((yB - yA).toDouble(), (xB - xA).toDouble())
+        instMtSuperoSlop = false
+        vistaLienzo.iniciarMultitouchInstrumento(xA, yA, xB, yB)
+    }
+
     private fun limpiarEstadoDedos() {
-        if (modo == ModoActual.PAN_DEDO || modo == ModoActual.PELLIZCO_DEDOS) {
+        if (modo == ModoActual.DEDO_INSTRUMENTO) {
+            vistaLienzo.finalizarInteraccionInstrumento()
+        } else if (modo == ModoActual.DOS_DEDOS_INSTRUMENTO) {
+            vistaLienzo.finalizarMultitouchInstrumento()
+        }
+        if (
+            modo == ModoActual.PAN_DEDO ||
+            modo == ModoActual.PELLIZCO_DEDOS ||
+            modo == ModoActual.DEDO_SELECCION ||
+            modo == ModoActual.DEDO_INSTRUMENTO ||
+            modo == ModoActual.DOS_DEDOS_INSTRUMENTO
+        ) {
             modo = ModoActual.NINGUNO
         }
         punteroPanId = MotionEvent.INVALID_POINTER_ID
         dedoPellizcoA = MotionEvent.INVALID_POINTER_ID
         dedoPellizcoB = MotionEvent.INVALID_POINTER_ID
+        instDedoA = MotionEvent.INVALID_POINTER_ID
+        instDedoB = MotionEvent.INVALID_POINTER_ID
         panSuperoSlop = false
         pellizcoSuperoSlop = false
+        instMtSuperoSlop = false
         velocityTracker?.recycle()
         velocityTracker = null
     }
@@ -745,11 +964,15 @@ class GestorEntradaStylus(
                 vistaLienzo.cancelarTrazoHumedo()
                 vistaLienzo.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 callbacks.alInvocarBarraFlotante(evento.xPx, evento.yPx)
+                // F5.A8: garantizar que ningún cursor de borrador sobreviva tras invocar la barra
+                vistaLienzo.cancelarBorrado()
             }
 
             is EventoPuntaQuieta.MantenerParaForma -> {
-                vistaLienzo.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                callbacks.alMantenerParaReconocerForma(evento.xPx, evento.yPx)
+                if (vistaLienzo.motorInstrumentos.modoTrazoGuiado == ModoImanTrazo.NINGUNO) {
+                    vistaLienzo.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    callbacks.alMantenerParaReconocerForma(evento.xPx, evento.yPx)
+                }
             }
         }
     }

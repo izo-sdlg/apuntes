@@ -11,8 +11,8 @@ android {
         applicationId = "com.conexion.apuntes"
         minSdk = 24
         targetSdk = 36
-        versionCode = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 2
-        versionName = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.2"
+        versionCode = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 4
+        versionName = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.1.1"
     }
 
     buildTypes {
@@ -35,6 +35,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all { testTask ->
+            if (testTask.name.contains("Debug", ignoreCase = true)) {
+                testTask.dependsOn("mergeDebugAssets")
+                testTask.classpath += files(layout.buildDirectory.dir("intermediates/assets/debug/mergeDebugAssets"))
+            }
+        }
     }
 }
 

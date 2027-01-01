@@ -180,4 +180,86 @@ class EditorUiTest {
             BibliotecaViewModel.ordenarCuadernos(base, OrdenBiblioteca.PAGINAS).map { it.id },
         )
     }
+
+    @Test
+    fun f5A1SegundoToqueReglasQuitaInstrumentoYF5A2EstabilizadorSiempreOff() {
+        // 1.er toque con regla activa -> abre popover conservando regla
+        assertEquals(
+            InstrumentoActivo.REGLA to PopoverEditor.RULES,
+            EditorViewModel.resolverSiguienteEstadoReglas(InstrumentoActivo.REGLA, PopoverEditor.NINGUNO),
+        )
+        // 2.º toque con regla activa y popover abierto -> quita regla y cierra popover
+        assertEquals(
+            InstrumentoActivo.NINGUNO to PopoverEditor.NINGUNO,
+            EditorViewModel.resolverSiguienteEstadoReglas(InstrumentoActivo.REGLA, PopoverEditor.RULES),
+        )
+        assertEquals(
+            InstrumentoActivo.NINGUNO to PopoverEditor.NINGUNO,
+            EditorViewModel.resolverSiguienteEstadoReglas(InstrumentoActivo.COMPAS, PopoverEditor.RULES),
+        )
+        // Sin instrumento activo -> alterna popover normalmente
+        assertEquals(
+            InstrumentoActivo.NINGUNO to PopoverEditor.RULES,
+            EditorViewModel.resolverSiguienteEstadoReglas(InstrumentoActivo.NINGUNO, PopoverEditor.NINGUNO),
+        )
+        assertEquals(
+            InstrumentoActivo.NINGUNO to PopoverEditor.NINGUNO,
+            EditorViewModel.resolverSiguienteEstadoReglas(InstrumentoActivo.NINGUNO, PopoverEditor.RULES),
+        )
+
+        // F5.A2: estabilizador siempre OFF en ConfiguracionTrazoActivo
+        val stPen = EstadoEditorUi(
+            herramientaActiva = HerramientaEditor.PEN,
+            nivelEstabilizador = com.conexion.apuntes.motor.NivelEstabilizador.FIRME,
+        )
+        assertEquals(
+            com.conexion.apuntes.motor.NivelEstabilizador.OFF,
+            stPen.aConfiguracionTrazo(PapelCalidoLight).nivelEstabilizador,
+        )
+    }
+
+    @Test
+    fun f5A3HitTestSeleccionEnDensidadHonorPad9FacilitaMoverCuerpoSinRotarPorAccidente() {
+        val densidadHonorPad9 = 1.8f
+        val escalaPxPorPt = 2.0f
+
+        // Caja normal de trazos (120 x 80 pt)
+        val cajaNormal = com.conexion.apuntes.documento.RectanguloPt(100f, 100f, 220f, 180f)
+        // Centro -> CUERPO
+        assertEquals(
+            ZonaManijaSeleccion.CUERPO,
+            EditorViewModel.calcularZonaSeleccion(cajaNormal, 160f, 140f, escalaPxPorPt, densidadHonorPad9),
+        )
+        // Tercio superior interior (antes robado por ROTAR al no multiplicar por densidad) -> CUERPO
+        assertEquals(
+            ZonaManijaSeleccion.CUERPO,
+            EditorViewModel.calcularZonaSeleccion(cajaNormal, 160f, 108f, escalaPxPorPt, densidadHonorPad9),
+        )
+        // Manija real de rotación a 26 dp arriba del borde superior -> ROTAR
+        val yRotarPt = cajaNormal.top - (26f * densidadHonorPad9) / escalaPxPorPt
+        assertEquals(
+            ZonaManijaSeleccion.ROTAR,
+            EditorViewModel.calcularZonaSeleccion(cajaNormal, 160f, yRotarPt, escalaPxPorPt, densidadHonorPad9),
+        )
+        // Esquina inferior derecha exacta -> ESQUINA_SE
+        assertEquals(
+            ZonaManijaSeleccion.ESQUINA_SE,
+            EditorViewModel.calcularZonaSeleccion(cajaNormal, cajaNormal.right, cajaNormal.bottom, escalaPxPorPt, densidadHonorPad9),
+        )
+
+        // Cuadro de texto compacto (100 x 20 pt): el centro y el tercio medio deben ser CUERPO para moverlo fácil
+        val cajaTexto = com.conexion.apuntes.documento.RectanguloPt(100f, 200f, 200f, 220f)
+        assertEquals(
+            ZonaManijaSeleccion.CUERPO,
+            EditorViewModel.calcularZonaSeleccion(cajaTexto, 150f, 210f, escalaPxPorPt, densidadHonorPad9),
+        )
+        assertEquals(
+            ZonaManijaSeleccion.CUERPO,
+            EditorViewModel.calcularZonaSeleccion(cajaTexto, 130f, 210f, escalaPxPorPt, densidadHonorPad9),
+        )
+        assertEquals(
+            ZonaManijaSeleccion.ESQUINA_SE,
+            EditorViewModel.calcularZonaSeleccion(cajaTexto, cajaTexto.right + 1f, cajaTexto.bottom + 1f, escalaPxPorPt, densidadHonorPad9),
+        )
+    }
 }

@@ -33,6 +33,17 @@ data class ManifiestoEliminadosDrive(
 )
 
 /**
+ * Registro de propietario activo de `ArchivadorBandejas` en `Apuntes/.archivador_propietario.json`
+ * (`F5.A6`) para evitar que dos PCs/Laptops archiven la misma carpeta de Google Drive a la vez
+ * (previniendo carpetas duplicadas `Calc (1)` y conflictos en bucle).
+ */
+data class PropietarioArchivadorDrive(
+    val equipo: String = "",
+    val activo: Boolean = false,
+    val actualizadoUtc: Long = 0L,
+)
+
+/**
  * Codec JSON puro JVM + reglas compartidas de sincronización de materias (`materias.json`),
  * deduplicación de alias (`Arqui` ↔ `Arquitectura de Computadores`) y propagación segura
  * de eliminaciones (`eliminados.json`) entre Windows y Android.
@@ -41,10 +52,71 @@ object ManifiestoSincronizacionDrive {
 
     const val ARCHIVO_MATERIAS = "materias.json"
     const val ARCHIVO_ELIMINADOS = "eliminados.json"
+    const val ARCHIVO_ARCHIVADOR_PROPIETARIO = ".archivador_propietario.json"
+    const val TTL_LEASE_ARCHIVADOR_MS: Long = 5L * 60L * 1000L
     const val RETENCION_BAJAS_MS: Long = 90L * 24L * 60L * 60L * 1000L
     const val TOLERANCIA_RELOJ_BAJA_MS: Long = 5_000L
 
     private val REGEX_PREFIJO_FECHA = Regex("^\\d{4}-\\d{2}-\\d{2}[_\\-\\s]+")
+    private val REGEX_SUFIJO_COLISION_DRIVE = Regex("\\s+\\(\\d+\\)$")
+
+    /** Detecta si un nombre de carpeta termina en sufijo de colisión de Google Drive (ej. `Calc (1)`). */
+    fun esNombreColisionDrive(texto: String): Boolean =
+        REGEX_SUFIJO_COLISION_DRIVE.containsMatchIn(texto.trim())
+
+    /** Quita un sufijo de colisión de Google Drive (`Calc (1)` → `Calc`) preservando el resto. */
+    fun quitarSufijoColisionDrive(texto: String): String =
+        REGEX_SUFIJO_COLISION_DRIVE.replace(texto.trim(), "").trim()
+
+    /**
+     * Evalúa si el archivo de propietario en Drive indica que **otro equipo distinto** está
+     * archivando activamente dentro de la ventana [ttlMs].
+     */
+    fun estaArchivadorOcupadoPorOtro(
+        propietario: PropietarioArchivadorDrive?,
+        miEquipo: String,
+        ahoraMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = TTL_LEASE_ARCHIVADOR_MS,
+    ): Boolean {
+        if (propietario == null || !propietario.activo) return false
+        val otro = propietario.equipo.trim()
+        val mio = miEquipo.trim()
+        if (otro.isEmpty()) return false
+        if (mio.isNotEmpty() && otro.equals(mio, ignoreCase = true)) return false
+        if (propietario.actualizadoUtc <= 0L) return false
+        val edadMs = ahoraMs - propietario.actualizadoUtc
+        // Tolerar hasta 2 min de desfase de reloj hacia adelante
+        return edadMs <= ttlMs && edadMs >= -120_000L
+    }
+
+    /**
+     * Indica si otro equipo ya figura registrado como propietario de Drive (aunque esté apagado),
+     * usado al inicializar un equipo nuevo sin `conexion.toml` para que arranque como Lector/Editor.
+     */
+    fun perteneceArchivadorAOtroEquipo(
+        propietario: PropietarioArchivadorDrive?,
+        miEquipo: String,
+    ): Boolean {
+        if (propietario == null) return false
+        val otro = propietario.equipo.trim()
+        val mio = miEquipo.trim()
+        return otro.isNotEmpty() && (mio.isEmpty() || !otro.equals(mio, ignoreCase = true))
+    }
+
+    /** Nombre canónico legible para un alias de fábrica conocido (ej. `calc` → `Cálculo II`). */
+    fun nombreFabricaParaAlias(texto: String): String? {
+        val k = GestorMateriasPuro.normalizarClave(quitarSufijoColisionDrive(texto))
+        if (k.isEmpty()) return null
+        return when (claveCanonicaMateria(k)) {
+            "arquitectura de computadores" -> "Arquitectura de Computadores"
+            "calculo ii" -> "Cálculo II"
+            "estadistica y probabilidad" -> "Estadística y Probabilidad"
+            "estructuras discretas" -> "Estructuras Discretas"
+            "modelamiento e integracion de sistemas" -> "Modelamiento e Integración de Sistemas"
+            "sistemas organizacionales" -> "Sistemas Organizacionales"
+            else -> null
+        }
+    }
 
     /**
      * Pares de alias conocidos heredados de fábrica / `conexion.toml` para unificar carpetas
@@ -63,9 +135,9 @@ object ManifiestoSincronizacionDrive {
         "sistemas organizacionales" to "organizacionales",
     )
 
-    /** Devuelve la clave canónica de una materia unificando alias conocidos (ej. `arqui` → `arquitectura de computadores`). */
+    /** Devuelve la clave canónica de una materia unificando alias conocidos y colisiones Drive (`Calc (1)` → `calculo ii`). */
     fun claveCanonicaMateria(texto: String): String {
-        val k = GestorMateriasPuro.normalizarClave(texto)
+        val k = GestorMateriasPuro.normalizarClave(quitarSufijoColisionDrive(texto))
         if (k.isEmpty()) return ""
         for ((canon, alias) in ALIAS_FABRICA) {
             if (k == canon || k == alias) return canon
@@ -357,6 +429,29 @@ object ManifiestoSincronizacionDrive {
             }
         }
         return ManifiestoEliminadosDrive(actualizadoUtc = actualizado, bajas = bajas)
+    }
+
+    fun codificarPropietarioArchivadorJson(p: PropietarioArchivadorDrive): String {
+        val sb = StringBuilder(160)
+        sb.append("{\n")
+        sb.append("  \"version\": 1,\n")
+        sb.append("  \"equipo\": ").append(jsonString(p.equipo.trim())).append(",\n")
+        sb.append("  \"activo\": ").append(p.activo).append(",\n")
+        sb.append("  \"actualizadoUtc\": ").append(p.actualizadoUtc).append("\n")
+        sb.append("}\n")
+        return sb.toString()
+    }
+
+    fun decodificarPropietarioArchivadorJson(json: String): PropietarioArchivadorDrive? {
+        val root = parsearObjetoJson(json) ?: return null
+        val equipo = (root["equipo"] as? String)?.trim().orEmpty()
+        val activo = (root["activo"] as? Boolean) ?: false
+        val actualizado = (root["actualizadoUtc"] as? Number)?.toLong() ?: 0L
+        return PropietarioArchivadorDrive(
+            equipo = equipo,
+            activo = activo,
+            actualizadoUtc = actualizado,
+        )
     }
 
     private fun jsonString(s: String): String {

@@ -97,4 +97,74 @@ class ManifiestoSincronizacionDriveTest {
         )
         assertNull("Un apunte creado después de la baja NO debe borrarse", notaPosterior)
     }
+
+    @Test
+    fun f5A6ColisionesDriveCalcUnoNoCreanMateriaFantasmaYSeOcultanConSuBase() {
+        assertTrue(ManifiestoSincronizacionDrive.esNombreColisionDrive("Calc (1)"))
+        assertTrue(ManifiestoSincronizacionDrive.esNombreColisionDrive("Cálculo II (2)"))
+        assertTrue(!ManifiestoSincronizacionDrive.esNombreColisionDrive("Cálculo II"))
+        assertEquals("Calc", ManifiestoSincronizacionDrive.quitarSufijoColisionDrive("Calc (1)"))
+        assertEquals(
+            ManifiestoSincronizacionDrive.claveCanonicaMateria("Cálculo II"),
+            ManifiestoSincronizacionDrive.claveCanonicaMateria("Calc (1)"),
+        )
+
+        val baseConColision = listOf(
+            "Calc (1)" to "Calc (1)",
+            "Física II" to "fis2",
+        )
+        val visiblesSinOcultas = GestorMateriasPuro.combinar(
+            base = baseConColision,
+            locales = emptyList(),
+            ocultas = emptySet(),
+        )
+        assertEquals("Una carpeta de colisión Drive 'Calc (1)' jamás debe mostrarse como materia", 1, visiblesSinOcultas.size)
+        assertEquals("Física II", visiblesSinOcultas[0].nombre)
+
+        val visiblesConCalcOculta = GestorMateriasPuro.combinar(
+            base = listOf("Calc" to "Calc", "Calc (1)" to "Calc (1)", "Física II" to "fis2"),
+            locales = emptyList(),
+            ocultas = setOf("calc"),
+        )
+        assertEquals(1, visiblesConCalcOculta.size)
+        assertEquals("Física II", visiblesConCalcOculta[0].nombre)
+    }
+
+    @Test
+    fun f5A6PropietarioArchivadorJsonYReglaLeaseAntiDobleArchivador() {
+        val ahora = 1_767_200_500_000L
+        val prop = PropietarioArchivadorDrive(
+            equipo = "PC-ESCRITORIO",
+            activo = true,
+            actualizadoUtc = ahora,
+        )
+        val json = ManifiestoSincronizacionDrive.codificarPropietarioArchivadorJson(prop)
+        val dec = ManifiestoSincronizacionDrive.decodificarPropietarioArchivadorJson(json)
+        assertNotNull(dec)
+        assertEquals(prop, dec)
+
+        // Mismo equipo -> no está ocupado por otro
+        assertTrue(
+            !ManifiestoSincronizacionDrive.estaArchivadorOcupadoPorOtro(dec, "pc-escritorio", ahora + 10_000L),
+        )
+        // Otro equipo con lease vigente -> ocupado
+        assertTrue(
+            ManifiestoSincronizacionDrive.estaArchivadorOcupadoPorOtro(dec, "LAPTOP-IDEAPAD", ahora + 60_000L),
+        )
+        // Otro equipo cuando expiró TTL -> libre para retomar
+        assertTrue(
+            !ManifiestoSincronizacionDrive.estaArchivadorOcupadoPorOtro(
+                dec,
+                "LAPTOP-IDEAPAD",
+                ahora + ManifiestoSincronizacionDrive.TTL_LEASE_ARCHIVADOR_MS + 1_000L,
+            ),
+        )
+        // Otro equipo cuando el dueño anterior cerró limpiamente (activo=false) -> libre
+        val inactivo = prop.copy(activo = false)
+        assertTrue(
+            !ManifiestoSincronizacionDrive.estaArchivadorOcupadoPorOtro(inactivo, "LAPTOP-IDEAPAD", ahora + 5_000L),
+        )
+        assertTrue(ManifiestoSincronizacionDrive.perteneceArchivadorAOtroEquipo(prop, "LAPTOP-IDEAPAD"))
+        assertTrue(!ManifiestoSincronizacionDrive.perteneceArchivadorAOtroEquipo(prop, "PC-ESCRITORIO"))
+    }
 }

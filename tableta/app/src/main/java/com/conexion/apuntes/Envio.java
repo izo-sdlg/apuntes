@@ -56,6 +56,7 @@ public final class Envio {
     public static final String ROL_XOPP = "xopp";
     public static final String ROL_PDF = "pdf";
     public static final String ROL_BGPDF = "bgpdf";
+    public static final String ROL_AUDIO = "audio";
 
     /** Protege mutaciones de archivos en `files/cola/` frente a accesos concurrentes. */
     private static final Object LOCK_COLA = new Object();
@@ -486,6 +487,64 @@ public final class Envio {
         return encolados;
     }
 
+    private static String claveAudioSubido(String docId, String nombreAudio, long bytes) {
+        return "audio_subido_" + docId + "_" + nombreAudio + "_" + bytes;
+    }
+
+    /**
+     * Encola los archivos de audio (`.m4a`, etc.) referenciados por el cuaderno [docId] que aún
+     * no han sido entregados a los destinos configurados (`F5.A10`). Se envían después del `.xopp`
+     * preservando exactamente su nombre de archivo original (`fn` de Xournal++ 1.3.8).
+     */
+    public static int encolarAudiosCuaderno(
+            Context c,
+            String docId,
+            String nombreBase,
+            String materiaCorta,
+            String modificadoIso,
+            List<File> archivosAudio
+    ) throws IOException {
+        if (archivosAudio == null || archivosAudio.isEmpty()) return 0;
+        List<String> destinos = destinos(c);
+        if (destinos.isEmpty() || docId == null || docId.trim().isEmpty()) return 0;
+
+        String baseLimpia = limpiarNombreBase(nombreBase);
+        String fechaIso = (modificadoIso == null || modificadoIso.trim().isEmpty())
+                ? ahoraIsoUtc()
+                : modificadoIso.trim();
+        String materia = materiaCorta == null ? "" : materiaCorta.trim();
+        SharedPreferences p = prefs(c);
+
+        int encolados = 0;
+        long sello = System.currentTimeMillis();
+        for (File audio : archivosAudio) {
+            if (audio == null || !audio.isFile() || audio.length() <= 0L) continue;
+            String nombreAudio = audio.getName().trim();
+            if (nombreAudio.isEmpty()) continue;
+            if (p.getBoolean(claveAudioSubido(docId, nombreAudio, audio.length()), false)) {
+                continue;
+            }
+            String rolAudio = ROL_AUDIO + ":" + nombreAudio;
+            String sufijoId = nombreAudio.replaceAll("[^a-zA-Z0-9._-]", "_");
+            encolarArtefactoCuaderno(
+                    c,
+                    docId,
+                    rolAudio,
+                    baseLimpia,
+                    nombreAudio,
+                    materia,
+                    fechaIso,
+                    audio,
+                    destinos,
+                    sello + "-4-" + docId + "-audio-" + sufijoId);
+            encolados++;
+        }
+        if (encolados > 0) {
+            notificarObservadoresCola();
+        }
+        return encolados;
+    }
+
     private static void encolarArtefactoCuaderno(
             Context c,
             String docId,
@@ -703,9 +762,15 @@ public final class Envio {
 
                     synchronized (LOCK_COLA) {
                         if (siguen.length() == 0 || soloFaltanPcsTrasDrive) {
+                            long tamanoEntregado = archivo.length();
                             archivo.delete();
                             ficha.delete();
                             r.completados++;
+                            if (!docId.isEmpty() && rol.startsWith(ROL_AUDIO + ":") && tamanoEntregado > 0L) {
+                                prefs(c).edit()
+                                        .putBoolean(claveAudioSubido(docId, nombre, tamanoEntregado), true)
+                                        .apply();
+                            }
                             if (soloFaltanPcsTrasDrive) {
                                 // Si Drive completó la entrega, no reportar PCs fuera de red como fallo bloqueante.
                                 r.falta.remove(nombreDestino(PC1));

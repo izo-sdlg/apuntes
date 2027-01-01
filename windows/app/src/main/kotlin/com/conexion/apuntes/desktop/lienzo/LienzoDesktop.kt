@@ -711,6 +711,112 @@ fun LienzoDesktop(
                 skia.drawRRect(pageRRect, pBorde)
             }
 
+            // Fichas/píldoras de audio sincronizado clicables en 1 clic sobre la hoja (`F5.A10`)
+            if (overlays.marcadoresAudio.isNotEmpty()) {
+                val marcadoresPag = overlays.marcadoresAudio.filter { it.paginaIndice == marco.paginaIndice }
+                if (marcadoresPag.isNotEmpty()) {
+                    val accentArgb = if (modoNoche) 0xFF5AA9FF.toInt() else 0xFF007AFF.toInt()
+                    val fondoPillArgb = if (modoNoche) 0xEB222429.toInt() else 0xF5FCFBF8.toInt()
+                    val fondoActivoArgb = if (modoNoche) 0x385AA9FF else 0x1F007AFF
+                    val fondoBadgeIdleArgb = if (modoNoche) 0x335AA9FF else 0x22007AFF
+                    val sombraPillArgb = if (modoNoche) 0x52000000 else 0x1E1D1F24
+                    val textoInkArgb = if (modoNoche) 0xFFEAE8E3.toInt() else 0xFF1D1F24.toInt()
+                    val textoMutedArgb = if (modoNoche) 0xFF9A9CA3.toInt() else 0xFF6B6F76.toInt()
+                    val altoPill = 42.dp.toPx()
+                    val radioPill = altoPill * 0.5f
+                    val radioBadge = 13.5.dp.toPx()
+                    val tfAudio = FontMgr.default.matchFamilyStyle("Segoe UI", FontStyle.BOLD)
+                        ?: FontMgr.default.matchFamilyStyle(null, FontStyle.BOLD)
+
+                    Font(tfAudio, 14.dp.toPx()).use { fnt ->
+                        Paint().use { pFill ->
+                            pFill.isAntiAlias = true
+                            pFill.mode = PaintMode.FILL
+                            Paint().use { pStroke ->
+                                pStroke.isAntiAlias = true
+                                pStroke.mode = PaintMode.STROKE
+                                pStroke.strokeWidth = 1.4.dp.toPx()
+                                for (m in marcadoresPag) {
+                                    val repEste = overlays.audioReproduciendoActivo &&
+                                        overlays.archivoAudioReproduciendo.equals(m.archivo, ignoreCase = true)
+                                    val textoPill = m.etiqueta.ifBlank { "Audio" }
+                                    val wTxt = fnt.measureTextWidth(textoPill)
+                                    val anchoPill = max(128.dp.toPx(), wTxt + 54.dp.toPx())
+                                    val ax = pLeftPx + m.xPt * pxPorPt - 6.dp.toPx()
+                                    val ay = pTopPx + m.yPt * pxPorPt - altoPill * 0.5f
+
+                                    pFill.color = sombraPillArgb
+                                    skia.drawRRect(
+                                        RRect.makeLTRB(ax, ay + 2.dp.toPx(), ax + anchoPill, ay + altoPill + 2.dp.toPx(), radioPill),
+                                        pFill,
+                                    )
+
+                                    val rr = RRect.makeLTRB(ax, ay, ax + anchoPill, ay + altoPill, radioPill)
+                                    pFill.color = fondoPillArgb
+                                    skia.drawRRect(rr, pFill)
+                                    if (repEste) {
+                                        pFill.color = fondoActivoArgb
+                                        skia.drawRRect(rr, pFill)
+                                    }
+
+                                    pStroke.color = when {
+                                        repEste -> accentArgb
+                                        m.disponibleEnDisco -> (accentArgb and 0x00FFFFFF) or 0x7A000000
+                                        else -> (textoMutedArgb and 0x00FFFFFF) or 0x66000000
+                                    }
+                                    skia.drawRRect(rr, pStroke)
+
+                                    val badgeCx = ax + 7.5.dp.toPx() + radioBadge
+                                    val badgeCy = ay + altoPill * 0.5f
+                                    pFill.color = when {
+                                        repEste -> accentArgb
+                                        m.disponibleEnDisco -> fondoBadgeIdleArgb
+                                        else -> (textoMutedArgb and 0x00FFFFFF) or 0x26000000
+                                    }
+                                    skia.drawCircle(badgeCx, badgeCy, radioBadge, pFill)
+
+                                    pFill.color = when {
+                                        repEste -> 0xFFFFFFFF.toInt()
+                                        m.disponibleEnDisco -> accentArgb
+                                        else -> textoMutedArgb
+                                    }
+                                    if (repEste) {
+                                        val barW = 3.2.dp.toPx()
+                                        val barH = 11.dp.toPx()
+                                        val gap = 2.4.dp.toPx()
+                                        val rBar = 1.2.dp.toPx()
+                                        skia.drawRRect(
+                                            RRect.makeLTRB(badgeCx - gap * 0.5f - barW, badgeCy - barH * 0.5f, badgeCx - gap * 0.5f, badgeCy + barH * 0.5f, rBar),
+                                            pFill,
+                                        )
+                                        skia.drawRRect(
+                                            RRect.makeLTRB(badgeCx + gap * 0.5f, badgeCy - barH * 0.5f, badgeCx + gap * 0.5f + barW, badgeCy + barH * 0.5f, rBar),
+                                            pFill,
+                                        )
+                                    } else {
+                                        Path().use { tri ->
+                                            val rTri = 5.4.dp.toPx()
+                                            tri.moveTo(badgeCx - rTri * 0.55f, badgeCy - rTri)
+                                            tri.lineTo(badgeCx + rTri * 1.05f, badgeCy)
+                                            tri.lineTo(badgeCx - rTri * 0.55f, badgeCy + rTri)
+                                            tri.closePath()
+                                            skia.drawPath(tri, pFill)
+                                        }
+                                    }
+
+                                    pFill.color = when {
+                                        repEste -> accentArgb
+                                        m.disponibleEnDisco -> textoInkArgb
+                                        else -> textoMutedArgb
+                                    }
+                                    skia.drawString(textoPill, badgeCx + radioBadge + 9.dp.toPx(), badgeCy + 5.dp.toPx(), fnt, pFill)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Caja de transformación «Papel Calmo» de Selección Avanzada (4 esquinas + manija superior ↻)
             val selAct = overlays.seleccionActiva
             if (selAct != null && selAct.paginaIndice == marco.paginaIndice && !selAct.estaVacia) {

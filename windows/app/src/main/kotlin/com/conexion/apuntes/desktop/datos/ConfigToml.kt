@@ -1,6 +1,7 @@
 package com.conexion.apuntes.desktop.datos
 
 import com.conexion.apuntes.datos.GestorMateriasPuro
+import com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
 import com.conexion.apuntes.datos.MateriaGuardada
 import java.io.File
 import java.io.IOException
@@ -267,6 +268,14 @@ object ConfigToml {
             }
         }
 
+        // Si es una instalación nueva sin `conexion.toml` (o sin `archivar` explícito) y otro equipo
+        // ya figura como propietario archivador en Google Drive, arrancar seguro en modo Lector/Editor.
+        val archivarPorDefecto = if (pc["archivar"] == null) {
+            !hayOtroArchivadorRegistradoEnRaiz(raiz)
+        } else {
+            true
+        }
+
         return ConfigConexionDesktop(
             raiz = raiz,
             entrada = File(raiz, subEntrada),
@@ -274,7 +283,7 @@ object ConfigToml {
             duplicados = File(raiz, subDuplicados),
             baseDatosLocal = baseDatosLocal,
             buzonTableta = buzon,
-            archivar = asBoolean(pc["archivar"], true),
+            archivar = asBoolean(pc["archivar"], archivarPorDefecto),
             puerto = asInt(servidor["puerto"], 8787).coerceIn(1024, 65535),
             clave = asString(servidor["clave"]).orEmpty(),
             portapapelesActivo = asBoolean(papel["activo"], true),
@@ -413,6 +422,26 @@ object ConfigToml {
             )
             escribirAtomicoUtf8(archivoToml, contenido)
             true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * Comprueba si en [raiz] ya existe `.archivador_propietario.json` perteneciente a otro equipo
+     * para evitar que una laptop/instalación nueva entre como segundo `Archivador` sobre Drive.
+     */
+    internal fun hayOtroArchivadorRegistradoEnRaiz(
+        raiz: File,
+        miEquipo: String = VigilanteDrive.obtenerNombreEquipoSeguro(),
+    ): Boolean {
+        val archivo = File(raiz, ManifiestoSincronizacionDrive.ARCHIVO_ARCHIVADOR_PROPIETARIO)
+        if (!archivo.isFile) return false
+        return try {
+            val prop = ManifiestoSincronizacionDrive.decodificarPropietarioArchivadorJson(
+                archivo.readText(StandardCharsets.UTF_8),
+            )
+            ManifiestoSincronizacionDrive.perteneceArchivadorAOtroEquipo(prop, miEquipo)
         } catch (_: Throwable) {
             false
         }

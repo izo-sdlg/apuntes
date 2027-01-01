@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.conexion.apuntes.documento.ConstantesXopp
 import com.conexion.apuntes.documento.EstiloLinea
+import com.conexion.apuntes.motor.ModoForma
 import com.conexion.apuntes.ui.tema.IconoCalmo
 import com.conexion.apuntes.ui.tema.IconosPapelCalmo
 import com.conexion.apuntes.ui.tema.LocalPapelCalmo
@@ -101,14 +102,23 @@ fun BarraFlotanteApple(
     onAlternarRellenoResaltador: () -> Unit,
     onSeleccionarModoBorrador: (ModoBorrador) -> Unit,
     onSeleccionarGrosorBorrador: (Float) -> Unit,
-    onSeleccionarModoSeleccion: (ModoSeleccion) -> Unit,
+    onSeleccionarModoSeleccion: (ModoSeleccionUi) -> Unit,
+    onAlternarSeleccionMulticapa: () -> Unit,
+    onPegarVectorial: () -> Unit,
     onSeleccionarInstrumento: (InstrumentoActivo) -> Unit,
     onAlternarImanCuadricula: () -> Unit,
     onAlternarImanAngulos: () -> Unit,
-    onSeleccionarForma: (FormaGeometrica) -> Unit,
+    onSeleccionarForma: (ModoForma) -> Unit,
+    onAlternarRellenoForma: () -> Unit,
     onInsertarImagenGaleria: () -> Unit,
     onInsertarImagenCamara: () -> Unit,
+    onInsertarTexto: () -> Unit,
+    onAbrirPanelPaginas: () -> Unit,
     onAbrirHojaPagina: () -> Unit,
+    onInsertarLatex: () -> Unit,
+    onActivarLaser: () -> Unit,
+    onActivarPresentacion: () -> Unit,
+    onAbrirAudio: () -> Unit,
     onAccionInsertar: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -285,7 +295,11 @@ fun BarraFlotanteApple(
 
                             PopoverEditor.LASSO -> PopoverSeleccion(
                                 modoActual = estado.modoSeleccion,
+                                multicapa = estado.seleccionMulticapa,
+                                tienePortapapeles = estado.tienePortapapelesVectorial,
                                 onSeleccionarModo = onSeleccionarModoSeleccion,
+                                onAlternarMulticapa = onAlternarSeleccionMulticapa,
+                                onPegar = onPegarVectorial,
                             )
 
                             PopoverEditor.RULES -> PopoverReglas(
@@ -299,13 +313,25 @@ fun BarraFlotanteApple(
 
                             PopoverEditor.SHAPES -> PopoverFormas(
                                 formaActiva = estado.formaActiva,
+                                rellenoActivo = estado.rellenoFormaActivo,
+                                imanCuadricula = estado.imanCuadricula,
+                                imanAngulos = estado.imanAngulos,
                                 onSeleccionarForma = onSeleccionarForma,
+                                onAlternarRelleno = onAlternarRellenoForma,
+                                onAlternarImanCuadricula = onAlternarImanCuadricula,
+                                onAlternarImanAngulos = onAlternarImanAngulos,
                             )
 
                             PopoverEditor.INSERT -> PopoverInsertar(
                                 onInsertarImagenGaleria = onInsertarImagenGaleria,
                                 onInsertarImagenCamara = onInsertarImagenCamara,
+                                onInsertarTexto = onInsertarTexto,
+                                onAbrirPanelPaginas = onAbrirPanelPaginas,
                                 onAbrirHojaPagina = onAbrirHojaPagina,
+                                onInsertarLatex = onInsertarLatex,
+                                onActivarLaser = onActivarLaser,
+                                onActivarPresentacion = onActivarPresentacion,
+                                onAbrirAudio = onAbrirAudio,
                                 onAccion = onAccionInsertar,
                             )
 
@@ -329,13 +355,17 @@ private fun MicroPildoraInferior(
     val c = LocalPapelCalmo.current
     val inter = remember { MutableInteractionSource() }
     val icono = when (herramienta) {
+        HerramientaEditor.NINGUNA -> IconosPapelCalmo.Hand
         HerramientaEditor.PEN -> IconosPapelCalmo.Pen
         HerramientaEditor.HIGHLIGHTER -> IconosPapelCalmo.Highlighter
         HerramientaEditor.ERASER -> IconosPapelCalmo.Eraser
         HerramientaEditor.LASSO -> IconosPapelCalmo.Lasso
         HerramientaEditor.SHAPES -> IconosPapelCalmo.Shapes
+        HerramientaEditor.TEXTO -> IconosPapelCalmo.TypeText
         HerramientaEditor.VSPACE -> IconosPapelCalmo.VSpace
         HerramientaEditor.INSERT -> IconosPapelCalmo.Plus
+        HerramientaEditor.LASER -> IconosPapelCalmo.LaserPointer
+        HerramientaEditor.PLAY_AUDIO -> IconosPapelCalmo.Sync
     }
 
     Row(
@@ -439,11 +469,16 @@ private fun CapsulaHerramientas48dp(
             activo = estado.herramientaActiva == HerramientaEditor.VSPACE,
             onClick = { onSeleccionarHerramienta(HerramientaEditor.VSPACE) },
         )
-        // 8. Insertar (+)
+        // 8. Insertar (+) — también resaltado si hay una herramienta lanzada desde Insertar (`F5.A1`)
         BotonHerramienta36(
             icono = IconosPapelCalmo.Plus,
             tamanoIcono = 17.dp,
-            activo = estado.herramientaActiva == HerramientaEditor.INSERT || estado.popoverAbierto == PopoverEditor.INSERT,
+            activo = estado.herramientaActiva in setOf(
+                HerramientaEditor.INSERT,
+                HerramientaEditor.TEXTO,
+                HerramientaEditor.LASER,
+                HerramientaEditor.PLAY_AUDIO,
+            ) || estado.popoverAbierto == PopoverEditor.INSERT,
             onClick = { onSeleccionarHerramienta(HerramientaEditor.INSERT) },
         )
 
@@ -1020,8 +1055,12 @@ private fun PopoverBorrador(
 
 @Composable
 private fun PopoverSeleccion(
-    modoActual: ModoSeleccion,
-    onSeleccionarModo: (ModoSeleccion) -> Unit,
+    modoActual: ModoSeleccionUi,
+    multicapa: Boolean,
+    tienePortapapeles: Boolean,
+    onSeleccionarModo: (ModoSeleccionUi) -> Unit,
+    onAlternarMulticapa: () -> Unit,
+    onPegar: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     Column(
@@ -1033,7 +1072,7 @@ private fun PopoverSeleccion(
             estilo = TipografiaPapelCalmo.subtitulo11(c.muted, FontWeight.Medium),
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        val filas = ModoSeleccion.entries.chunked(2)
+        val filas = ModoSeleccionUi.entries.chunked(2)
         filas.forEach { par ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1066,6 +1105,25 @@ private fun PopoverSeleccion(
                 if (par.size == 1) {
                     Box(modifier = Modifier.weight(1f))
                 }
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
+        FilaInterruptorApple("Todas las capas", multicapa, onAlternarMulticapa)
+        if (tienePortapapeles) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.accentSoft)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onPegar,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextoCalmo("Pegar copia", TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold))
             }
         }
     }
@@ -1156,15 +1214,21 @@ private fun PopoverReglas(
 
 @Composable
 private fun PopoverFormas(
-    formaActiva: FormaGeometrica,
-    onSeleccionarForma: (FormaGeometrica) -> Unit,
+    formaActiva: ModoForma,
+    rellenoActivo: Boolean,
+    imanCuadricula: Boolean,
+    imanAngulos: Boolean,
+    onSeleccionarForma: (ModoForma) -> Unit,
+    onAlternarRelleno: () -> Unit,
+    onAlternarImanCuadricula: () -> Unit,
+    onAlternarImanAngulos: () -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     Column(
         modifier = Modifier.padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        FormaGeometrica.entries.chunked(2).forEach { par ->
+        ModoForma.entries.chunked(2).forEach { par ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1195,6 +1259,10 @@ private fun PopoverFormas(
                 }
             }
         }
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(c.border))
+        FilaInterruptorApple("Relleno suave", rellenoActivo, onAlternarRelleno)
+        FilaInterruptorApple("Imán a cuadrícula", imanCuadricula, onAlternarImanCuadricula)
+        FilaInterruptorApple("Imán ángulos (15°)", imanAngulos, onAlternarImanAngulos)
     }
 }
 
@@ -1202,18 +1270,26 @@ private fun PopoverFormas(
 private fun PopoverInsertar(
     onInsertarImagenGaleria: () -> Unit,
     onInsertarImagenCamara: () -> Unit,
+    onInsertarTexto: () -> Unit,
+    onAbrirPanelPaginas: () -> Unit,
     onAbrirHojaPagina: () -> Unit,
+    onInsertarLatex: () -> Unit,
+    onActivarLaser: () -> Unit,
+    onActivarPresentacion: () -> Unit,
+    onAbrirAudio: () -> Unit,
     onAccion: (String) -> Unit,
 ) {
     val c = LocalPapelCalmo.current
     val items = listOf(
         Triple("Imagen (Galería)", true, onInsertarImagenGaleria),
         Triple("Foto (Cámara)", false, onInsertarImagenCamara),
+        Triple("Cuadro de texto", false, onInsertarTexto),
+        Triple("Panel de páginas / Índice PDF", false, onAbrirPanelPaginas),
         Triple("Página y plantilla", false, onAbrirHojaPagina),
-        Triple("Pegar captura de PC", false) { onAccion("Pegar captura de PC") },
-        Triple("Cuadro de texto", false) { onAccion("Cuadro de texto") },
-        Triple("Fórmula LaTeX (Σ)", false) { onAccion("Fórmula LaTeX (Σ)") },
-        Triple("Puntero láser / Audio", false) { onAccion("Puntero láser / Audio") },
+        Triple("Fórmula LaTeX (Σ)", false, onInsertarLatex),
+        Triple("Puntero láser", false, onActivarLaser),
+        Triple("Modo presentación", false, onActivarPresentacion),
+        Triple("Audio sincronizado", false, onAbrirAudio),
     )
     Column(
         modifier = Modifier.padding(6.dp),

@@ -19,6 +19,7 @@ import com.conexion.apuntes.datos.NotaRemotaPc
 import com.conexion.apuntes.datos.OrigenNotaRemota
 import com.conexion.apuntes.datos.PaqueteActualizacion
 import com.conexion.apuntes.datos.RegistroCuaderno
+import com.conexion.apuntes.datos.SincronizadorBidireccional
 import com.conexion.apuntes.datos.RepositorioApuntes
 import com.conexion.apuntes.datos.ResultadoEdicionMateria
 import androidx.compose.ui.graphics.toArgb
@@ -119,6 +120,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     private val app: Context get() = getApplication<Application>().applicationContext
     val repositorio = RepositorioApuntes(app)
+    private val sincronizador = SincronizadorBidireccional(app, repositorio)
 
     private val _ui = MutableStateFlow(EstadoBibliotecaUi())
     val ui: StateFlow<EstadoBibliotecaUi> = _ui.asStateFlow()
@@ -186,7 +188,7 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         lanzarConsultaLocal(inmediata = true)
 
         // 2. Refresco único en segundo plano (Google Drive Apuntes/Clases + PC Wi-Fi opcional)
-        lanzarRefrescoRemoto(vaciarColaPrimero = false)
+        lanzarRefrescoRemoto(vaciarColaPrimero = pendientes > 0)
     }
 
     /**
@@ -223,6 +225,9 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
                 // 2a. Materias compartidas (`Apuntes/materias.json`), actualizaciones (`Apuntes/app/actualizaciones.json`)
                 //     y apuntes archivados (`Apuntes/Clases/`) en Google Drive
+                if (repositorio.migrarCuadernosDeMateriasOcultas() > 0) {
+                    publicarEstadoLocalConCaches()
+                }
                 if (Drive.tieneAccesoLecturaClases(app)) {
                     val cambioMaterias = repositorio.sincronizarMateriasConDrive(materiasBase)
                     if (cambioMaterias) {
@@ -252,14 +257,17 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     if (eliminadosDesdeDrive.isNotEmpty()) {
                         onCuadernosEliminados?.invoke(eliminadosDesdeDrive.toSet())
                     }
-                    val actualizados = repositorio.sincronizarActualizacionesDesdeDrive(notasDrive)
+                    val resDrive = sincronizador.sincronizarConDrive(notasDrive)
                     if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                     cacheNotasDrive = notasDrive
                     publicarEstadoLocalConCaches()
-                    if (actualizados > 0 || eliminadosDesdeDrive.isNotEmpty()) {
+                    if (resDrive.descargados > 0 || resDrive.conflictosResguardados > 0 || eliminadosDesdeDrive.isNotEmpty()) {
                         val textoMsg = buildList {
-                            if (actualizados > 0) {
-                                add(if (actualizados == 1) "1 actualizado" else "$actualizados actualizados")
+                            if (resDrive.descargados > 0) {
+                                add(if (resDrive.descargados == 1) "1 actualizado" else "${resDrive.descargados} actualizados")
+                            }
+                            if (resDrive.conflictosResguardados > 0) {
+                                add(if (resDrive.conflictosResguardados == 1) "1 conflicto resguardado" else "${resDrive.conflictosResguardados} conflictos resguardados")
                             }
                             if (eliminadosDesdeDrive.isNotEmpty()) {
                                 add(if (eliminadosDesdeDrive.size == 1) "1 eliminado" else "${eliminadosDesdeDrive.size} eliminados")
@@ -282,8 +290,13 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
                     } else {
                         emptyList()
                     }
-                    if (remotoTodos.hostConectado != null) {
+                    val hostPc = remotoTodos.hostConectado
+                    if (hostPc != null) {
                         actualizarMateriasBaseDesde(Envio.materias(app))
+                        val resLan = sincronizador.sincronizarConPcLan(hostPc)
+                        if (resLan.descargados > 0 || resLan.conflictosResguardados > 0) {
+                            _ui.update { it.copy(mensajeEstado = resLan.resumen()) }
+                        }
                     }
                     if (!isActive || secuenciaRemoto.get() != miSeqRemoto) return@launch
                     publicarEstadoLocalConCaches()
@@ -957,10 +970,16 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         for (n in todasRemotas) {
+            val esColisionDrive = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
+                .esNombreColisionDrive(n.materia)
+            val kCanon = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive
+                .claveCanonicaMateria(n.materia)
             if (
+                !esColisionDrive &&
                 n.materia.isNotBlank() &&
                 !GestorMaterias.esNombreReservado(n.materia) &&
-                GestorMaterias.normalizarClave(n.materia) !in ocultasExpand
+                GestorMaterias.normalizarClave(n.materia) !in ocultasExpand &&
+                kCanon !in ocultasExpand
             ) {
                 registrarConocida(n.materia, n.materia)
             }
@@ -1003,23 +1022,12 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun resolverMateriaDestino(materia: MateriaUi?): Pair<String, String> {
-        if (materia != null && materia.id != "Todas") {
-            return materia.nombreCompleto to materia.codigoCorto.ifBlank {
-                materia.nombreCompleto.lowercase(Locale.ROOT)
-            }
-        }
-        val sel = _ui.value.materiaSeleccionada
-        val encontrada = _ui.value.materias.firstOrNull { it.id == sel && it.id != "Todas" }
-            ?: _ui.value.materias.firstOrNull { it.id != "Todas" }
-        return if (encontrada != null) {
-            encontrada.nombreCompleto to encontrada.codigoCorto.ifBlank {
-                encontrada.nombreCompleto.lowercase(Locale.ROOT)
-            }
-        } else {
-            "Cálculo II" to "calc"
-        }
-    }
+    internal fun resolverMateriaDestino(materia: MateriaUi?): Pair<String, String> =
+        resolverMateriaDestinoPura(
+            materiaExplicita = materia,
+            materiaSeleccionadaId = _ui.value.materiaSeleccionada,
+            materiasDisponibles = _ui.value.materias,
+        )
 
     private fun codigoParaMateriaNombre(materiaNombre: String): String {
         return materiasBase.firstOrNull { it.first.equals(materiaNombre, ignoreCase = true) }?.second
@@ -1042,14 +1050,23 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             r.estiloPapel == "dotted" || r.estiloPapel == "isodotted" -> TipoMiniatura.GRAPH
             else -> TipoMiniatura.CALC
         }
-        val colorCustom = GestorMaterias.colorPersonalizadoDe(app, r.materiaNombre, r.materiaCorta)
+        val esOcultaOColision = GestorMaterias.estaOculta(app, r.materiaNombre, r.materiaCorta) ||
+            com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.esNombreColisionDrive(r.materiaNombre) ||
+            com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.esNombreColisionDrive(r.materiaCorta)
+        val matNombreVisible = if (esOcultaOColision || r.materiaNombre.isBlank()) "Sin clasificar" else r.materiaNombre
+        val matCodigoVisible = if (esOcultaOColision) "" else r.materiaCorta
+        val colorCustom = if (esOcultaOColision) null else GestorMaterias.colorPersonalizadoDe(app, matNombreVisible, matCodigoVisible)
         return CuadernoUi(
             id = r.docId,
             titulo = r.titulo,
-            materiaNombre = r.materiaNombre,
-            materiaCortaVisible = ColoresMaterias.etiquetaCorta(r.materiaNombre, r.materiaCorta),
-            materiaCodigo = r.materiaCorta,
-            color = ColoresMaterias.colorDe(r.materiaCorta.ifBlank { r.materiaNombre }, colorCustom),
+            materiaNombre = matNombreVisible,
+            materiaCortaVisible = if (esOcultaOColision) "Sin clasificar" else ColoresMaterias.etiquetaCorta(matNombreVisible, matCodigoVisible),
+            materiaCodigo = matCodigoVisible,
+            color = if (esOcultaOColision || matNombreVisible.equals("Sin clasificar", ignoreCase = true)) {
+                ColoresMaterias.Todas
+            } else {
+                ColoresMaterias.colorDe(matCodigoVisible.ifBlank { matNombreVisible }, colorCustom)
+            },
             paginas = r.paginas.coerceAtLeast(1),
             paginaActual = r.paginaActual.coerceIn(1, r.paginas.coerceAtLeast(1)),
             formato = r.formato,
@@ -1073,7 +1090,11 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
             "pdf" -> TipoMiniatura.PDF
             else -> TipoMiniatura.CALC
         }
-        val colorCustom = GestorMaterias.colorPersonalizadoDe(app, n.materia, codigo)
+        val esOcultaOColision = GestorMaterias.estaOculta(app, n.materia, codigo) ||
+            com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.esNombreColisionDrive(n.materia)
+        val matVisible = if (esOcultaOColision || n.materia.isBlank()) "Sin clasificar" else n.materia
+        val codVisible = if (esOcultaOColision) "" else codigo
+        val colorCustom = if (esOcultaOColision) null else GestorMaterias.colorPersonalizadoDe(app, matVisible, codVisible)
         val esDrive = n.origen == OrigenNotaRemota.GOOGLE_DRIVE
         val idUi = if (esDrive) "drv_${n.driveFileId}" else "pc_${n.idPc}"
         val formatoCorto = when {
@@ -1091,10 +1112,14 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
         return CuadernoUi(
             id = idUi,
             titulo = limpiarPrefijoFechaArchivo(n.titulo),
-            materiaNombre = n.materia,
-            materiaCortaVisible = ColoresMaterias.etiquetaCorta(n.materia, codigo),
-            materiaCodigo = codigo,
-            color = ColoresMaterias.colorDe(codigo.ifBlank { n.materia }, colorCustom),
+            materiaNombre = matVisible,
+            materiaCortaVisible = if (esOcultaOColision) "Sin clasificar" else ColoresMaterias.etiquetaCorta(matVisible, codVisible),
+            materiaCodigo = codVisible,
+            color = if (esOcultaOColision || matVisible.equals("Sin clasificar", ignoreCase = true)) {
+                ColoresMaterias.Todas
+            } else {
+                ColoresMaterias.colorDe(codVisible.ifBlank { matVisible }, colorCustom)
+            },
             paginas = 1,
             paginaActual = 1,
             formato = formatoLargo,
@@ -1113,6 +1138,32 @@ class BibliotecaViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         const val PREF_ORDEN_BIBLIOTECA = "biblioteca_orden"
+
+        /**
+         * Resuelve `(materiaNombre, materiaCodigo)` al crear o importar un cuaderno.
+         * Si el usuario eliminó todas las materias, cae de forma segura en `Sin clasificar` (`""`)
+         * y jamás resucita materias de fábrica eliminadas como `Cálculo II` / `calc` (`F5.A6`).
+         */
+        fun resolverMateriaDestinoPura(
+            materiaExplicita: MateriaUi?,
+            materiaSeleccionadaId: String,
+            materiasDisponibles: List<MateriaUi>,
+        ): Pair<String, String> {
+            if (materiaExplicita != null && materiaExplicita.id != "Todas") {
+                return materiaExplicita.nombreCompleto to materiaExplicita.codigoCorto.ifBlank {
+                    materiaExplicita.nombreCompleto.lowercase(Locale.ROOT)
+                }
+            }
+            val encontrada = materiasDisponibles.firstOrNull { it.id == materiaSeleccionadaId && it.id != "Todas" }
+                ?: materiasDisponibles.firstOrNull { it.id != "Todas" }
+            return if (encontrada != null) {
+                encontrada.nombreCompleto to encontrada.codigoCorto.ifBlank {
+                    encontrada.nombreCompleto.lowercase(Locale.ROOT)
+                }
+            } else {
+                "Sin clasificar" to ""
+            }
+        }
 
         /**
          * Resuelve la etiqueta y tipo visual del estado de sincronización a partir del estado en BD,

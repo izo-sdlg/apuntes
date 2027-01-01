@@ -80,12 +80,23 @@ object GestorMateriasPuro {
             val nombre = limpiarNombreMateria(nombreRaw)
             if (esNombreReservado(nombre)) continue
             val corto = limpiarNombreMateria(cortoRaw).ifEmpty { nombre }
+            val esColisionDrive = ManifiestoSincronizacionDrive.esNombreColisionDrive(nombre)
+            val nombreBase = if (esColisionDrive) {
+                ManifiestoSincronizacionDrive.quitarSufijoColisionDrive(nombre)
+            } else {
+                nombre
+            }
             val kNombre = normalizarClave(nombre)
+            val kBase = normalizarClave(nombreBase)
             val kCorto = normalizarClave(corto)
-            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nombre)
-            if (kNombre in ocultasExpand || kCanon in ocultasExpand ||
+            val kCanon = ManifiestoSincronizacionDrive.claveCanonicaMateria(nombreBase)
+            if (kNombre in ocultasExpand || kBase in ocultasExpand || kCanon in ocultasExpand ||
                 (kCorto.isNotEmpty() && kCorto in ocultasExpand)
             ) {
+                continue
+            }
+            // Nunca crear una materia fantasma por carpeta duplicada de colisión de Drive (`Calc (1)`)
+            if (esColisionDrive) {
                 continue
             }
             val existente = porClave[kCanon]

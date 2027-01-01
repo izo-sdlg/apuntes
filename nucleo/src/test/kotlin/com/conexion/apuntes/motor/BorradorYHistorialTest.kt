@@ -491,4 +491,44 @@ class BorradorYHistorialTest {
             assertFalse("Xournal++ reportó CRITICAL:\n$salida", salida.contains("CRITICAL", ignoreCase = true))
         }
     }
+
+    @Test
+    fun reordenarPaginaUndoRedoYJournalConservanOrden() {
+        val p0 = Pagina(fondo = FondoPagina.Solido(estilo = EstiloFondoSolido.PLAIN))
+        val p1 = Pagina(fondo = FondoPagina.Solido(estilo = EstiloFondoSolido.RULED))
+        val p2 = Pagina(fondo = FondoPagina.Solido(estilo = EstiloFondoSolido.GRAPH))
+        val doc = Documento(
+            docId = "reord-test",
+            titulo = "Reordenar",
+            paginas = mutableListOf(p0, p1, p2),
+        )
+        val historial = HistorialComandos()
+
+        val cmd = ComandoDocumento.ReordenarPagina(indiceOrigen = 0, indiceDestino = 2)
+        val ef = historial.ejecutar(doc, cmd)
+        assertTrue(ef.requiereReconstruirLayout)
+        assertTrue(ef.requiereInvalidarTodasLasPaginas)
+        assertEquals(1, ef.operacionesJournal.size)
+        val op = ef.operacionesJournal.first() as OperacionJournal.ReordenarPagina
+        assertEquals(0, op.indiceOrigen)
+        assertEquals(2, op.indiceDestino)
+        assertEquals(
+            listOf(EstiloFondoSolido.RULED, EstiloFondoSolido.GRAPH, EstiloFondoSolido.PLAIN),
+            doc.paginas.map { (it.fondo as FondoPagina.Solido).estilo },
+        )
+
+        val efUndo = historial.deshacer(doc)
+        assertNotNull(efUndo)
+        assertEquals(
+            listOf(EstiloFondoSolido.PLAIN, EstiloFondoSolido.RULED, EstiloFondoSolido.GRAPH),
+            doc.paginas.map { (it.fondo as FondoPagina.Solido).estilo },
+        )
+
+        val efRedo = historial.rehacer(doc)
+        assertNotNull(efRedo)
+        assertEquals(
+            listOf(EstiloFondoSolido.RULED, EstiloFondoSolido.GRAPH, EstiloFondoSolido.PLAIN),
+            doc.paginas.map { (it.fondo as FondoPagina.Solido).estilo },
+        )
+    }
 }

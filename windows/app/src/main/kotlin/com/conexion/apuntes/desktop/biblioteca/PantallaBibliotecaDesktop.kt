@@ -969,13 +969,16 @@ private fun SidebarBibliotecaDesktop(
                         )
                     }
                     val dispAct = estado.actualizacion.disponible
+                    val conflictoArch = estado.conflictoArchivadorEquipo
                     val badgeTxt = when {
-                        dispAct != null -> "v${dispAct.versionName}"
+                        conflictoArch != null -> "Pausado"
+                        dispAct != null -> "↑ v${dispAct.versionName}"
                         estado.driveDetectado -> "Drive OK"
                         estado.servidorActivo -> "Wi-Fi OK"
                         else -> "Local"
                     }
                     val badgeColor = when {
+                        conflictoArch != null -> c.naranjaCola
                         dispAct != null -> c.accent
                         estado.driveDetectado || estado.servidorActivo -> c.verdeOk
                         else -> c.muted
@@ -986,12 +989,17 @@ private fun SidebarBibliotecaDesktop(
                     )
                 }
 
-                val rolTexto = if (estado.archivar) "Archivador" else "Lector/Editor"
+                val rolTexto = when {
+                    estado.conflictoArchivadorEquipo != null -> "Otro archivador activo"
+                    estado.archivar -> "Archivador"
+                    else -> "Lector/Editor"
+                }
+                val verInst = estado.actualizacion.versionActual
                 val subtituloSync = when {
-                    estado.driveDetectado && estado.servidorActivo -> "$rolTexto · Drive + :${estado.puertoServidor}"
-                    estado.driveDetectado -> "Vigilando Drive · $rolTexto"
-                    estado.servidorActivo -> "Wi-Fi activo · :${estado.puertoServidor}"
-                    else -> "Sin Drive · Carpeta local"
+                    estado.driveDetectado && estado.servidorActivo -> "$rolTexto · v$verInst · :${estado.puertoServidor}"
+                    estado.driveDetectado -> "$rolTexto · v$verInst"
+                    estado.servidorActivo -> "Wi-Fi · v$verInst · :${estado.puertoServidor}"
+                    else -> "Local · v$verInst"
                 }
                 TextoCalmo(
                     texto = subtituloSync,
@@ -2892,6 +2900,37 @@ private fun ModalInfoDriveDesktop(
                             ),
                             maxLines = 1,
                         )
+                    }
+                }
+            }
+            val conflictoArchModal = estado.conflictoArchivadorEquipo
+            if (!conflictoArchModal.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.naranjaCola.copy(alpha = 0.14f))
+                        .border(1.dp, c.naranjaCola.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoCalmo(
+                        texto = "Archivado pausado: «$conflictoArchModal» ya archiva esta carpeta de Drive.",
+                        estilo = TipografiaPapelCalmo.badge10(c.naranjaCola, FontWeight.Medium),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(c.naranjaCola)
+                            .pointerHoverIcon(PointerIcon.Hand)
+                            .clickable { onCambiarRolArchivar(false) }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        TextoCalmo("Usar Lector", TipografiaPapelCalmo.badge10(Color.White, FontWeight.SemiBold))
                     }
                 }
             }

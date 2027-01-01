@@ -394,29 +394,15 @@ public final class Drive {
             String modificadoIso,
             String driveFileIdExistente
     ) throws IOException {
-        String carpetaDestino = carpeta(c, materiaCorta);
+        String raizBuzonId = carpetaPorNombre(c, RAIZ, null);
+        String carpetaDestino = (materiaCorta == null || materiaCorta.isEmpty())
+                ? raizBuzonId
+                : carpetaPorNombre(c, materiaCorta, raizBuzonId);
         byte[] bytesArchivo = leerArchivoBytes(archivo);
+        String bearer = token(c);
 
-        String idCandidato = (driveFileIdExistente != null && !driveFileIdExistente.isEmpty())
-                ? driveFileIdExistente
-                : fileIdGuardado(c, docId, rol);
-        if (idCandidato.isEmpty() && docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
-            idCandidato = buscarPorAppProperties(c, docId, rol);
-        }
-
-        String idFinal = subirOActualizarBytes(
-                c,
-                bytesArchivo,
-                nombre,
-                carpetaDestino,
-                docId,
-                rol,
-                idCandidato,
-                mimeParaRol(rol, nombre));
-        guardarFileId(c, docId, rol, idFinal);
-
-        // Micro-manifiesto ligero <nombre>.conexion.json para que ingesta.py de Windows
-        // reconozca el doc_id al recoger desde la carpeta sincronizada Apuntes-tableta/.
+        // Micro-manifiesto ligero <nombre>.conexion.json subido ANTES del archivo principal para que
+        // ArchivadorBandejas siempre encuentre el doc_id al detectar el .xopp en Apuntes-tableta/ (`F5.A5`).
         if (docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
             String rolMeta = "meta_" + rol;
             byte[] jsonManifiesto = construirManifiestoJson(
@@ -425,19 +411,85 @@ public final class Drive {
             if (metaIdPrevio.isEmpty()) {
                 metaIdPrevio = buscarPorAppProperties(c, docId, rolMeta);
             }
-            String metaIdFinal = subirOActualizarBytes(
-                    c,
+            String metaIdValido = filtrarSiSigueEnBuzonConToken(
+                    c, bearer, metaIdPrevio, raizBuzonId, carpetaDestino);
+            String metaIdFinal = subirOActualizarBytesConToken(
+                    bearer,
                     jsonManifiesto,
                     nombre + SUFIJO_MANIFIESTO,
                     carpetaDestino,
                     docId,
                     rolMeta,
-                    metaIdPrevio,
+                    metaIdValido,
                     "application/json; charset=UTF-8");
             guardarMetaId(c, docId, rol, metaIdFinal);
         }
 
+        String idCandidato = (driveFileIdExistente != null && !driveFileIdExistente.isEmpty())
+                ? driveFileIdExistente
+                : fileIdGuardado(c, docId, rol);
+        if (idCandidato.isEmpty() && docId != null && !docId.isEmpty() && rol != null && !rol.isEmpty()) {
+            idCandidato = buscarPorAppProperties(c, docId, rol);
+        }
+        // F5.A5: Solo hacer PATCH si el fileId sigue dentro de Apuntes-tableta/ (aún no archivado).
+        // Si Windows ya lo movió a Apuntes/Clases/, crear entrega nueva en el buzón sin sacarlo de Clases/.
+        String idParaPatch = filtrarSiSigueEnBuzonConToken(
+                c, bearer, idCandidato, raizBuzonId, carpetaDestino);
+
+        String idFinal = subirOActualizarBytesConToken(
+                bearer,
+                bytesArchivo,
+                nombre,
+                carpetaDestino,
+                docId,
+                rol,
+                idParaPatch,
+                mimeParaRol(rol, nombre));
+        guardarFileId(c, docId, rol, idFinal);
+
         return idFinal;
+    }
+
+    /**
+     * Comprueba si [fileId] sigue vivo dentro del buzón `Apuntes-tableta/` (ya sea en su raíz,
+     * en [carpetaDestinoId] o en otra subcarpeta de materia conocida del buzón). Si ya fue archivado
+     * por Windows hacia `Apuntes/Clases/`, devuelve `""` para no sacarlo de `Clases/` con `removeParents`.
+     */
+    static String filtrarSiSigueEnBuzonConToken(
+            Context c,
+            String bearerToken,
+            String fileId,
+            String raizBuzonId,
+            String carpetaDestinoId
+    ) throws IOException {
+        if (fileId == null || fileId.isEmpty()) {
+            return "";
+        }
+        EstadoArchivoDrive estado = consultarEstadoArchivoConToken(bearerToken, fileId);
+        if (estado == null || estado.enPapelera || estado.padres.isEmpty()) {
+            return "";
+        }
+        if (carpetaDestinoId != null && !carpetaDestinoId.isEmpty()
+                && estado.padres.contains(carpetaDestinoId)) {
+            return fileId;
+        }
+        if (raizBuzonId != null && !raizBuzonId.isEmpty()) {
+            if (estado.padres.contains(raizBuzonId)) {
+                return fileId;
+            }
+            if (c != null) {
+                String prefijoSub = CLAVE_CARPETA + raizBuzonId + "_";
+                Map<String, ?> todas = prefs(c).getAll();
+                for (Map.Entry<String, ?> entry : todas.entrySet()) {
+                    if (entry.getKey().startsWith(prefijoSub) && entry.getValue() instanceof String) {
+                        if (estado.padres.contains(entry.getValue())) {
+                            return fileId;
+                        }
+                    }
+                }
+            }
+        }
+        return "";
     }
 
     /**
@@ -700,7 +752,27 @@ public final class Drive {
                 || (nombre != null && nombre.toLowerCase(Locale.ROOT).endsWith(".xopp"))) {
             return "application/x-xopp";
         }
+        if ((rol != null && (Envio.ROL_AUDIO.equals(rol) || rol.startsWith(Envio.ROL_AUDIO + ":")))
+                || esAudioPorNombre(nombre)) {
+            String low = nombre == null ? "" : nombre.toLowerCase(Locale.ROOT);
+            if (low.endsWith(".mp3")) return "audio/mpeg";
+            if (low.endsWith(".wav")) return "audio/wav";
+            if (low.endsWith(".ogg") || low.endsWith(".opus")) return "audio/ogg";
+            if (low.endsWith(".aac")) return "audio/aac";
+            return "audio/mp4";
+        }
         return "application/octet-stream";
+    }
+
+    private static boolean esAudioPorNombre(String nombre) {
+        if (nombre == null) return false;
+        String low = nombre.toLowerCase(Locale.ROOT);
+        return low.endsWith(".m4a")
+                || low.endsWith(".mp3")
+                || low.endsWith(".wav")
+                || low.endsWith(".aac")
+                || low.endsWith(".ogg")
+                || low.endsWith(".opus");
     }
 
     private static String quitarExtensionesCuaderno(String nombre) {
@@ -754,6 +826,8 @@ public final class Drive {
         public final String bgPdfFileId;
         public final String pdfFileId;
         public final String thumbnailLink;
+        /** Mapa `nombreArchivo -> driveFileId` de clips `.m4a` presentes en la misma carpeta (`F5.A10`). */
+        public final Map<String, String> audioFileIds;
 
         public ArchivoRemotoDrive(
                 String fileId,
@@ -770,6 +844,26 @@ public final class Drive {
                 String pdfFileId,
                 String thumbnailLink
         ) {
+            this(fileId, nombre, titulo, materia, rutaRelativa, tipo, bytes, modificadoIso,
+                    md5, docId, bgPdfFileId, pdfFileId, thumbnailLink, null);
+        }
+
+        public ArchivoRemotoDrive(
+                String fileId,
+                String nombre,
+                String titulo,
+                String materia,
+                String rutaRelativa,
+                String tipo,
+                long bytes,
+                String modificadoIso,
+                String md5,
+                String docId,
+                String bgPdfFileId,
+                String pdfFileId,
+                String thumbnailLink,
+                Map<String, String> audioFileIds
+        ) {
             this.fileId = fileId;
             this.nombre = nombre;
             this.titulo = titulo;
@@ -783,6 +877,9 @@ public final class Drive {
             this.bgPdfFileId = bgPdfFileId;
             this.pdfFileId = pdfFileId;
             this.thumbnailLink = thumbnailLink == null ? "" : thumbnailLink;
+            this.audioFileIds = audioFileIds == null
+                    ? java.util.Collections.emptyMap()
+                    : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(audioFileIds));
         }
     }
 
@@ -1253,7 +1350,7 @@ public final class Drive {
             for (EntradaCrudaDrive e : hijos) {
                 if (e.esCarpeta()) {
                     subCarpetas.add(e.id);
-                } else if (!esNombreOcultoOInterno(e.name)) {
+                } else if (!esNombreOcultoOInterno(e.name) && !esAudioPorNombre(e.name)) {
                     String n = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
                             .normalizarTituloNota(e.name);
                     if (!n.isEmpty()) nombres.add(n);
@@ -1262,7 +1359,7 @@ public final class Drive {
             }
             if (!subCarpetas.isEmpty()) {
                 for (EntradaCrudaDrive e : listarHijosDeCarpetasConToken(bearer, subCarpetas, true)) {
-                    if (esNombreOcultoOInterno(e.name)) continue;
+                    if (esNombreOcultoOInterno(e.name) || esAudioPorNombre(e.name)) continue;
                     String n = com.conexion.apuntes.datos.ManifiestoSincronizacionDrive.INSTANCE
                             .normalizarTituloNota(e.name);
                     if (!n.isEmpty()) nombres.add(n);
@@ -1555,6 +1652,7 @@ public final class Drive {
             String tituloBase = "";
             String materia = "";
             String subcarpeta = "";
+            String carpetaPadreId = "";
             EntradaCrudaDrive xopp;
             EntradaCrudaDrive pdf;
             EntradaCrudaDrive bgpdf;
@@ -1562,9 +1660,19 @@ public final class Drive {
         }
 
         Map<String, Grupo> grupos = new LinkedHashMap<>();
+        Map<String, Map<String, String>> audiosPorCarpeta = new HashMap<>();
         for (CandidatoArchivoClases cand : candidatos) {
             String nombre = cand.entrada.name.trim();
             String lower = nombre.toLowerCase(Locale.ROOT);
+            if (esAudioPorNombre(lower)) {
+                Map<String, String> mapaAudios = audiosPorCarpeta.get(cand.carpetaPadreId);
+                if (mapaAudios == null) {
+                    mapaAudios = new LinkedHashMap<>();
+                    audiosPorCarpeta.put(cand.carpetaPadreId, mapaAudios);
+                }
+                mapaAudios.put(nombre, cand.entrada.id);
+                continue;
+            }
             String rol;
             String base;
             if (lower.endsWith(".xopp.bg.pdf")) {
@@ -1596,6 +1704,7 @@ public final class Drive {
                 g.tituloBase = base.trim();
                 g.materia = cand.materia;
                 g.subcarpeta = cand.subcarpeta;
+                g.carpetaPadreId = cand.carpetaPadreId;
                 grupos.put(clave, g);
             }
             if ("xopp".equals(rol) && (g.xopp == null
@@ -1654,7 +1763,8 @@ public final class Drive {
                     docId,
                     bgId,
                     pdfId,
-                    thumbLink));
+                    thumbLink,
+                    audiosPorCarpeta.get(g.carpetaPadreId)));
         }
 
         salida.sort((a, b) -> b.modificadoIso.compareTo(a.modificadoIso));

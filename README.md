@@ -55,7 +55,7 @@ sincronizado mediante **Google Drive**.
 |---|---|
 | `nucleo/` | Biblioteca compartida Kotlin JVM pura (0 dependencias `android.*`): modelo `.xopp` v4, serializador/parser, motor de trazos, `MotorFormas`, `MotorSeleccion`, `MotorEspacioVertical`, `MotorReglas` e historial Undo/Redo. |
 | `windows/` | App nativa de escritorio (Compose Multiplatform Desktop + Skia + PDFBox + SQLite FTS5), puente nativo C++ JNI (`windows/native/apuntes_winink.cpp` → `apuntes_winink.dll`) y scripts de empaquetado Release (`windows/scripts/`). |
-| `tableta/` | App nativa Android (Kotlin + Jetpack Compose + Material 3) compartiendo `nucleo/` mediante `includeBuild("../nucleo")`. |
+| `tableta/` | App nativa Android (Kotlin + Jetpack Compose, **100 % sistema visual «Papel Calmo» sin Material 3**) compartiendo `nucleo/` mediante `includeBuild("../nucleo")`. Paridad completa `.xopp` v4 (`v1.1.0`). |
 | `diseno/` | Especificación visual 1:1 «Papel Calmo» (`ESPECIFICACION_DISENO.md` y maqueta interactiva `maqueta_papel_calmo.html`). |
 | `conexion/` | Utilidades Python **CLI headless** (sin interfaz Tkinter, retirada al consolidar `Apuntes.exe`). |
 
@@ -68,12 +68,12 @@ sincronizado mediante **Google Drive**.
 Tienes dos distribuciones autocontenidas (incluyen su propio runtime JRE mínimo
 `jlink` y `apuntes_winink.dll`; **no requieren Java ni Python**):
 
-1. **Instalador Windows (`Apuntes-1.0.0.msi`) — Recomendado**
+1. **Instalador Windows (`Apuntes-1.1.0.msi`) — Recomendado**
    - Instala por usuario (sin requerir privilegios de administrador).
    - Crea accesos directos en Menú Inicio y Escritorio con el icono oficial
      «Papel Calmo».
    - Asocia la extensión `.xopp` para abrir cuadernos directamente con doble clic.
-2. **Paquete Portable (`Apuntes-1.0.0-Windows-Portable.zip`)**
+2. **Paquete Portable (`Apuntes-1.1.0-Windows-Portable.zip`)**
    - Descomprime la carpeta en una ruta local **fuera de Google Drive** (por
      ejemplo `%LOCALAPPDATA%\Apuntes\app` o `Documentos\Apuntes`).
    - Copia `conexion.toml.example` como `conexion.toml` si deseas fijar materias
@@ -121,6 +121,19 @@ que **nunca se pierdan trazos**.
 - **Capas completas y Texto:** renombrado en línea, visibilidad por capa, fusión
   hacia abajo, eliminación segura, alternar fondo y cuadros de texto `<text>`
   editables en línea.
+- **Fórmulas LaTeX offline (`<teximage>`):** editor con vista previa viva y
+  renderizado local de alta densidad compatible con Xournal++ 1.3.8.
+- **Puntero láser y Modo presentación:** trazos efímeros (`550 ms`) en modo
+  pluma o resaltador y vista inmersiva sin cromática del editor.
+- **Audio sincronizado (`fn`/`ts`):** grabación AAC/M4A asociada al cuaderno
+  con marcas de tiempo exactas en cada trazo para reproducir desde el segundo en
+  que se escribió.
+- **Sincronización bidireccional anti-conflicto y auto-actualizador:** compara
+  hashes de 3 vías (`hashLocal`, `hashBase`, `huellaRemota`) contra Google Drive
+  y LAN `:8787`; ante ediciones simultáneas offline guarda copia hermana
+  `<Título> (conflicto PC)` sin sobrescribir nunca trabajo. Las actualizaciones
+  de Windows y Android se detectan y verifican por `SHA-256` vía
+  `Apuntes/app/actualizaciones.json`.
 - **PDFs vectoriales y Modo Noche:** anotación sobre PDF (referenciado o
   embebido `.xopp.bg.pdf`), exportación vectorial no destructiva
   (`AppendMode.APPEND`) y recoloración inteligente de PDFs en Modo Noche
@@ -174,9 +187,16 @@ apagadas:
   imágenes desde cualquier otra app hacia **Apuntes**.
 - Los apuntes suben en segundo plano a `Apuntes-tableta/` (y opcionalmente a la
   PC por `:8787`); la PC con `archivar = true` los clasifica en `Clases/`.
-- En la **Biblioteca** de Android puedes consultar y descargar los apuntes de
-  `Apuntes/Clases/` creados en Windows con sus miniaturas reales, aunque estés
-  fuera de tu Wi-Fi local.
+- En la **Biblioteca** de Android puedes consultar, descargar y mantener
+  sincronizados bidireccionalmente los apuntes de `Apuntes/Clases/` creados en
+  Windows con sus miniaturas reales, aunque estés fuera de tu Wi-Fi local. Si
+  ambos dispositivos editaron el mismo cuaderno offline, Android resguarda la
+  copia remota como `<Título> (conflicto PC)` sin sobrescribir tus trazos.
+- Desde **+ Insertar** en el editor de Android (`v1.1.0`) también cuentas con
+  **Fórmula LaTeX (`Σ`) offline**, **Puntero láser** (`Pluma`/`Resaltador`),
+  **Modo presentación** inmersivo y **Audio sincronizado** (`.m4a` + `fn`/`ts`).
+  Las futuras versiones se notifican y descargan directamente desde
+  `Apuntes/app/actualizaciones.json`.
 
 ---
 
@@ -264,8 +284,8 @@ Opciones útiles:
   `%LOCALAPPDATA%\Apuntes\app\Apuntes.exe`.
 
 Artefactos generados en `windows/app/build/release/` (ignorados por Git):
-- `Apuntes-1.0.0.msi` (instalador Windows con JRE `jlink` mínimo y asociación `.xopp`).
-- `Apuntes-1.0.0-Windows-Portable.zip` (carpeta portable lista para descomprimir,
+- `Apuntes-1.1.0.msi` (instalador Windows con JRE `jlink` mínimo y asociación `.xopp`).
+- `Apuntes-1.1.0-Windows-Portable.zip` (carpeta portable lista para descomprimir,
   incluyendo `conexion.toml.example` y `LEEME_PORTABLE.txt`, sin secretos ni
   datos personales).
 - `SHA256SUMS.txt` (sumas de verificación).

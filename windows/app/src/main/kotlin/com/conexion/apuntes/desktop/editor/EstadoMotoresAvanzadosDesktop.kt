@@ -55,6 +55,37 @@ data class PuntoLaser(
     val tiempoMs: Long,
 )
 
+/** Ficha/marcador de audio visible y clicable directamente sobre la hoja en Windows (`F5.A10`). */
+data class MarcadorAudioEnHojaDesktop(
+    val paginaIndice: Int,
+    val capaIndice: Int,
+    val elementoId: Long,
+    val xPt: Float,
+    val yPt: Float,
+    val archivo: String,
+    val tsMs: Long = 0L,
+    val etiqueta: String = "",
+    val disponibleEnDisco: Boolean = true,
+)
+
+/** Clip `.m4a` perteneciente al cuaderno abierto en Windows (`F5.A10`). */
+data class ClipAudioDesktopUi(
+    val archivo: String,
+    val etiqueta: String,
+    val paginaIndice: Int? = null,
+    val disponibleEnDisco: Boolean = true,
+)
+
+/** Estado UI de reproducción y lista de clips de audio en Windows (`F5.A10`). */
+data class EstadoAudioDesktopUi(
+    val archivoReproduciendo: String? = null,
+    val reproduciendo: Boolean = false,
+    val posicionMs: Long = 0L,
+    val duracionMs: Long = 0L,
+    val clips: List<ClipAudioDesktopUi> = emptyList(),
+    val mostrarListaClips: Boolean = false,
+)
+
 /** Instantánea inmutable de overlays avanzados que lee `LienzoDesktop` en cada frame GPU. */
 data class OverlaysAvanzadosLienzo(
     val formaViva: VistaPreviaFormaViva? = null,
@@ -63,6 +94,9 @@ data class OverlaysAvanzadosLienzo(
     val espacioVertical: EstadoEspacioVerticalVivo? = null,
     val puntosLaser: List<PuntoLaser> = emptyList(),
     val ahoraLaserMs: Long = 0L,
+    val marcadoresAudio: List<MarcadorAudioEnHojaDesktop> = emptyList(),
+    val archivoAudioReproduciendo: String? = null,
+    val audioReproduciendoActivo: Boolean = false,
     val ocultarFondo: Boolean = false,
     val recolorearPdfNoche: Boolean = true,
 )

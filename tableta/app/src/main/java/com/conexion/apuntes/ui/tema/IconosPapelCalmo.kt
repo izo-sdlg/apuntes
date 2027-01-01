@@ -193,6 +193,17 @@ object IconosPapelCalmo {
         )
     }
 
+    val Hand: ImageVector by lazy {
+        construir(
+            "hand",
+            1.75f,
+            "M18 11V6a2 2 0 0 0-4 0v4",
+            "M14 10V4a2 2 0 0 0-4 0v6",
+            "M10 10.5V6a2 2 0 0 0-4 0v8",
+            "M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15",
+        )
+    }
+
     val ChevDown: ImageVector by lazy {
         construir("chevDown", 1.9f, "M6 9l6 6 6-6")
     }
@@ -281,6 +292,65 @@ object IconosPapelCalmo {
             "M14 2v6h6",
             "M8 13h8",
             "M8 17h5",
+        )
+    }
+
+    val Sun: ImageVector by lazy {
+        construir(
+            "sun",
+            1.75f,
+            "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8Z",
+            "M12 2v2",
+            "M12 20v2",
+            "M4.93 4.93l1.41 1.41",
+            "M17.66 17.66l1.41 1.41",
+            "M2 12h2",
+            "M20 12h2",
+            "M6.34 17.66l-1.41 1.41",
+            "M19.07 4.93l-1.41 1.41",
+        )
+    }
+
+    val Moon: ImageVector by lazy {
+        construir(
+            "moon",
+            1.75f,
+            "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",
+        )
+    }
+
+    val TypeText: ImageVector by lazy {
+        construir(
+            "typeText",
+            1.75f,
+            "M4 7V5h16v2",
+            "M12 5v14",
+            "M9 19h6",
+        )
+    }
+
+    val Copy: ImageVector by lazy {
+        construir(
+            "copy",
+            1.75f,
+            "M9 9h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z",
+            "M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1",
+        )
+    }
+
+    val LaserPointer: ImageVector by lazy {
+        construir(
+            "laser",
+            1.75f,
+            "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z",
+            "M12 2v3",
+            "M12 19v3",
+            "M2 12h3",
+            "M19 12h3",
+            "M4.93 4.93l2.12 2.12",
+            "M16.95 16.95l2.12 2.12",
+            "M4.93 19.07l2.12-2.12",
+            "M16.95 7.05l2.12-2.12",
         )
     }
 

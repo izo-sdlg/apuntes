@@ -7,8 +7,8 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
-val apuntesVersionCode: Int = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 2
-val apuntesVersionName: String = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0.2"
+val apuntesVersionCode: Int = (findProperty("apuntes.versionCode") as? String)?.toIntOrNull() ?: 4
+val apuntesVersionName: String = (findProperty("apuntes.versionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.1.1"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17

@@ -28,20 +28,40 @@ object ActualizadorDesktop {
     val versionActual: VersionAppDesktop by lazy { cargarVersionEmpaquetada() }
 
     private fun cargarVersionEmpaquetada(): VersionAppDesktop {
-        return try {
+        val desdeProps = try {
             val stream = ActualizadorDesktop::class.java.classLoader
                 ?.getResourceAsStream("version_app.properties")
             if (stream != null) {
                 val props = Properties()
                 stream.use { props.load(it) }
-                val code = props.getProperty("versionCode")?.trim()?.toIntOrNull() ?: 2
-                val name = props.getProperty("versionName")?.trim()?.takeIf { it.isNotBlank() } ?: "1.0.2"
+                val code = props.getProperty("versionCode")?.trim()?.toIntOrNull() ?: 4
+                val name = props.getProperty("versionName")?.trim()?.takeIf { it.isNotBlank() } ?: "1.1.1"
                 VersionAppDesktop(code, name)
             } else {
-                VersionAppDesktop(2, "1.0.2")
+                VersionAppDesktop(4, "1.1.1")
             }
         } catch (_: Throwable) {
-            VersionAppDesktop(2, "1.0.2")
+            VersionAppDesktop(4, "1.1.1")
+        }
+        return reconciliarVersionConJpackage(desdeProps, System.getProperty("jpackage.app-version"))
+    }
+
+    /**
+     * Si el paquete `jpackage` reporta `-Djpackage.app-version=X.Y.Z` más reciente que
+     * `version_app.properties`, evita anunciar falsamente la misma versión ya instalada (`F5.A6`).
+     */
+    internal fun reconciliarVersionConJpackage(
+        desdeProps: VersionAppDesktop,
+        jpackageAppVersion: String?,
+    ): VersionAppDesktop {
+        val jp = jpackageAppVersion?.trim()?.takeIf { it.isNotEmpty() } ?: return desdeProps
+        return if (ManifiestoActualizaciones.compararSemVer(jp, desdeProps.versionName) > 0) {
+            desdeProps.copy(
+                versionCode = maxOf(desdeProps.versionCode + 1, 3),
+                versionName = jp,
+            )
+        } else {
+            desdeProps
         }
     }
 
@@ -49,12 +69,51 @@ object ActualizadorDesktop {
         File(File(carpetaRaizApuntes, ManifiestoActualizaciones.CARPETA_APP), ManifiestoActualizaciones.ARCHIVO_MANIFIESTO)
 
     /**
+     * Comprueba si el binario objetivo (`.msi` o `.zip` portable) ya aparece en `Apuntes/app/`
+     * dentro de Google Drive (evita anunciar la actualización mientras la otra PC aún está
+     * subiendo los ~73 MB del instalador después de haber subido `actualizaciones.json` de 1 KB).
+     */
+    fun binarioDisponibleEnDrive(
+        carpetaRaizApuntes: File,
+        paquete: PaqueteActualizacion,
+        dirDatosApp: File? = null,
+    ): Boolean {
+        val dirAppDrive = File(carpetaRaizApuntes, ManifiestoActualizaciones.CARPETA_APP)
+        // Refrescar caché de directorio del sistema de archivos virtual de Google Drive
+        val entradas = try {
+            dirAppDrive.listFiles()
+        } catch (_: Throwable) {
+            null
+        }
+        val exeActual = detectarEjecutableActual()
+        val preferirPortable = dirDatosApp != null &&
+            esInstalacionPortable(exeActual, dirDatosApp) &&
+            paquete.archivoPortable.isNotBlank()
+
+        val nombreObjetivo = if (preferirPortable) paquete.archivoPortable else paquete.archivo
+        if (nombreObjetivo.isBlank()) return false
+        val esperadoBytes = if (preferirPortable) paquete.bytesPortable else paquete.bytes
+
+        val encontrado = entradas?.firstOrNull { it.name.equals(nombreObjetivo, ignoreCase = true) }
+            ?: File(dirAppDrive, nombreObjetivo)
+        if (!encontrado.isFile) return false
+        val len = encontrado.length()
+        // En Google Drive Stream, un placeholder en nube puede reportar el tamaño real o 0 antes de leerse;
+        // si reporta un tamaño intermedio estrictamente menor al esperado, todavía se está escribiendo/subiendo.
+        if (esperadoBytes > 0L && len > 0L && len < esperadoBytes) return false
+        return true
+    }
+
+    /**
      * Consulta `Apuntes/app/actualizaciones.json` y devuelve el [PaqueteActualizacion] de Windows
-     * únicamente si es estrictamente más reciente que [actual].
+     * únicamente si es estrictamente más reciente que [actual] (y opcionalmente si el binario ya
+     * terminó de sincronizarse en Google Drive).
      */
     fun buscarActualizacion(
         carpetaRaizApuntes: File,
         actual: VersionAppDesktop = versionActual,
+        exigirBinarioEnDrive: Boolean = true,
+        dirDatosApp: File? = null,
     ): PaqueteActualizacion? {
         val archivo = archivoManifiesto(carpetaRaizApuntes)
         if (!archivo.isFile) return null
@@ -65,11 +124,13 @@ object ActualizadorDesktop {
         }
         val man = ManifiestoActualizaciones.decodificarJson(json) ?: return null
         val pkg = man.windows ?: return null
-        return if (ManifiestoActualizaciones.hayActualizacionDisponible(pkg, actual.versionCode, actual.versionName)) {
-            pkg
-        } else {
-            null
+        if (!ManifiestoActualizaciones.hayActualizacionDisponible(pkg, actual.versionCode, actual.versionName)) {
+            return null
         }
+        if (exigirBinarioEnDrive && !binarioDisponibleEnDrive(carpetaRaizApuntes, pkg, dirDatosApp)) {
+            return null
+        }
+        return pkg
     }
 
     /** Detecta el ejecutable `Apuntes.exe` actual si no se está corriendo desde `java.exe` en desarrollo. */
@@ -110,9 +171,17 @@ object ActualizadorDesktop {
     ) {
         val dirAppDrive = File(carpetaRaizApuntes, ManifiestoActualizaciones.CARPETA_APP)
         val exeActual = detectarEjecutableActual()
-        val preferirPortable = esInstalacionPortable(exeActual, dirDatosApp) &&
+        // Nunca desviar una instalación Portable hacia la rama MSI si Google Drive aún no refresca
+        // el listado virtual de la carpeta (`F5.A6`): verificar con reintento de listado.
+        val esPortable = esInstalacionPortable(exeActual, dirDatosApp)
+        val preferirPortable = esPortable &&
             paquete.archivoPortable.isNotBlank() &&
-            File(dirAppDrive, paquete.archivoPortable).isFile
+            (localizarArchivoEnDriveConReintento(dirAppDrive, paquete.archivoPortable) != null)
+        if (esPortable && paquete.archivoPortable.isNotBlank() && !preferirPortable) {
+            throw IOException(
+                "Google Drive aún está sincronizando ${paquete.archivoPortable} en Apuntes/app. Espera unos segundos y reintenta.",
+            )
+        }
 
         val dirTrabajo = File(dirDatosApp, "actualizaciones").apply { mkdirs() }
         // Limpiar descargas previas sin tocar nada fuera de `actualizaciones/`
@@ -126,13 +195,17 @@ object ActualizadorDesktop {
         val pidActual = ProcessHandle.current().pid()
 
         if (preferirPortable && exeActual != null) {
-            val origenZip = File(dirAppDrive, paquete.archivoPortable)
-            if (!origenZip.isFile || origenZip.length() <= 0L) {
-                throw IOException("Google Drive aún no termina de sincronizar ${paquete.archivoPortable}. Intenta en unos segundos.")
-            }
+            val origenZip = localizarArchivoEnDriveConReintento(dirAppDrive, paquete.archivoPortable)
+                ?: throw IOException(
+                    "Google Drive aún está subiendo o sincronizando ${paquete.archivoPortable} en Apuntes/app. Espera a que termine la sincronización de Drive y reintenta.",
+                )
             val copiaZip = File(dirTrabajo, paquete.archivoPortable)
-            copiarConProgreso(origenZip, copiaZip) { pct ->
-                onProgreso("Copiando paquete (${pct}%)…")
+            copiarConProgreso(origenZip, copiaZip, totalEsperadoBytes = paquete.bytesPortable) { pct ->
+                onProgreso("Descargando paquete (${pct}%)…")
+            }
+            if (copiaZip.length() <= 0L) {
+                copiaZip.delete()
+                throw IOException("Google Drive devolvió 0 bytes para ${paquete.archivoPortable}. Reintenta cuando Drive termine de sincronizar.")
             }
 
             if (paquete.sha256Portable.isNotBlank()) {
@@ -167,13 +240,17 @@ object ActualizadorDesktop {
             if (nombreMsi.isBlank()) {
                 throw IOException("El manifiesto no incluye instalador MSI.")
             }
-            val origenMsi = File(dirAppDrive, nombreMsi)
-            if (!origenMsi.isFile || origenMsi.length() <= 0L) {
-                throw IOException("Google Drive aún no termina de sincronizar $nombreMsi. Intenta en unos segundos.")
-            }
+            val origenMsi = localizarArchivoEnDriveConReintento(dirAppDrive, nombreMsi)
+                ?: throw IOException(
+                    "Google Drive aún está subiendo o sincronizando $nombreMsi en Apuntes/app. Espera a que termine la sincronización de Drive y reintenta.",
+                )
             val copiaMsi = File(dirTrabajo, nombreMsi)
-            copiarConProgreso(origenMsi, copiaMsi) { pct ->
-                onProgreso("Copiando instalador (${pct}%)…")
+            copiarConProgreso(origenMsi, copiaMsi, totalEsperadoBytes = paquete.bytes) { pct ->
+                onProgreso("Descargando instalador (${pct}%)…")
+            }
+            if (copiaMsi.length() <= 0L) {
+                copiaMsi.delete()
+                throw IOException("Google Drive devolvió 0 bytes para $nombreMsi. Reintenta cuando Drive termine de sincronizar.")
             }
 
             if (paquete.sha256.isNotBlank()) {
@@ -199,8 +276,35 @@ object ActualizadorDesktop {
         }
     }
 
-    private fun copiarConProgreso(origen: File, destino: File, onPorcentaje: (Int) -> Unit) {
-        val total = origen.length().coerceAtLeast(1L)
+    private fun localizarArchivoEnDriveConReintento(dirAppDrive: File, nombreArchivo: String): File? {
+        for (intento in 0 until 3) {
+            val listado = try {
+                dirAppDrive.listFiles()
+            } catch (_: Throwable) {
+                null
+            }
+            val hallado = listado?.firstOrNull { it.name.equals(nombreArchivo, ignoreCase = true) }
+                ?: File(dirAppDrive, nombreArchivo)
+            if (hallado.isFile) return hallado
+            if (intento < 2) {
+                try {
+                    Thread.sleep(1_200L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            }
+        }
+        return null
+    }
+
+    internal fun copiarConProgreso(
+        origen: File,
+        destino: File,
+        totalEsperadoBytes: Long = 0L,
+        onPorcentaje: (Int) -> Unit,
+    ) {
+        val total = maxOf(origen.length(), totalEsperadoBytes, 1L)
         val buf = ByteArray(64 * 1024)
         var copiados = 0L
         var ultimoPct = -1
@@ -257,7 +361,7 @@ object ActualizadorDesktop {
 
     private fun escaparPs(texto: String): String = texto.replace("'", "''")
 
-    private fun escribirScriptMsi(
+    internal fun escribirScriptMsi(
         script: File,
         pidActual: Long,
         archivoMsi: File,
@@ -279,30 +383,45 @@ object ActualizadorDesktop {
             Start-Sleep -Milliseconds 400
 
             ${'$'}msi = '$msiPs'
-            ${'$'}p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"${'$'}msi`"", '/passive', '/norestart') -Wait -PassThru
+            ${'$'}logMsi = Join-Path '$limpPs' 'msi_install.log'
+            ${'$'}p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"${'$'}msi`"", '/passive', '/norestart', '/l*v', "`"${'$'}logMsi`"") -Wait -PassThru
+            ${'$'}msiOk = (${'$'}p -and (${'$'}p.ExitCode -eq 0 -or ${'$'}p.ExitCode -eq 3010))
 
-            ${'$'}exe = '$exePs'
-            if (-not (${'$'}exe -and (Test-Path ${'$'}exe))) {
-                ${'$'}candidatos = @(
-                    (Join-Path ${'$'}env:LOCALAPPDATA 'Programs\Apuntes\Apuntes.exe'),
-                    (Join-Path ${'$'}env:LOCALAPPDATA 'Apuntes\Apuntes.exe'),
-                    (Join-Path ${'$'}env:ProgramFiles 'Apuntes\Apuntes.exe')
-                )
-                ${'$'}exe = ${'$'}candidatos | Where-Object { Test-Path ${'$'}_ } | Select-Object -First 1
-            }
-            if (-not (${'$'}exe -and (Test-Path ${'$'}exe))) {
-                ${'$'}lnk = Get-ChildItem (Join-Path ${'$'}env:APPDATA 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter 'Apuntes.lnk' -ErrorAction SilentlyContinue | Select-Object -First 1
+            # Priorizar el ejecutable recien instalado por el MSI (acceso directo o rutas MSI estandar)
+            # en lugar de relanzar un ejecutable portable antiguo en otra carpeta (`F5.A6`).
+            ${'$'}exe = ''
+            if (${'$'}msiOk) {
+                ${'$'}lnk = Get-ChildItem (Join-Path ${'$'}env:APPDATA 'Microsoft\Windows\Start Menu\Programs') -Recurse -Filter 'Apuntes.lnk' -ErrorAction SilentlyContinue |
+                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
                 if (${'$'}lnk) {
                     ${'$'}sh = New-Object -ComObject WScript.Shell
-                    ${'$'}exe = ${'$'}sh.CreateShortcut(${'$'}lnk.FullName).TargetPath
+                    ${'$'}candLnk = ${'$'}sh.CreateShortcut(${'$'}lnk.FullName).TargetPath
+                    if (${'$'}candLnk -and (Test-Path ${'$'}candLnk)) { ${'$'}exe = ${'$'}candLnk }
+                }
+                if (-not ${'$'}exe) {
+                    ${'$'}candidatos = @(
+                        (Join-Path ${'$'}env:LOCALAPPDATA 'Apuntes\Apuntes.exe'),
+                        (Join-Path ${'$'}env:LOCALAPPDATA 'Programs\Apuntes\Apuntes.exe'),
+                        (Join-Path ${'$'}env:ProgramFiles 'Apuntes\Apuntes.exe')
+                    ) | Where-Object { Test-Path ${'$'}_ } |
+                        Sort-Object { (Get-Item ${'$'}_).LastWriteTime } -Descending
+                    ${'$'}exe = ${'$'}candidatos | Select-Object -First 1
                 }
             }
+            if (-not (${'$'}exe -and (Test-Path ${'$'}exe))) {
+                ${'$'}exe = '$exePs'
+            }
             if (${'$'}exe -and (Test-Path ${'$'}exe)) {
-                ${'$'}wd = '$workPs'
-                if (${'$'}wd -and (Test-Path ${'$'}wd)) {
-                    Start-Process -FilePath ${'$'}exe -WorkingDirectory ${'$'}wd
+                ${'$'}dirExe = Split-Path -Parent ${'$'}exe
+                if (${'$'}dirExe -and (Test-Path ${'$'}dirExe)) {
+                    Start-Process -FilePath ${'$'}exe -WorkingDirectory ${'$'}dirExe
                 } else {
-                    Start-Process -FilePath ${'$'}exe
+                    ${'$'}wd = '$workPs'
+                    if (${'$'}wd -and (Test-Path ${'$'}wd)) {
+                        Start-Process -FilePath ${'$'}exe -WorkingDirectory ${'$'}wd
+                    } else {
+                        Start-Process -FilePath ${'$'}exe
+                    }
                 }
             }
             Start-Sleep -Seconds 2

@@ -558,6 +558,89 @@ class SincronizacionLotesYDriveTest {
         assertNotNull("Debe emparejar carpeta corta 'Arqui' con 'Arquitectura de Computadores'", parejaAlias)
     }
 
+    @Test
+    fun f5A5DriveFiltrarSiSigueEnBuzonNoArrancaArchivoArchivadoEnClases() {
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/drive/v3/files/") { ex ->
+            val id = ex.requestURI.path.substringAfterLast("/")
+            val resp = when (id) {
+                "file_en_buzon" -> """{"id":"file_en_buzon","trashed":false,"parents":["dir_buzon_calc"]}"""
+                "dir_buzon_calc" -> """{"id":"dir_buzon_calc","trashed":false,"parents":["dir_buzon_raiz"]}"""
+                "file_en_clases" -> """{"id":"file_en_clases","trashed":false,"parents":["dir_mes_2027"]}"""
+                "dir_mes_2027" -> """{"id":"dir_mes_2027","trashed":false,"parents":["dir_clases_calc"]}"""
+                "dir_clases_calc" -> """{"id":"dir_clases_calc","trashed":false,"parents":["dir_clases"]}"""
+                "dir_clases" -> """{"id":"dir_clases","trashed":false,"parents":["dir_apuntes"]}"""
+                "dir_apuntes" -> """{"id":"dir_apuntes","trashed":false,"parents":["root"]}"""
+                else -> """{"id":"$id","trashed":false,"parents":[]}"""
+            }.toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        srv.start()
+        try {
+            Drive.ARCHIVOS = "http://127.0.0.1:${srv.address.port}/drive/v3/files"
+            // Si aún está en Apuntes-tableta/calc -> conserva su id para PATCH limpio
+            assertEquals(
+                "file_en_buzon",
+                Drive.filtrarSiSigueEnBuzonConToken(null, "tok", "file_en_buzon", "dir_buzon_raiz", "dir_buzon_calc"),
+            )
+            // Si el archivador PC ya lo movió a Apuntes/Clases/... -> devuelve "" para NO arrancarlo con removeParents
+            assertEquals(
+                "",
+                Drive.filtrarSiSigueEnBuzonConToken(null, "tok", "file_en_clases", "dir_buzon_raiz", "dir_buzon_calc"),
+            )
+        } finally {
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun f5A6ResolverMateriaDestinoPuraUsaSinClasificarCuandoTodasEstanOcultas() {
+        val (nombre, codigo) = BibliotecaViewModel.resolverMateriaDestinoPura(
+            materiaExplicita = null,
+            materiaSeleccionadaId = "Todas",
+            materiasDisponibles = emptyList(),
+        )
+        assertEquals("Sin clasificar", nombre)
+        assertEquals("", codigo)
+    }
+
+    @Test
+    fun f5A10DriveAgrupaAudiosM4aEnCarpetaSinCrearTarjetasDuplicadas() {
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/drive/v3/files") { ex ->
+            val query = URLDecoder.decode(ex.requestURI.rawQuery.orEmpty(), "UTF-8")
+            val jsonResp = when {
+                query.contains("name='Apuntes'") ->
+                    """{"files":[{"id":"dir_apuntes","name":"Apuntes"}]}"""
+                query.contains("name='Clases'") ->
+                    """{"files":[{"id":"dir_clases","name":"Clases"}]}"""
+                query.contains("'dir_clases' in parents") ->
+                    """{"files":[{"id":"dir_sin","name":"Sin clasificar","mimeType":"application/vnd.google-apps.folder","parents":["dir_clases"]}]}"""
+                query.contains("'dir_sin' in parents") ->
+                    """{"files":[{"id":"dir_mes","name":"2027-01","mimeType":"application/vnd.google-apps.folder","parents":["dir_sin"]}]}"""
+                query.contains("'dir_mes' in parents") ->
+                    """{"files":[
+                        {"id":"file_xopp_a","name":"2027-01-01_Clase.xopp","mimeType":"application/x-xopp","size":"2048","modifiedTime":"2027-01-01T07:00:00Z","md5Checksum":"md5x","parents":["dir_mes"],"appProperties":{"doc_id":"doc_a1"}},
+                        {"id":"file_m4a_1","name":"audio_1767200000000.m4a","mimeType":"audio/mp4","size":"12000","modifiedTime":"2027-01-01T07:00:05Z","md5Checksum":"md5a","parents":["dir_mes"]}
+                    ]}"""
+                else -> """{"files":[]}"""
+            }.toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(200, jsonResp.size.toLong())
+            ex.responseBody.use { it.write(jsonResp) }
+        }
+        srv.start()
+        try {
+            Drive.ARCHIVOS = "http://127.0.0.1:${srv.address.port}/drive/v3/files"
+            val archivos = Drive.listarApuntesClasesConToken("tok")
+            assertEquals("El .m4a nunca debe crear una tarjeta aparte", 1, archivos.size)
+            assertEquals("file_xopp_a", archivos[0].fileId)
+            assertEquals("file_m4a_1", archivos[0].audioFileIds["audio_1767200000000.m4a"])
+        } finally {
+            srv.stop(0)
+        }
+    }
+
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {
         val inicio = cuerpo.indexOf('{')
         var nivel = 0

@@ -9,6 +9,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
@@ -31,18 +32,36 @@ import com.conexion.apuntes.documento.EscritorJournalDebounced
 import com.conexion.apuntes.documento.EstiloFondoSolido
 import com.conexion.apuntes.documento.EstiloLinea
 import com.conexion.apuntes.documento.ExportadorPdf
+import com.conexion.apuntes.documento.ExtractorTextoPdf
 import com.conexion.apuntes.documento.FondoPagina
+import com.conexion.apuntes.documento.GeneradorIds
 import com.conexion.apuntes.documento.HerramientaTrazo
 import com.conexion.apuntes.documento.HistorialComandos
 import com.conexion.apuntes.documento.OperacionJournal
 import com.conexion.apuntes.documento.Pagina
 import com.conexion.apuntes.documento.RectanguloPt
-import com.conexion.apuntes.motor.ConfiguracionTrazoActivo
+import com.conexion.apuntes.documento.RenderizadorLatex
 import com.conexion.apuntes.motor.AccionBotonLapiz
+import com.conexion.apuntes.motor.AccionOrdenZ
+import com.conexion.apuntes.motor.ConfiguracionTrazoActivo
+import com.conexion.apuntes.motor.ControladorAudioAndroid
+import com.conexion.apuntes.motor.RelojAudioSincronizado
 import com.conexion.apuntes.motor.CurvaPresion
+import com.conexion.apuntes.motor.DURACION_LASER_MS
+import com.conexion.apuntes.motor.EstadoEspacioVerticalVivo
 import com.conexion.apuntes.motor.EstadoHaloPuntaQuieta
+import com.conexion.apuntes.motor.ItemSeleccionado
 import com.conexion.apuntes.motor.LoteBorradoFinalizado
+import com.conexion.apuntes.motor.ModoForma
+import com.conexion.apuntes.motor.ModoSeleccion
+import com.conexion.apuntes.motor.MotorEspacioVertical
+import com.conexion.apuntes.motor.MotorFormas
+import com.conexion.apuntes.motor.MotorSeleccion
+import com.conexion.apuntes.motor.NivelEstabilizador
 import com.conexion.apuntes.motor.PerfilHonorChoicePencil
+import com.conexion.apuntes.motor.ResultadoAutoForma
+import com.conexion.apuntes.motor.SeleccionActiva
+import com.conexion.apuntes.motor.TipoFormaReconocida
 import com.conexion.apuntes.ui.sync.TransferenciaViewModel
 import com.conexion.apuntes.ui.tema.ColoresMaterias
 import com.conexion.apuntes.ui.tema.ColoresPapelCalmo
@@ -63,17 +82,25 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class HerramientaEditor {
+    NINGUNA,
     PEN,
     HIGHLIGHTER,
     ERASER,
     LASSO,
     SHAPES,
+    TEXTO,
     VSPACE,
     INSERT,
+    LASER,
+    PLAY_AUDIO,
 }
 
 enum class PopoverEditor {
@@ -96,30 +123,11 @@ enum class ModoBorrador(val etiqueta: String) {
     WHITEOUT("Corrector"),
 }
 
-enum class ModoSeleccion(val etiqueta: String) {
-    LAZO("Lazo"),
-    RECTANGULO("Rectángulo"),
-    OBJETO("Objeto"),
-    MULTICAPA("Multicapa"),
-    TEXTO_PDF("Texto PDF"),
-}
-
 enum class InstrumentoActivo(val etiqueta: String) {
     NINGUNO(""),
     REGLA("Regla"),
     ESCUADRA("Escuadra"),
     COMPAS("Compás"),
-}
-
-enum class FormaGeometrica(val etiqueta: String) {
-    RECTA("Recta"),
-    FLECHA("Flecha"),
-    DOBLE_FLECHA("Doble flecha"),
-    RECTANGULO("Rectángulo"),
-    ELIPSE("Elipse"),
-    EJES_XY("Ejes X/Y"),
-    SPLINE("Spline"),
-    AUTO_FORMAS("Auto-formas"),
 }
 
 enum class ModoPosicionBarra {
@@ -162,6 +170,20 @@ data class CapaEditorUi(
     val elementos: Int,
 )
 
+/** Estado observable de grabación y reproducción de audio sincronizado (`F5.3` / `F5.A4`). */
+data class EstadoAudioEditorUi(
+    val grabando: Boolean = false,
+    val grabacionPausada: Boolean = false,
+    val archivoGrabando: String? = null,
+    val tiempoGrabacionMs: Long = 0L,
+    val reproduciendo: Boolean = false,
+    val archivoReproduciendo: String? = null,
+    val posicionReproduccionMs: Long = 0L,
+    val duracionReproduccionMs: Long = 0L,
+    val clips: List<ClipAudioCuadernoUi> = emptyList(),
+    val mostrarListaClips: Boolean = false,
+)
+
 data class EstadoEditorUi(
     val docActivoId: String = "",
     val documento: Documento? = null,
@@ -187,11 +209,31 @@ data class EstadoEditorUi(
     val rellenoResaltadorAlpha: Int? = null,
     val modoBorrador: ModoBorrador = ModoBorrador.DELETE_STROKE,
     val grosorBorradorPt: Float = 19.84f,
-    val modoSeleccion: ModoSeleccion = ModoSeleccion.LAZO,
+    val modoSeleccion: ModoSeleccionUi = ModoSeleccionUi.LAZO,
+    val seleccionMulticapa: Boolean = false,
     val instrumentoActivo: InstrumentoActivo = InstrumentoActivo.NINGUNO,
     val imanCuadricula: Boolean = false,
     val imanAngulos: Boolean = true,
-    val formaActiva: FormaGeometrica = FormaGeometrica.EJES_XY,
+    val formaActiva: ModoForma = ModoForma.EJES_XY,
+    val rellenoFormaActivo: Boolean = false,
+    val nodosSplinePendientes: Int = 0,
+    val nivelEstabilizador: NivelEstabilizador = NivelEstabilizador.OFF,
+    // Selección avanzada, texto `<text>`, texto PDF y espacio vertical (`F4.3`–`F4.6`)
+    val seleccionActiva: SeleccionActiva? = null,
+    val tienePortapapelesVectorial: Boolean = false,
+    val edicionTexto: EstadoEdicionTexto? = null,
+    val seleccionTextoPdf: SeleccionTextoPdfActiva? = null,
+    val soloCapaActivaVSpace: Boolean = false,
+    // Fase 5: LaTeX offline `<teximage>`, puntero láser, modo presentación y audio sincronizado (`F5.1`–`F5.3`)
+    val edicionLatex: EstadoEdicionLatex? = null,
+    val modoLaser: ModoLaser = ModoLaser.PLUMA,
+    val modoPresentacion: Boolean = false,
+    val audio: EstadoAudioEditorUi = EstadoAudioEditorUi(),
+    // Capas avanzadas y páginas (`F4.5` / `F4.6`)
+    val ocultarFondo: Boolean = false,
+    val recolorearPdfNoche: Boolean = true,
+    val modoDisposicionPaginas: ModoDisposicionPaginas = ModoDisposicionPaginas.UNA_COLUMNA,
+    val mostrarPanelPaginas: Boolean = false,
     // Color activo (índice en los 4 rápidos o color libre ARGB)
     val indiceColorRapido: Int = 0,
     val colorPersonalizadoArgb: Int? = null,
@@ -289,6 +331,7 @@ data class EstadoEditorUi(
                     rellenoAlpha = rellenoAlpha,
                     curvaPresion = if (presionHabilitada) curvaPresionActiva else CurvaPresion.SIN_PRESION,
                     capaActiva = capaActivaIndice,
+                    nivelEstabilizador = NivelEstabilizador.OFF,
                 )
             }
         }
@@ -307,9 +350,54 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val app: Context get() = getApplication<Application>().applicationContext
     val repositorio = RepositorioApuntes(app)
     val escritorJournal = EscritorJournalDebounced(repositorio.journal)
+    val controladorAudio = ControladorAudioAndroid(app)
+    private var jobTickerAudio: Job? = null
 
     private val _ui = MutableStateFlow(EstadoEditorUi())
     val ui: StateFlow<EstadoEditorUi> = _ui.asStateFlow()
+
+    private val _overlays = MutableStateFlow(OverlaysAvanzadosLienzo())
+    val overlays: StateFlow<OverlaysAvanzadosLienzo> = _overlays.asStateFlow()
+
+    // --- Estado interno interactivo de Fase 4 (Formas, Selección, Espacio Vertical, Texto PDF) ---
+    private val portapapelesVectorial = ArrayList<ElementoPagina>()
+    private var ultimoPuntoSobrePapelPt: Triple<Int, Float, Float>? = null
+
+    private var formaArrastrePaginaIdx = -1
+    private var formaInicioXPt = 0f
+    private var formaInicioYPt = 0f
+    private var splinePaginaIdx = -1
+    private val nodosSplineActivos = ArrayList<Pair<Float, Float>>()
+
+    private var gestoSelPaginaIdx = -1
+    private var gestoSelPts = ArrayList<Float>()
+    private var gestoSelInicioXPt = 0f
+    private var gestoSelInicioYPt = 0f
+    private var selZonaArrastre = ZonaManijaSeleccion.NINGUNA
+    private var selInicioXPt = 0f
+    private var selInicioYPt = 0f
+    private var selAnguloInicioRad = 0.0
+    private var selCajaInicialPt: RectanguloPt? = null
+    private var selCajaActualVivaPt: RectanguloPt? = null
+    private var selAntesPorCapa: Map<Int, List<ElementoPagina>>? = null
+    private var selElementosBasePorId: Map<Long, ElementoPagina>? = null
+    private var selElementosBaseEnOrden: List<ElementoPagina>? = null
+    private var selUltimosTransformadosPorId: Map<Long, ElementoPagina>? = null
+    private var selHuboCambioArrastre = false
+    private var puntoAnclaAudioPt: Triple<Int, Float, Float>? = null
+
+    private var vspacePaginaIdx = -1
+    private var vspaceYCortePt = 0f
+    private var vspaceInicioYPt = 0f
+
+    private var ultimoLayoutPaginas: ((paginaIdx: Int) -> com.conexion.apuntes.motor.MarcoPaginaPt?)? = null
+    var onConsultarDocPtDesdePantalla: ((sx: Float, sy: Float) -> Triple<Int, Float, Float>?)? = null
+    var onConsultarEscalaPxPorPt: (() -> Float)? = null
+    var onConsultarPaginaPtDesdePantalla: ((sx: Float, sy: Float) -> com.conexion.apuntes.motor.PosicionEnPagina?)? = null
+    var onConsultarIndicePagina: ((paginaIdx: Int) -> com.conexion.apuntes.motor.IndiceEspacialPagina?)? = null
+    var onCambiarDisposicionLienzo: ((ModoDisposicionPaginas) -> Unit)? = null
+    var onIrAPaginaLienzo: ((Int) -> Unit)? = null
+    var onCopiarTextoSistema: ((String) -> Unit)? = null
 
     private val historialesPorDoc = HashMap<String, HistorialComandos>()
     private val paginaCompiladaPorDoc = HashMap<String, Int>()
@@ -329,8 +417,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var onReconstruirLayoutLienzo: ((paginaModificada: Int?, irAPagina: Int?) -> Unit)? = null
     var onSeleccionarImagenLienzo: ((paginaIndice: Int, capaIndice: Int, imagenId: Long) -> Unit)? = null
     var onDeseleccionarImagenLienzo: (() -> Unit)? = null
+    var onOcultarElementosEnTeselas: ((paginaIndice: Int, ids: Set<Long>, regionInicialPt: RectanguloPt?) -> Unit)? = null
+    var onActualizarArrastreSeleccionLienzo: ((ArrastreSeleccionVivo?) -> Unit)? = null
 
     init {
+        controladorAudio.alTerminarReproduccion = {
+            mainHandler.post {
+                _ui.update { st ->
+                    st.copy(
+                        audio = st.audio.copy(
+                            reproduciendo = false,
+                            posicionReproduccionMs = st.audio.duracionReproduccionMs,
+                        ),
+                    )
+                }
+                _overlays.update { it.copy(audioReproduciendoActivo = false) }
+            }
+        }
         refrescarPreferenciasYSync()
     }
 
@@ -345,6 +448,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val holdMs = prefs.getInt(TransferenciaViewModel.PREF_PUNTA_QUIETA_MS, 460).toLong()
         val touchDraw = prefs.getBoolean(TransferenciaViewModel.PREF_TOUCH_DRAWING, false)
         val autoAppend = prefs.getBoolean(PREF_AUTO_AGREGAR_PAGINA_FINAL, true)
+        val recolorearPdfNoche = prefs.getBoolean(PREF_RECOLOREAR_PDF_NOCHE, true)
         val accionBoton = AccionBotonLapiz.desdeCodigo(
             prefs.getString(TransferenciaViewModel.PREF_ACCION_BOTON_LAPIZ, AccionBotonLapiz.ALTERNAR_BORRADOR.codigo),
         )
@@ -388,6 +492,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 umbralPuntaQuietaMs = holdMs,
                 touchDrawing = touchDraw,
                 autoAgregarPaginaFinal = autoAppend,
+                recolorearPdfNoche = recolorearPdfNoche,
                 accionBotonLapiz = accionBoton,
                 resumenPcPrincipal = pc1Txt,
                 resumenPcSecundaria = pc2Txt,
@@ -396,6 +501,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 etiquetaEstadoSync = etiqSync,
             )
         }
+        _overlays.update { it.copy(recolorearPdfNoche = recolorearPdfNoche) }
     }
 
     /** Cierra en el Editor cualquier pestaña abierta cuyos cuadernos fueron eliminados (local o Drive). */
@@ -426,6 +532,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val actualAntes = _ui.value
         val docAnterior = actualAntes.documento
         if (docAnterior != null && docAnterior.docId != docId) {
+            if (controladorAudio.reloj.grabando) detenerGrabacionAudio()
+            if (controladorAudio.estadoReproduccion().archivo != null) detenerReproduccionAudio()
+            limpiarPuntosLaserExpirados(forzarTodo = true)
             escritorJournal.vaciarSincrono(docAnterior.docId, forzarDisco = false)
             if (
                 escritorJournal.requiereCompilacion(docAnterior.docId) ||
@@ -532,6 +641,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     cambiosLocalesSinSync = carga.cambiosSinSync,
                 )
             }
+            refrescarAudiosDelDocumento(doc)
             refrescarPreferenciasYSync()
 
             // Verificar en segundo plano si Drive tiene una versión más reciente (editada en PC/Laptop)
@@ -803,12 +913,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                     val etiqueta = when (volver) {
+                        HerramientaEditor.NINGUNA -> "Navegar"
                         HerramientaEditor.PEN -> "Bolígrafo"
                         HerramientaEditor.HIGHLIGHTER -> "Resaltador"
                         HerramientaEditor.LASSO -> "Selección"
                         HerramientaEditor.SHAPES -> "Formas"
+                        HerramientaEditor.TEXTO -> "Texto"
                         HerramientaEditor.VSPACE -> "Espacio vertical"
                         HerramientaEditor.INSERT -> "Insertar"
+                        HerramientaEditor.LASER -> "Puntero láser"
+                        HerramientaEditor.PLAY_AUDIO -> "Reproducir audio"
                         HerramientaEditor.ERASER -> "Bolígrafo"
                     }
                     mostrarAvisoTemporal(etiqueta)
@@ -829,42 +943,114 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Selección de herramientas y propiedades ---
+    // --- Selección de herramientas y propiedades (deselección W6.A1) ---
 
-    fun seleccionarHerramienta(herramienta: HerramientaEditor) {
-        if (herramienta != HerramientaEditor.ERASER) {
-            herramientaAntesDeBorrador = herramienta
-        }
+    /**
+     * Acción 1:1 del botón **Reglas** en la barra flotante (`F5.A1`):
+     * - Si hay una Regla/Escuadra/Compás activa y el popover ya está abierto (2.º toque),
+     *   cierra el popover y quita el instrumento directamente sin entrar a pulsar «Quitar».
+     * - En cualquier otro caso, alterna la visibilidad del popover de Reglas.
+     */
+    fun alPulsarBotonReglas() {
         _ui.update { st ->
-            val popoverHerramienta = when (herramienta) {
-                HerramientaEditor.PEN -> PopoverEditor.PEN
-                HerramientaEditor.HIGHLIGHTER -> PopoverEditor.HIGHLIGHTER
-                HerramientaEditor.ERASER -> PopoverEditor.ERASER
-                HerramientaEditor.LASSO -> PopoverEditor.LASSO
-                HerramientaEditor.SHAPES -> PopoverEditor.SHAPES
-                HerramientaEditor.INSERT -> PopoverEditor.INSERT
-                HerramientaEditor.VSPACE -> PopoverEditor.NINGUNO
-            }
-
-            val nuevoPopover = if (st.herramientaActiva == herramienta && popoverHerramienta != PopoverEditor.NINGUNO) {
-                if (st.popoverAbierto == popoverHerramienta) PopoverEditor.NINGUNO else popoverHerramienta
-            } else if (herramienta == HerramientaEditor.SHAPES || herramienta == HerramientaEditor.INSERT) {
-                popoverHerramienta
-            } else {
-                PopoverEditor.NINGUNO
-            }
-
+            val (nuevoInst, nuevoPop) = resolverSiguienteEstadoReglas(st.instrumentoActivo, st.popoverAbierto)
             st.copy(
-                herramientaActiva = herramienta,
-                popoverAbierto = nuevoPopover,
+                instrumentoActivo = nuevoInst,
+                popoverAbierto = nuevoPop,
             )
         }
     }
 
-    fun seleccionarColorRapido(indice: Int) {
+    fun seleccionarHerramienta(herramienta: HerramientaEditor) {
+        if (herramienta != HerramientaEditor.ERASER && herramienta != HerramientaEditor.NINGUNA) {
+            herramientaAntesDeBorrador = herramienta
+        }
+        val stActual = _ui.value
+        val popoverHerramienta = when (herramienta) {
+            HerramientaEditor.NINGUNA -> PopoverEditor.NINGUNO
+            HerramientaEditor.PEN -> PopoverEditor.PEN
+            HerramientaEditor.HIGHLIGHTER -> PopoverEditor.HIGHLIGHTER
+            HerramientaEditor.ERASER -> PopoverEditor.ERASER
+            HerramientaEditor.LASSO -> PopoverEditor.LASSO
+            HerramientaEditor.SHAPES -> PopoverEditor.SHAPES
+            HerramientaEditor.TEXTO -> PopoverEditor.NINGUNO
+            HerramientaEditor.INSERT -> PopoverEditor.INSERT
+            HerramientaEditor.VSPACE -> PopoverEditor.NINGUNO
+            HerramientaEditor.LASER -> PopoverEditor.NINGUNO
+            HerramientaEditor.PLAY_AUDIO -> PopoverEditor.NINGUNO
+        }
+
+        if (herramienta == HerramientaEditor.LASSO && stActual.herramientaActiva != HerramientaEditor.LASSO) {
+            deseleccionarTextoPdf()
+        }
+        if (herramienta != HerramientaEditor.SHAPES) {
+            cancelarSplineActivo()
+        }
+        if (herramienta != HerramientaEditor.LASSO && stActual.seleccionActiva != null && herramienta != HerramientaEditor.NINGUNA) {
+            deseleccionarSeleccionActiva()
+        }
+
+        // Regla W6.A1 / F5.A1 (1:1 Windows):
+        // - Herramientas sin popover (TEXTO, VSPACE, LASER, PLAY_AUDIO): 2.º toque deselecciona -> NINGUNA.
+        // - Herramientas con popover (PEN, HIGHLIGHTER, ERASER, LASSO, SHAPES): 2.º toque abre popover;
+        //   siguiente toque con popover abierto deselecciona -> NINGUNA.
+        if (herramienta == HerramientaEditor.NINGUNA) {
+            cancelarEdicionTexto()
+            deseleccionarSeleccionActiva()
+            _ui.update { it.copy(herramientaActiva = HerramientaEditor.NINGUNA, popoverAbierto = PopoverEditor.NINGUNO) }
+            return
+        }
+        if (herramienta == HerramientaEditor.INSERT) {
+            val esHerramientaInsertar = stActual.herramientaActiva in setOf(
+                HerramientaEditor.TEXTO,
+                HerramientaEditor.LASER,
+                HerramientaEditor.PLAY_AUDIO,
+            )
+            if (esHerramientaInsertar && stActual.popoverAbierto == PopoverEditor.INSERT) {
+                cancelarEdicionTexto()
+                _ui.update { it.copy(herramientaActiva = HerramientaEditor.NINGUNA, popoverAbierto = PopoverEditor.NINGUNO) }
+                return
+            }
+            alternarPopover(PopoverEditor.INSERT)
+            return
+        }
+        if (stActual.herramientaActiva == herramienta) {
+            if (popoverHerramienta == PopoverEditor.NINGUNO || stActual.popoverAbierto == popoverHerramienta) {
+                cancelarEdicionTexto()
+                _ui.update { it.copy(herramientaActiva = HerramientaEditor.NINGUNA, popoverAbierto = PopoverEditor.NINGUNO) }
+            } else {
+                _ui.update { it.copy(popoverAbierto = popoverHerramienta) }
+            }
+            return
+        }
+        _ui.update {
+            it.copy(
+                herramientaActiva = herramienta,
+                popoverAbierto = if (herramienta == HerramientaEditor.SHAPES) popoverHerramienta else PopoverEditor.NINGUNO,
+            )
+        }
+    }
+
+    fun seleccionarColorRapido(indice: Int, colores: ColoresPapelCalmo? = null) {
+        val idxSeguro = indice.coerceIn(0, 3)
+        val sel = _ui.value.seleccionActiva
+        val edTxt = _ui.value.edicionTexto
+        if (sel != null && !sel.estaVacia && colores != null) {
+            val c = colores.coloresRapidos.getOrElse(idxSeguro) { colores.coloresRapidos.first() }
+            val argb = if (idxSeguro == 0 && colores.esOscuro) ConstantesXopp.COLOR_TINTA_NEGRA_ARGB else c.toArgb()
+            recolorearSeleccionActiva(argb)
+            _ui.update { it.copy(indiceColorRapido = idxSeguro, colorPersonalizadoArgb = null) }
+            return
+        }
+        if (edTxt != null && colores != null) {
+            val c = colores.coloresRapidos.getOrElse(idxSeguro) { colores.coloresRapidos.first() }
+            val argb = if (idxSeguro == 0 && colores.esOscuro) ConstantesXopp.COLOR_TINTA_NEGRA_ARGB else c.toArgb()
+            _ui.update { it.copy(indiceColorRapido = idxSeguro, colorPersonalizadoArgb = null, edicionTexto = edTxt.copy(colorArgb = argb)) }
+            return
+        }
         _ui.update { st ->
             st.copy(
-                indiceColorRapido = indice.coerceIn(0, 3),
+                indiceColorRapido = idxSeguro,
                 colorPersonalizadoArgb = null,
                 herramientaActiva = if (st.herramientaActiva == HerramientaEditor.ERASER) {
                     HerramientaEditor.PEN
@@ -876,6 +1062,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seleccionarColorLibre(argb: Int) {
+        val sel = _ui.value.seleccionActiva
+        val edTxt = _ui.value.edicionTexto
+        if (sel != null && !sel.estaVacia) {
+            recolorearSeleccionActiva(argb)
+            _ui.update { it.copy(colorPersonalizadoArgb = argb) }
+            return
+        }
+        if (edTxt != null) {
+            _ui.update { it.copy(colorPersonalizadoArgb = argb, edicionTexto = edTxt.copy(colorArgb = argb)) }
+            return
+        }
         _ui.update { st ->
             st.copy(
                 colorPersonalizadoArgb = argb,
@@ -885,6 +1082,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     st.herramientaActiva
                 },
             )
+        }
+    }
+
+    fun establecerNivelEstabilizador(@Suppress("UNUSED_PARAMETER") nivel: NivelEstabilizador) {
+        // F5.A2: estabilizador retirado del popover; se mantiene siempre en OFF
+        if (_ui.value.nivelEstabilizador != NivelEstabilizador.OFF) {
+            _ui.update { it.copy(nivelEstabilizador = NivelEstabilizador.OFF) }
         }
     }
 
@@ -960,7 +1164,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun seleccionarModoSeleccion(modo: ModoSeleccion) {
+    fun seleccionarModoSeleccion(modo: ModoSeleccionUi) {
+        if (modo != ModoSeleccionUi.TEXTO_PDF) deseleccionarTextoPdf()
         _ui.update {
             it.copy(
                 modoSeleccion = modo,
@@ -968,6 +1173,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 popoverAbierto = PopoverEditor.NINGUNO,
             )
         }
+    }
+
+    fun alternarSeleccionMulticapa() {
+        _ui.update { it.copy(seleccionMulticapa = !it.seleccionMulticapa) }
+    }
+
+    fun alternarSoloCapaActivaVSpace() {
+        _ui.update { it.copy(soloCapaActivaVSpace = !it.soloCapaActivaVSpace) }
     }
 
     fun seleccionarInstrumento(inst: InstrumentoActivo) {
@@ -985,6 +1198,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Sincroniza el cierre directo de Regla / Escuadra / Compás al tocar su manija `×` sobre el lienzo. */
+    fun alQuitarInstrumentoDesdeLienzo() {
+        if (_ui.value.instrumentoActivo != InstrumentoActivo.NINGUNO) {
+            _ui.update { it.copy(instrumentoActivo = InstrumentoActivo.NINGUNO) }
+        }
+    }
+
     fun alternarImanCuadricula() {
         _ui.update { it.copy(imanCuadricula = !it.imanCuadricula) }
     }
@@ -993,7 +1213,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _ui.update { it.copy(imanAngulos = !it.imanAngulos) }
     }
 
-    fun seleccionarForma(forma: FormaGeometrica) {
+    fun seleccionarForma(forma: ModoForma) {
+        if (forma != ModoForma.SPLINE) cancelarSplineActivo()
+        deseleccionarSeleccionActiva()
+        deseleccionarImagen()
         _ui.update {
             it.copy(
                 formaActiva = forma,
@@ -1003,9 +1226,1636 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun alternarRellenoForma() {
+        _ui.update { it.copy(rellenoFormaActivo = !it.rellenoFormaActivo) }
+    }
+
     fun notificarAccionInsertar(etiqueta: String) {
         cerrarPopovers()
-        mostrarAvisoTemporal("$etiqueta disponible en la siguiente subfase del editor")
+        when (etiqueta) {
+            "Fórmula LaTeX (Σ)" -> iniciarFormulaLatexEnPaginaActual()
+            "Puntero láser" -> activarPunteroLaser()
+            "Modo presentación" -> alternarModoPresentacion(true)
+            "Audio sincronizado" -> activarModoPlayAudio()
+            else -> mostrarAvisoTemporal(etiqueta)
+        }
+    }
+
+    // --- Fórmula LaTeX offline `<teximage>` (`F5.1`, 100% compatible con Xournal++ 1.3.8) ---
+
+    fun iniciarFormulaLatexEnPaginaActual() {
+        val st = _ui.value
+        val doc = st.documento ?: return
+        val pagIdx = (st.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val pag = doc.paginas[pagIdx]
+        if (pag.capas.isEmpty()) pag.asegurarCapaActiva()
+        val capaIdx = st.capaActivaIndice.coerceIn(0, pag.capas.lastIndex)
+        val ptr = ultimoPuntoSobrePapelPt
+        val xPt = if (ptr != null && ptr.first == pagIdx) ptr.second.coerceIn(24f, pag.width - 140f) else pag.width * 0.22f
+        val yPt = if (ptr != null && ptr.first == pagIdx) ptr.third.coerceIn(24f, pag.height - 80f) else pag.height * 0.28f
+        cerrarPopovers()
+        deseleccionarSeleccionActiva()
+        _ui.update {
+            it.copy(
+                edicionLatex = EstadoEdicionLatex(
+                    paginaIndice = pagIdx,
+                    capaIndice = capaIdx,
+                    xPt = xPt,
+                    yPt = yPt,
+                    latex = "",
+                    tamanoBasePt = 16f,
+                ),
+            )
+        }
+    }
+
+    fun editarLatexDeSeleccionActiva(): Boolean {
+        val sel = _ui.value.seleccionActiva ?: return false
+        if (sel.items.size != 1) return false
+        val item = sel.items[0]
+        val doc = _ui.value.documento ?: return false
+        val el = doc.paginas.getOrNull(sel.paginaIndice)?.capas?.getOrNull(item.capaIndice)
+            ?.elementos?.firstOrNull { it.id == item.elementoId } as? ElementoPagina.TexImage ?: return false
+        deseleccionarSeleccionActiva()
+        _ui.update {
+            it.copy(
+                edicionLatex = EstadoEdicionLatex(
+                    paginaIndice = sel.paginaIndice,
+                    capaIndice = item.capaIndice,
+                    xPt = el.left,
+                    yPt = el.top,
+                    latex = el.latexText,
+                    tamanoBasePt = 16f,
+                    elementoOriginalId = el.id,
+                    rectOriginalPt = el.boundingBox(),
+                ),
+            )
+        }
+        return true
+    }
+
+    fun actualizarBorradorLatex(transformar: (EstadoEdicionLatex) -> EstadoEdicionLatex) {
+        _ui.update { st ->
+            val actual = st.edicionLatex ?: return@update st
+            st.copy(edicionLatex = transformar(actual))
+        }
+    }
+
+    fun cancelarEdicionLatex() {
+        _ui.update { it.copy(edicionLatex = null) }
+    }
+
+    fun confirmarEdicionLatex() {
+        val ed = _ui.value.edicionLatex ?: return
+        val doc = _ui.value.documento ?: run {
+            _ui.update { it.copy(edicionLatex = null) }
+            return
+        }
+        val hist = historialActual() ?: run {
+            _ui.update { it.copy(edicionLatex = null) }
+            return
+        }
+        val latex = ed.latex.trim()
+        if (latex.isEmpty()) {
+            _ui.update { it.copy(edicionLatex = null) }
+            return
+        }
+        val pagina = doc.paginas.getOrNull(ed.paginaIndice) ?: run {
+            _ui.update { it.copy(edicionLatex = null) }
+            return
+        }
+        if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
+        val capaIdx = ed.capaIndice.coerceIn(0, pagina.capas.lastIndex)
+
+        val render = RenderizadorLatex.renderizar(
+            latex = latex,
+            tamanoPt = ed.tamanoBasePt,
+            colorTintaArgb = RenderizadorLatex.COLOR_TINTA_XOPP_ARGB,
+        )
+        try {
+            val w = render.anchoPt.coerceIn(12f, (pagina.width - 24f).coerceAtLeast(12f))
+            val h = render.altoPt.coerceIn(12f, (pagina.height - 24f).coerceAtLeast(12f))
+            val left = ed.xPt.coerceIn(12f, (pagina.width - w - 12f).coerceAtLeast(12f))
+            val top = ed.yPt.coerceIn(12f, (pagina.height - h - 12f).coerceAtLeast(12f))
+            val origId = ed.elementoOriginalId
+            val orig = if (origId != null) {
+                pagina.capas.getOrNull(capaIdx)?.elementos?.firstOrNull { it.id == origId } as? ElementoPagina.TexImage
+            } else {
+                null
+            }
+            val cmd = if (orig != null) {
+                val nuevo = ElementoPagina.TexImage(
+                    left = left,
+                    top = top,
+                    right = left + w,
+                    bottom = top + h,
+                    latexText = latex,
+                    previewBytes = render.pngBytes,
+                    id = orig.id,
+                )
+                ComandoDocumento.ReemplazarElemento(ed.paginaIndice, capaIdx, orig, nuevo)
+            } else {
+                val nuevo = ElementoPagina.TexImage(
+                    left = left,
+                    top = top,
+                    right = left + w,
+                    bottom = top + h,
+                    latexText = latex,
+                    previewBytes = render.pngBytes,
+                )
+                ComandoDocumento.AgregarElemento(ed.paginaIndice, capaIdx, nuevo)
+            }
+            val efecto = hist.ejecutar(doc, cmd)
+            _ui.update { it.copy(edicionLatex = null) }
+            aplicarEfectoPostComando(doc, efecto, hist)
+            mostrarAvisoTemporal(if (orig != null) "Fórmula actualizada" else "Fórmula LaTeX añadida")
+        } finally {
+            render.bitmap.recycle()
+        }
+    }
+
+    // --- Puntero láser efímero y Modo Presentación (`F5.2`) ---
+
+    fun activarPunteroLaser(modo: ModoLaser = _ui.value.modoLaser) {
+        cerrarPopovers()
+        deseleccionarSeleccionActiva()
+        cancelarSplineActivo()
+        _ui.update {
+            it.copy(
+                herramientaActiva = HerramientaEditor.LASER,
+                modoLaser = modo,
+                popoverAbierto = PopoverEditor.NINGUNO,
+            )
+        }
+        mostrarAvisoTemporal("Puntero láser (${modo.etiqueta})")
+    }
+
+    fun cambiarModoLaser(modo: ModoLaser) {
+        _ui.update { it.copy(modoLaser = modo, herramientaActiva = HerramientaEditor.LASER) }
+    }
+
+    fun agregarPuntoLaser(paginaIndice: Int, xPt: Float, yPt: Float) {
+        val ahora = SystemClock.uptimeMillis()
+        val corte = ahora - (DURACION_LASER_MS + 100L)
+        val modo = _ui.value.modoLaser
+        _overlays.update { ov ->
+            val filtrados = ArrayList<PuntoLaser>(ov.puntosLaser.size + 1)
+            for (p in ov.puntosLaser) {
+                if (p.tiempoMs >= corte) filtrados.add(p)
+            }
+            filtrados.add(PuntoLaser(paginaIndice, xPt, yPt, ahora, modo))
+            if (filtrados.size > 240) {
+                filtrados.subList(0, filtrados.size - 240).clear()
+            }
+            ov.copy(puntosLaser = filtrados)
+        }
+    }
+
+    fun limpiarPuntosLaserExpirados(forzarTodo: Boolean = false) {
+        if (forzarTodo) {
+            if (_overlays.value.puntosLaser.isNotEmpty()) {
+                _overlays.update { it.copy(puntosLaser = emptyList()) }
+            }
+            return
+        }
+        val corte = SystemClock.uptimeMillis() - (DURACION_LASER_MS + 100L)
+        _overlays.update { ov ->
+            if (ov.puntosLaser.isEmpty()) return@update ov
+            val filtrados = ov.puntosLaser.filter { it.tiempoMs >= corte }
+            if (filtrados.size == ov.puntosLaser.size) ov else ov.copy(puntosLaser = filtrados)
+        }
+    }
+
+    fun alternarModoPresentacion(activar: Boolean? = null) {
+        val nuevo = activar ?: !_ui.value.modoPresentacion
+        cerrarPopovers()
+        if (nuevo) {
+            deseleccionarSeleccionActiva()
+            cancelarSplineActivo()
+        }
+        _ui.update {
+            it.copy(
+                modoPresentacion = nuevo,
+                herramientaActiva = if (nuevo) HerramientaEditor.LASER else it.herramientaActiva,
+                popoverAbierto = PopoverEditor.NINGUNO,
+            )
+        }
+        mostrarAvisoTemporal(if (nuevo) "Modo presentación" else "Edición restaurada")
+    }
+
+    // --- Grabación y reproducción directa de audio sobre la hoja (`F5.3` / `F5.A4`, `.m4a` + `fn`/`ts`) ---
+
+    fun activarModoPlayAudio() {
+        cerrarPopovers()
+        deseleccionarSeleccionActiva()
+        refrescarAudiosDelDocumento()
+        _ui.update {
+            it.copy(
+                herramientaActiva = HerramientaEditor.PLAY_AUDIO,
+                popoverAbierto = PopoverEditor.NINGUNO,
+            )
+        }
+        val nClips = _ui.value.audio.clips.size
+        val msg = if (nClips > 0) {
+            "Toca una ficha de audio, Clips ($nClips) o ● Grabar"
+        } else {
+            "Toca la hoja para ubicar el audio o pulsa ● Grabar"
+        }
+        mostrarAvisoTemporal(msg)
+    }
+
+    fun alternarListaClipsAudio() {
+        refrescarAudiosDelDocumento()
+        _ui.update { st ->
+            st.copy(audio = st.audio.copy(mostrarListaClips = !st.audio.mostrarListaClips))
+        }
+    }
+
+    fun cerrarListaClipsAudio() {
+        if (_ui.value.audio.mostrarListaClips) {
+            _ui.update { st -> st.copy(audio = st.audio.copy(mostrarListaClips = false)) }
+        }
+    }
+
+    /** Escanea los `.m4a` del cuaderno y los marcadores en el documento para reflejarlos en la hoja y la píldora (`F5.A4`). */
+    fun refrescarAudiosDelDocumento(docParam: Documento? = _ui.value.documento) {
+        val doc = docParam ?: return
+        val docId = doc.docId
+        if (docId.isBlank()) return
+        val rutas = repositorio.journal.rutas(docId)
+        val archivos = RelojAudioSincronizado.listarArchivosAudioEnDirectorio(rutas.directorio)
+        val duracionPorArchivo = HashMap<String, Long>(archivos.size)
+        for (f in archivos) {
+            duracionPorArchivo[f.name] = controladorAudio.obtenerDuracionMs(f)
+        }
+
+        val marcadoresCrudos = RelojAudioSincronizado.extraerMarcadoresDeDocumento(doc)
+        val indicePorArchivo = LinkedHashMap<String, Int>()
+        archivos.forEachIndexed { idx, f -> indicePorArchivo[f.name] = idx + 1 }
+        marcadoresCrudos.forEach { m ->
+            if (m.archivo !in indicePorArchivo) {
+                indicePorArchivo[m.archivo] = indicePorArchivo.size + 1
+            }
+        }
+
+        val paginaPorArchivo = HashMap<String, Int>()
+        val marcadoresUi = marcadoresCrudos.map { m ->
+            paginaPorArchivo.putIfAbsent(m.archivo, m.paginaIndice)
+            val dur = duracionPorArchivo[m.archivo] ?: 0L
+            val num = indicePorArchivo[m.archivo] ?: 1
+            val nombreBase = RelojAudioSincronizado.etiquetaLegibleArchivo(m.archivo, num)
+            val etiq = if (dur > 0L) {
+                "$nombreBase · ${formatearDuracionCortaAudio(dur)}"
+            } else {
+                nombreBase
+            }
+            MarcadorAudioEnHoja(
+                paginaIndice = m.paginaIndice,
+                capaIndice = m.capaIndice,
+                elementoId = m.elementoId,
+                xPt = m.xPt,
+                yPt = m.yPt,
+                archivo = m.archivo,
+                tsMs = m.tsMs,
+                duracionMs = dur,
+                etiqueta = etiq,
+            )
+        }
+
+        val clipsUi = archivos.mapIndexed { idx, f ->
+            ClipAudioCuadernoUi(
+                archivo = f.name,
+                etiqueta = RelojAudioSincronizado.etiquetaLegibleArchivo(f.name, idx + 1),
+                duracionMs = duracionPorArchivo[f.name] ?: 0L,
+                paginaIndice = paginaPorArchivo[f.name],
+                tieneMarcadorEnHoja = f.name in paginaPorArchivo,
+            )
+        }
+
+        val rep = controladorAudio.estadoReproduccion()
+        _ui.update { st ->
+            st.copy(
+                audio = st.audio.copy(
+                    clips = clipsUi,
+                    mostrarListaClips = if (clipsUi.isEmpty()) false else st.audio.mostrarListaClips,
+                ),
+            )
+        }
+        _overlays.update { ov ->
+            ov.copy(
+                marcadoresAudio = marcadoresUi,
+                archivoAudioReproduciendo = rep.archivo,
+                audioReproduciendoActivo = rep.reproduciendo,
+            )
+        }
+    }
+
+    private fun formatearDuracionCortaAudio(ms: Long): String {
+        val seg = (ms / 1000L).coerceAtLeast(0L)
+        return String.format(java.util.Locale.US, "%d:%02d", seg / 60L, seg % 60L)
+    }
+
+    private fun asegurarTickerAudio() {
+        if (jobTickerAudio?.isActive == true) return
+        jobTickerAudio = viewModelScope.launch {
+            while (true) {
+                delay(250L)
+                val reloj = controladorAudio.reloj
+                val rep = controladorAudio.estadoReproduccion()
+                val activo = reloj.grabando || rep.archivo != null
+                _ui.update { st ->
+                    st.copy(
+                        audio = st.audio.copy(
+                            grabando = reloj.grabando,
+                            grabacionPausada = reloj.pausado,
+                            archivoGrabando = reloj.archivoActual,
+                            tiempoGrabacionMs = reloj.transcurridoMs(),
+                            reproduciendo = rep.reproduciendo,
+                            archivoReproduciendo = rep.archivo,
+                            posicionReproduccionMs = rep.posicionMs,
+                            duracionReproduccionMs = rep.duracionMs,
+                        ),
+                    )
+                }
+                _overlays.update { ov ->
+                    ov.copy(
+                        archivoAudioReproduciendo = rep.archivo,
+                        audioReproduciendoActivo = rep.reproduciendo,
+                    )
+                }
+                if (!activo) break
+            }
+        }
+    }
+
+    fun iniciarGrabacionAudio(): Boolean {
+        val st = _ui.value
+        val doc = st.documento ?: return false
+        val docId = st.docActivoId
+        if (docId.isBlank()) return false
+        val rutas = repositorio.journal.rutas(docId)
+        val nombre = "audio_${System.currentTimeMillis()}.m4a"
+        val ok = controladorAudio.iniciarGrabacion(rutas.directorio, nombre)
+        if (ok) {
+            // Colocar inmediatamente la ficha/marcador visible en el punto elegido de la hoja (`F5.A4`)
+            colocarMarcadorAudioEnHoja(doc, nombre)
+            _ui.update { actual ->
+                actual.copy(
+                    audio = actual.audio.copy(
+                        grabando = true,
+                        grabacionPausada = false,
+                        archivoGrabando = nombre,
+                        tiempoGrabacionMs = 0L,
+                        mostrarListaClips = false,
+                    ),
+                )
+            }
+            refrescarAudiosDelDocumento(doc)
+            asegurarTickerAudio()
+            mostrarAvisoTemporal("Grabando audio sobre la hoja")
+        } else {
+            mostrarAvisoTemporal("No se pudo iniciar la grabación de audio")
+        }
+        return ok
+    }
+
+    private fun colocarMarcadorAudioEnHoja(doc: Documento, nombreArchivo: String) {
+        val hist = historialActual() ?: return
+        val st = _ui.value
+        val pagActualIdx = (st.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val ancla = puntoAnclaAudioPt ?: ultimoPuntoSobrePapelPt?.takeIf { it.first == pagActualIdx }
+        val pagIdx = (ancla?.first ?: pagActualIdx).coerceIn(0, doc.paginas.lastIndex)
+        val pagina = doc.paginas.getOrNull(pagIdx) ?: return
+        if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
+        val capaIdx = st.capaActivaIndice.coerceIn(0, pagina.capas.lastIndex)
+
+        val existentesEnPag = _overlays.value.marcadoresAudio.count { it.paginaIndice == pagIdx }
+        val xPt = (ancla?.second ?: 56f).coerceIn(24f, (pagina.width - 140f).coerceAtLeast(24f))
+        val yPt = (ancla?.third ?: (76f + existentesEnPag * 54f)).coerceIn(32f, (pagina.height - 44f).coerceAtLeast(32f))
+        puntoAnclaAudioPt = null
+
+        val trazoAncla = RelojAudioSincronizado.crearTrazoAnclaAudio(
+            xPt = xPt,
+            yPt = yPt,
+            nombreArchivo = nombreArchivo,
+            tsMs = 0L,
+        )
+        val efecto = hist.ejecutar(doc, ComandoDocumento.AgregarElemento(pagIdx, capaIdx, trazoAncla))
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
+
+    fun pausarOReanudarGrabacionAudio() {
+        if (!controladorAudio.reloj.grabando) return
+        if (controladorAudio.pausarOReanudarGrabacion()) {
+            _ui.update { st ->
+                st.copy(
+                    audio = st.audio.copy(
+                        grabacionPausada = controladorAudio.reloj.pausado,
+                        tiempoGrabacionMs = controladorAudio.reloj.transcurridoMs(),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun detenerGrabacionAudio() {
+        val archivo = controladorAudio.detenerGrabacion()
+        _ui.update { st ->
+            st.copy(
+                audio = st.audio.copy(
+                    grabando = false,
+                    grabacionPausada = false,
+                    archivoGrabando = null,
+                    tiempoGrabacionMs = 0L,
+                ),
+            )
+        }
+        refrescarAudiosDelDocumento()
+        if (archivo != null) {
+            mostrarAvisoTemporal("Audio guardado en la hoja")
+        }
+    }
+
+    /**
+     * Toque sobre la hoja en modo Audio (`F5.A4`):
+     * 1. Si toca un trazo etiquetado con audio, reproduce desde su timestamp exacto.
+     * 2. Si toca espacio libre de la hoja, fija el punto exacto donde se colocará el próximo audio.
+     */
+    fun alTocarHojaEnModoAudio(paginaIndice: Int, xPt: Float, yPt: Float): Boolean {
+        val doc = _ui.value.documento ?: return false
+        val pagina = doc.paginas.getOrNull(paginaIndice) ?: return false
+        for (cIdx in pagina.capas.indices.reversed()) {
+            val capa = pagina.capas[cIdx]
+            if (!capa.visible) continue
+            val match = capa.elementos.lastOrNull { el ->
+                el is ElementoPagina.Trazo &&
+                    !el.audioFn.isNullOrBlank() &&
+                    el.boundingBox().expandido(12f).contiene(xPt, yPt)
+            } as? ElementoPagina.Trazo
+            if (match != null) {
+                return reproducirOPausarAudioArchivo(match.audioFn!!, match.audioTs ?: 0L)
+            }
+        }
+        puntoAnclaAudioPt = Triple(paginaIndice, xPt, yPt)
+        mostrarAvisoTemporal("Ubicación elegida · Pulsa ● Grabar")
+        return true
+    }
+
+    /** Reproducción / pausa en 1 toque al pulsar una ficha de audio visible sobre la hoja (`F5.A4`). */
+    fun alTocarMarcadorAudio(marcador: MarcadorAudioEnHoja): Boolean =
+        reproducirOPausarAudioArchivo(marcador.archivo, marcador.tsMs)
+
+    fun reproducirAudioDeSeleccionActiva(): Boolean {
+        val sel = _ui.value.seleccionActiva ?: return false
+        if (sel.items.size != 1) return false
+        val item = sel.items[0]
+        val doc = _ui.value.documento ?: return false
+        val trazo = doc.paginas.getOrNull(sel.paginaIndice)?.capas?.getOrNull(item.capaIndice)
+            ?.elementos?.firstOrNull { it.id == item.elementoId } as? ElementoPagina.Trazo ?: return false
+        val fn = trazo.audioFn?.takeIf { it.isNotBlank() } ?: return false
+        return reproducirOPausarAudioArchivo(fn, trazo.audioTs ?: 0L)
+    }
+
+    /** Reproduce o alterna pausa/reanudación directa de un archivo `.m4a` del cuaderno (`F5.A4`). */
+    fun reproducirOPausarAudioArchivo(nombreArchivo: String, tsMs: Long = 0L): Boolean {
+        val repActual = controladorAudio.estadoReproduccion()
+        if (repActual.archivo == nombreArchivo && tsMs == 0L) {
+            pausarOReanudarReproduccionAudio()
+            return true
+        }
+        val docId = _ui.value.docActivoId
+        val rutas = if (docId.isNotBlank()) repositorio.journal.rutas(docId) else null
+        val ok = controladorAudio.reproducirDesde(
+            directorioCuaderno = rutas?.directorio,
+            carpetaXoppFallback = rutas?.archivoXopp?.parentFile,
+            nombreArchivo = nombreArchivo,
+            tsMs = tsMs,
+        )
+        if (ok) {
+            val rep = controladorAudio.estadoReproduccion()
+            _ui.update { st ->
+                st.copy(
+                    audio = st.audio.copy(
+                        reproduciendo = rep.reproduciendo,
+                        archivoReproduciendo = rep.archivo,
+                        posicionReproduccionMs = rep.posicionMs,
+                        duracionReproduccionMs = rep.duracionMs,
+                        mostrarListaClips = false,
+                    ),
+                )
+            }
+            _overlays.update { ov ->
+                ov.copy(
+                    archivoAudioReproduciendo = rep.archivo,
+                    audioReproduciendoActivo = rep.reproduciendo,
+                )
+            }
+            asegurarTickerAudio()
+        } else {
+            mostrarAvisoTemporal("Archivo de audio no encontrado")
+        }
+        return ok
+    }
+
+    fun eliminarClipAudio(nombreArchivo: String) {
+        if (controladorAudio.estadoReproduccion().archivo == nombreArchivo) {
+            detenerReproduccionAudio()
+        }
+        val docId = _ui.value.docActivoId
+        if (docId.isNotBlank()) {
+            val rutas = repositorio.journal.rutas(docId)
+            File(rutas.directorio, nombreArchivo).delete()
+        }
+        val doc = _ui.value.documento
+        val hist = historialActual()
+        if (doc != null && hist != null) {
+            for (pIdx in doc.paginas.indices) {
+                val pag = doc.paginas[pIdx]
+                val antesPorCapa = LinkedHashMap<Int, List<ElementoPagina>>()
+                val despuesPorCapa = LinkedHashMap<Int, List<ElementoPagina>>()
+                var region: RectanguloPt? = null
+                for (cIdx in pag.capas.indices) {
+                    val capa = pag.capas[cIdx]
+                    val aEliminar = capa.elementos.filter { el ->
+                        el is ElementoPagina.Trazo &&
+                            RelojAudioSincronizado.esTrazoAnclaAudio(el) &&
+                            el.audioFn == nombreArchivo
+                    }
+                    if (aEliminar.isNotEmpty()) {
+                        antesPorCapa[cIdx] = capa.elementos.map { it.copiarProfundo() }
+                        val idsElim = aEliminar.map { it.id }.toSet()
+                        despuesPorCapa[cIdx] = capa.elementos.filter { it.id !in idsElim }.map { it.copiarProfundo() }
+                        aEliminar.forEach { region = unirRectsNulable(region, it.boundingBox()) }
+                    }
+                }
+                if (antesPorCapa.isNotEmpty()) {
+                    val efecto = hist.ejecutar(
+                        doc,
+                        ComandoDocumento.ModificarMultiplesCapas(pIdx, antesPorCapa, despuesPorCapa, region),
+                    )
+                    aplicarEfectoPostComando(doc, efecto, hist)
+                }
+            }
+        }
+        refrescarAudiosDelDocumento()
+        mostrarAvisoTemporal("Audio eliminado")
+    }
+
+    fun pausarOReanudarReproduccionAudio() {
+        if (controladorAudio.pausarOReanudarReproduccion()) {
+            val rep = controladorAudio.estadoReproduccion()
+            _ui.update { st ->
+                st.copy(
+                    audio = st.audio.copy(
+                        reproduciendo = rep.reproduciendo,
+                        posicionReproduccionMs = rep.posicionMs,
+                    ),
+                )
+            }
+            _overlays.update { ov ->
+                ov.copy(
+                    archivoAudioReproduciendo = rep.archivo,
+                    audioReproduciendoActivo = rep.reproduciendo,
+                )
+            }
+        }
+    }
+
+    fun detenerReproduccionAudio() {
+        controladorAudio.detenerReproduccion()
+        _ui.update { st ->
+            st.copy(
+                audio = st.audio.copy(
+                    reproduciendo = false,
+                    archivoReproduciendo = null,
+                    posicionReproduccionMs = 0L,
+                    duracionReproduccionMs = 0L,
+                ),
+            )
+        }
+        _overlays.update { ov ->
+            ov.copy(
+                archivoAudioReproduciendo = null,
+                audioReproduciendoActivo = false,
+            )
+        }
+    }
+
+    // --- Formas, Spline y Auto-formas (`F4.2`, reutiliza `MotorFormas` de `nucleo/`) ---
+
+    fun iniciarGestoForma(paginaIndice: Int, xPt: Float, yPt: Float, colores: ColoresPapelCalmo) {
+        val st = _ui.value
+        if (st.formaActiva == ModoForma.SPLINE) {
+            if (splinePaginaIdx != paginaIndice && nodosSplineActivos.isNotEmpty()) {
+                nodosSplineActivos.clear()
+            }
+            splinePaginaIdx = paginaIndice
+            val pt = MotorFormas.ajustarPunto(xPt, yPt, st.imanCuadricula)
+            nodosSplineActivos.add(pt)
+            actualizarVistaPreviaSpline(colores)
+            return
+        }
+        formaArrastrePaginaIdx = paginaIndice
+        formaInicioXPt = xPt
+        formaInicioYPt = yPt
+        actualizarVistaPreviaForma(paginaIndice, xPt, yPt, colores)
+    }
+
+    fun moverGestoForma(xPt: Float, yPt: Float, colores: ColoresPapelCalmo) {
+        if (formaArrastrePaginaIdx < 0) return
+        actualizarVistaPreviaForma(formaArrastrePaginaIdx, xPt, yPt, colores)
+    }
+
+    fun finalizarGestoForma(xPt: Float, yPt: Float, colores: ColoresPapelCalmo) {
+        val pagIdx = formaArrastrePaginaIdx
+        formaArrastrePaginaIdx = -1
+        if (pagIdx < 0) return
+        val st = _ui.value
+        val cfg = st.aConfiguracionTrazo(colores)
+        val trazos = MotorFormas.generarTrazosForma(
+            modo = st.formaActiva,
+            x0Pt = formaInicioXPt,
+            y0Pt = formaInicioYPt,
+            x1Pt = xPt,
+            y1Pt = yPt,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = cfg.colorArgb,
+            anchoBasePt = cfg.anchoBasePt,
+            estiloLinea = cfg.estiloLinea,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+            imanCuadricula = st.imanCuadricula,
+            imanAngulos = st.imanAngulos,
+        )
+        _overlays.update { it.copy(formaViva = null) }
+        if (trazos.isNotEmpty()) {
+            insertarTrazosAtomicos(pagIdx, trazos)
+        }
+    }
+
+    fun cancelarGestoForma() {
+        formaArrastrePaginaIdx = -1
+        if (_overlays.value.formaViva != null && _overlays.value.formaViva?.modo != ModoForma.SPLINE) {
+            _overlays.update { it.copy(formaViva = null) }
+        }
+    }
+
+    private fun actualizarVistaPreviaForma(pagIdx: Int, xPt: Float, yPt: Float, colores: ColoresPapelCalmo) {
+        val st = _ui.value
+        val cfg = st.aConfiguracionTrazo(colores)
+        val trazos = MotorFormas.generarTrazosForma(
+            modo = st.formaActiva,
+            x0Pt = formaInicioXPt,
+            y0Pt = formaInicioYPt,
+            x1Pt = xPt,
+            y1Pt = yPt,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = cfg.colorArgb,
+            anchoBasePt = cfg.anchoBasePt,
+            estiloLinea = cfg.estiloLinea,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+            imanCuadricula = st.imanCuadricula,
+            imanAngulos = st.imanAngulos,
+        )
+        _overlays.update { it.copy(formaViva = VistaPreviaFormaViva(pagIdx, st.formaActiva, trazos)) }
+    }
+
+    private fun actualizarVistaPreviaSpline(colores: ColoresPapelCalmo) {
+        val st = _ui.value
+        val cfg = st.aConfiguracionTrazo(colores)
+        val trazo = MotorFormas.generarSpline(
+            nodosPt = nodosSplineActivos,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = cfg.colorArgb,
+            anchoBasePt = cfg.anchoBasePt,
+            estiloLinea = cfg.estiloLinea,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+        )
+        _overlays.update {
+            it.copy(
+                formaViva = VistaPreviaFormaViva(
+                    paginaIndice = splinePaginaIdx,
+                    modo = ModoForma.SPLINE,
+                    trazos = if (trazo != null) listOf(trazo) else emptyList(),
+                    nodosSplinePt = nodosSplineActivos.toList(),
+                ),
+            )
+        }
+        _ui.update { it.copy(nodosSplinePendientes = nodosSplineActivos.size) }
+    }
+
+    fun confirmarSplineActivo(colores: ColoresPapelCalmo) {
+        if (nodosSplineActivos.size < 2) {
+            cancelarSplineActivo()
+            return
+        }
+        val st = _ui.value
+        val cfg = st.aConfiguracionTrazo(colores)
+        val trazo = MotorFormas.generarSpline(
+            nodosPt = nodosSplineActivos,
+            tool = HerramientaTrazo.PEN,
+            colorArgb = cfg.colorArgb,
+            anchoBasePt = cfg.anchoBasePt,
+            estiloLinea = cfg.estiloLinea,
+            rellenoAlpha = if (st.rellenoFormaActivo) 64 else null,
+        )
+        val pagIdx = splinePaginaIdx
+        nodosSplineActivos.clear()
+        _overlays.update { it.copy(formaViva = null) }
+        _ui.update { it.copy(nodosSplinePendientes = 0) }
+        if (trazo != null) {
+            insertarTrazosAtomicos(pagIdx, listOf(trazo))
+            mostrarAvisoTemporal("Curva Spline añadida")
+        }
+    }
+
+    fun cancelarSplineActivo() {
+        if (nodosSplineActivos.isEmpty() && _overlays.value.formaViva?.modo != ModoForma.SPLINE) return
+        nodosSplineActivos.clear()
+        if (_overlays.value.formaViva?.modo == ModoForma.SPLINE) {
+            _overlays.update { it.copy(formaViva = null) }
+        }
+        _ui.update { it.copy(nodosSplinePendientes = 0) }
+    }
+
+    fun aplicarAutoFormaDesdeLienzo(paginaIndice: Int, capaIndice: Int, resultado: ResultadoAutoForma) {
+        if (resultado.tipo == TipoFormaReconocida.NINGUNA || resultado.trazos.isEmpty()) return
+        insertarTrazosAtomicos(paginaIndice, resultado.trazos, capaForzada = capaIndice)
+        val nombre = when (resultado.tipo) {
+            TipoFormaReconocida.RECTA -> "Recta"
+            TipoFormaReconocida.RECTANGULO -> "Rectángulo"
+            TipoFormaReconocida.TRIANGULO -> "Triángulo"
+            TipoFormaReconocida.ELIPSE -> "Elipse"
+            TipoFormaReconocida.FLECHA -> "Flecha"
+            TipoFormaReconocida.NINGUNA -> "Forma"
+        }
+        mostrarAvisoTemporal("Auto-forma: $nombre")
+    }
+
+    private fun insertarTrazosAtomicos(
+        paginaIndice: Int,
+        trazos: List<ElementoPagina.Trazo>,
+        capaForzada: Int? = null,
+    ) {
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(paginaIndice) ?: return
+        if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
+        val capaIdx = (capaForzada ?: _ui.value.capaActivaIndice).coerceIn(0, pagina.capas.lastIndex)
+        val trazosFinales = if (controladorAudio.reloj.grabando) {
+            trazos.map { controladorAudio.reloj.etiquetarTrazo(it) }
+        } else {
+            trazos
+        }
+        val cmd = if (trazosFinales.size == 1) {
+            ComandoDocumento.AgregarElemento(paginaIndice, capaIdx, trazosFinales[0])
+        } else {
+            val capa = pagina.capas[capaIdx]
+            val antes = capa.elementos.map { it.copiarProfundo() }
+            val despues = ArrayList<ElementoPagina>(antes.size + trazosFinales.size).apply {
+                addAll(antes)
+                addAll(trazosFinales)
+            }
+            var region: RectanguloPt? = null
+            for (t in trazosFinales) region = unirRectsNulable(region, t.boundingBox())
+            ComandoDocumento.ModificarMultiplesCapas(
+                paginaIndice = paginaIndice,
+                antesPorCapa = mapOf(capaIdx to antes),
+                despuesPorCapa = mapOf(capaIdx to despues),
+                regionSuciaPt = region,
+            )
+        }
+        val efecto = hist.ejecutar(doc, cmd)
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
+
+    // --- Selección Avanzada (`F4.3`, reutiliza `MotorSeleccion` de `nucleo/`) ---
+
+    fun registrarPuntoSobrePapel(paginaIndice: Int, xPt: Float, yPt: Float) {
+        ultimoPuntoSobrePapelPt = Triple(paginaIndice, xPt, yPt)
+    }
+
+    fun hitTestSeleccionActiva(
+        paginaIndice: Int,
+        xPt: Float,
+        yPt: Float,
+        escalaPxPorPt: Float,
+        densidad: Float = app.resources.displayMetrics.density,
+    ): ZonaManijaSeleccion {
+        val sel = _ui.value.seleccionActiva ?: return ZonaManijaSeleccion.NINGUNA
+        if (sel.paginaIndice != paginaIndice || sel.estaVacia) return ZonaManijaSeleccion.NINGUNA
+        val cajaEfectiva = selCajaActualVivaPt ?: sel.cajaPt
+        return calcularZonaSeleccion(
+            cajaPt = cajaEfectiva,
+            xPt = xPt,
+            yPt = yPt,
+            escalaPxPorPt = escalaPxPorPt,
+            densidad = densidad,
+        )
+    }
+
+    fun iniciarArrastreSeleccion(
+        paginaIndice: Int,
+        xPt: Float,
+        yPt: Float,
+        zona: ZonaManijaSeleccion,
+    ): Boolean {
+        val sel = _ui.value.seleccionActiva ?: return false
+        val doc = _ui.value.documento ?: return false
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return false
+        if (sel.paginaIndice != paginaIndice || zona == ZonaManijaSeleccion.NINGUNA) return false
+
+        selZonaArrastre = zona
+        selInicioXPt = xPt
+        selInicioYPt = yPt
+        selCajaInicialPt = sel.cajaPt
+        selCajaActualVivaPt = sel.cajaPt
+        val cx = (sel.cajaPt.left + sel.cajaPt.right) * 0.5f
+        val cy = (sel.cajaPt.top + sel.cajaPt.bottom) * 0.5f
+        selAnguloInicioRad = atan2((yPt - cy).toDouble(), (xPt - cx).toDouble())
+        selHuboCambioArrastre = false
+
+        val capasInvolucradas = sel.items.mapTo(HashSet()) { it.capaIndice }
+        val antes = LinkedHashMap<Int, List<ElementoPagina>>()
+        val baseIds = HashMap<Long, ElementoPagina>()
+        val baseEnOrden = ArrayList<ElementoPagina>(sel.items.size)
+        val idsSel = sel.idsSet
+        for (cIdx in pagina.capas.indices) {
+            if (cIdx !in capasInvolucradas) continue
+            val capa = pagina.capas[cIdx]
+            val copias = capa.elementos.map { it.copiarProfundo() }
+            antes[cIdx] = copias
+            for (el in copias) {
+                if (el.id in idsSel) {
+                    baseIds[el.id] = el
+                    baseEnOrden.add(el)
+                }
+            }
+        }
+        selAntesPorCapa = antes
+        selElementosBasePorId = baseIds
+        selElementosBaseEnOrden = baseEnOrden
+        selUltimosTransformadosPorId = null
+
+        // F5.A3: ocultar los estáticos en CacheTeselas 1 sola vez y renderizar en overlay 120 Hz
+        val arrastreInicial = ArrastreSeleccionVivo(
+            paginaIndice = sel.paginaIndice,
+            idsOcultos = idsSel,
+            elementosVivos = baseEnOrden,
+            cajaActualPt = sel.cajaPt,
+        )
+        onActualizarArrastreSeleccionLienzo?.invoke(arrastreInicial)
+        onOcultarElementosEnTeselas?.invoke(sel.paginaIndice, idsSel, sel.cajaPt)
+        return true
+    }
+
+    fun moverArrastreSeleccion(xPt: Float, yPt: Float) {
+        val sel = _ui.value.seleccionActiva ?: return
+        val cajaIni = selCajaInicialPt ?: return
+        val baseOrden = selElementosBaseEnOrden ?: return
+        if (selZonaArrastre == ZonaManijaSeleccion.NINGUNA) return
+
+        val dxPt = xPt - selInicioXPt
+        val dyPt = yPt - selInicioYPt
+        val wIni = cajaIni.ancho.coerceAtLeast(8f)
+        val hIni = cajaIni.alto.coerceAtLeast(8f)
+        val imanGrid = _ui.value.imanCuadricula
+        val imanAng = _ui.value.imanAngulos
+
+        val transformar: (ElementoPagina) -> ElementoPagina = when (selZonaArrastre) {
+            ZonaManijaSeleccion.CUERPO -> { el ->
+                val dx = if (imanGrid) MotorFormas.ajustarACuadricula(dxPt) else dxPt
+                val dy = if (imanGrid) MotorFormas.ajustarACuadricula(dyPt) else dyPt
+                MotorSeleccion.trasladarElemento(el, dx, dy)
+            }
+            ZonaManijaSeleccion.ESQUINA_SE -> { el ->
+                val sx = ((xPt - cajaIni.left) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((yPt - cajaIni.top) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.left, cajaIni.top, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_SO -> { el ->
+                val sx = ((cajaIni.right - xPt) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((yPt - cajaIni.top) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.right, cajaIni.top, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_NE -> { el ->
+                val sx = ((xPt - cajaIni.left) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((cajaIni.bottom - yPt) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.left, cajaIni.bottom, sx, sy)
+            }
+            ZonaManijaSeleccion.ESQUINA_NO -> { el ->
+                val sx = ((cajaIni.right - xPt) / wIni).coerceIn(0.12f, 8f)
+                val sy = ((cajaIni.bottom - yPt) / hIni).coerceIn(0.12f, 8f)
+                MotorSeleccion.escalarElemento(el, cajaIni.right, cajaIni.bottom, sx, sy)
+            }
+            ZonaManijaSeleccion.ROTAR -> {
+                val cx = (cajaIni.left + cajaIni.right) * 0.5f
+                val cy = (cajaIni.top + cajaIni.bottom) * 0.5f
+                val angActual = atan2((yPt - cy).toDouble(), (xPt - cx).toDouble())
+                var deltaDeg = Math.toDegrees(angActual - selAnguloInicioRad).toFloat()
+                if (imanAng) {
+                    val mult = (deltaDeg / 15f).roundToInt() * 15f
+                    if (abs(deltaDeg - mult) <= 4.5f) deltaDeg = mult
+                }
+                val deltaRad = Math.toRadians(deltaDeg.toDouble())
+                val fnRotar: (ElementoPagina) -> ElementoPagina = { el ->
+                    MotorSeleccion.rotarElemento(el, cx, cy, deltaRad)
+                }
+                fnRotar
+            }
+            ZonaManijaSeleccion.NINGUNA -> return
+        }
+
+        // F5.A3: 0 mutaciones al Documento, 0 reindexados y 0 invalidaciones de CacheTeselas en ACTION_MOVE
+        val transformados = ArrayList<ElementoPagina>(baseOrden.size)
+        val mapaTrans = HashMap<Long, ElementoPagina>(baseOrden.size)
+        var nuevaCaja: RectanguloPt? = null
+        for (base in baseOrden) {
+            val nuevo = transformar(base)
+            transformados.add(nuevo)
+            mapaTrans[nuevo.id] = nuevo
+            nuevaCaja = unirRectsNulable(nuevaCaja, nuevo.boundingBox())
+        }
+        val cajaFinal = nuevaCaja ?: cajaIni
+        selUltimosTransformadosPorId = mapaTrans
+        selCajaActualVivaPt = cajaFinal
+        selHuboCambioArrastre = true
+
+        onActualizarArrastreSeleccionLienzo?.invoke(
+            ArrastreSeleccionVivo(
+                paginaIndice = sel.paginaIndice,
+                idsOcultos = sel.idsSet,
+                elementosVivos = transformados,
+                cajaActualPt = cajaFinal,
+            ),
+        )
+    }
+
+    fun finalizarArrastreSeleccion() {
+        val antes = selAntesPorCapa
+        val sel = _ui.value.seleccionActiva
+        val cajaIni = selCajaInicialPt
+        val transformados = selUltimosTransformadosPorId
+        selZonaArrastre = ZonaManijaSeleccion.NINGUNA
+        selAntesPorCapa = null
+        selElementosBasePorId = null
+        selElementosBaseEnOrden = null
+        selUltimosTransformadosPorId = null
+        selCajaInicialPt = null
+        selCajaActualVivaPt = null
+
+        // Limpiar overlay 120 Hz y restaurar visibilidad en CacheTeselas
+        onActualizarArrastreSeleccionLienzo?.invoke(null)
+        onOcultarElementosEnTeselas?.invoke(-1, emptySet(), null)
+
+        if (!selHuboCambioArrastre || antes == null || sel == null || transformados == null) {
+            selHuboCambioArrastre = false
+            if (sel != null && cajaIni != null) {
+                onRefrescarRegionLienzo?.invoke(sel.paginaIndice, cajaIni.expandido(10f))
+            }
+            return
+        }
+        selHuboCambioArrastre = false
+
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return
+
+        // Consolidar 1 sola vez al soltar el lápiz/dedo (`F5.A3`)
+        var regionSucia: RectanguloPt? = cajaIni ?: sel.cajaPt
+        for (capaIdx in antes.keys) {
+            val capa = pagina.capas.getOrNull(capaIdx) ?: continue
+            for (i in capa.elementos.indices) {
+                val actual = capa.elementos[i]
+                val nuevo = transformados[actual.id] ?: continue
+                regionSucia = unirRectsNulable(regionSucia, actual.boundingBox())
+                regionSucia = unirRectsNulable(regionSucia, nuevo.boundingBox())
+                capa.elementos[i] = nuevo
+            }
+        }
+
+        val nuevaSel = MotorSeleccion.recalcularCaja(pagina, sel)
+        val despues = LinkedHashMap<Int, List<ElementoPagina>>()
+        val ops = ArrayList<OperacionJournal>(antes.size)
+        for (capaIdx in antes.keys) {
+            val elems = pagina.capas.getOrNull(capaIdx)?.elementos?.map { it.copiarProfundo() } ?: continue
+            despues[capaIdx] = elems
+            ops.add(OperacionJournal.ReemplazarCapa(sel.paginaIndice, capaIdx, elems))
+        }
+        val regionUnion = (regionSucia ?: nuevaSel?.cajaPt ?: sel.cajaPt).expandido(10f)
+        hist.registrarAplicado(
+            ComandoDocumento.ModificarMultiplesCapas(
+                paginaIndice = sel.paginaIndice,
+                antesPorCapa = antes,
+                despuesPorCapa = despues,
+                regionSuciaPt = regionUnion,
+            ),
+        )
+        doc.modificadoUtc = System.currentTimeMillis()
+        persistirOperacionesJournal(doc.docId, ops)
+
+        onReindexarPaginaLienzo?.invoke(sel.paginaIndice)
+        onRefrescarRegionLienzo?.invoke(sel.paginaIndice, regionUnion)
+        _ui.update { it.copy(seleccionActiva = nuevaSel) }
+        _overlays.update { it.copy(seleccionActiva = nuevaSel, arrastreSeleccion = null) }
+        refrescarEstadoHistorialYCapas(doc, hist)
+        refrescarAudiosDelDocumento(doc)
+    }
+
+    private fun limpiarEstadoArrastreSeleccionSiActivo() {
+        val sel = _ui.value.seleccionActiva
+        val cajaIni = selCajaInicialPt
+        val estabaOculto = selZonaArrastre != ZonaManijaSeleccion.NINGUNA
+        selZonaArrastre = ZonaManijaSeleccion.NINGUNA
+        selAntesPorCapa = null
+        selElementosBasePorId = null
+        selElementosBaseEnOrden = null
+        selUltimosTransformadosPorId = null
+        selCajaInicialPt = null
+        selCajaActualVivaPt = null
+        selHuboCambioArrastre = false
+        if (estabaOculto) {
+            onActualizarArrastreSeleccionLienzo?.invoke(null)
+            onOcultarElementosEnTeselas?.invoke(-1, emptySet(), null)
+            if (sel != null && cajaIni != null) {
+                onRefrescarRegionLienzo?.invoke(sel.paginaIndice, cajaIni.expandido(10f))
+            }
+        }
+    }
+
+    fun iniciarCapturaSeleccion(paginaIndice: Int, xPt: Float, yPt: Float) {
+        val modo = _ui.value.modoSeleccion
+        gestoSelPaginaIdx = paginaIndice
+        gestoSelInicioXPt = xPt
+        gestoSelInicioYPt = yPt
+        gestoSelPts.clear()
+        if (modo == ModoSeleccionUi.LAZO) {
+            gestoSelPts.add(xPt)
+            gestoSelPts.add(yPt)
+            _overlays.update { it.copy(gestoSeleccion = GestoSeleccionVivo(paginaIndice, modo, gestoSelPts.toFloatArray())) }
+        } else if (modo == ModoSeleccionUi.RECTANGULO || modo == ModoSeleccionUi.TEXTO_PDF) {
+            val rect = RectanguloPt(xPt, yPt, xPt, yPt)
+            _overlays.update { it.copy(gestoSeleccion = GestoSeleccionVivo(paginaIndice, modo, rectPt = rect)) }
+        }
+    }
+
+    fun moverCapturaSeleccion(xPt: Float, yPt: Float) {
+        val pagIdx = gestoSelPaginaIdx
+        if (pagIdx < 0) return
+        val modo = _ui.value.modoSeleccion
+        if (modo == ModoSeleccionUi.LAZO) {
+            val n = gestoSelPts.size
+            if (n < 2 || hypot(xPt - gestoSelPts[n - 2], yPt - gestoSelPts[n - 1]) >= 2.5f) {
+                gestoSelPts.add(xPt)
+                gestoSelPts.add(yPt)
+                _overlays.update { it.copy(gestoSeleccion = GestoSeleccionVivo(pagIdx, modo, gestoSelPts.toFloatArray())) }
+            }
+        } else if (modo == ModoSeleccionUi.RECTANGULO || modo == ModoSeleccionUi.TEXTO_PDF) {
+            val rect = RectanguloPt(
+                min(gestoSelInicioXPt, xPt),
+                min(gestoSelInicioYPt, yPt),
+                max(gestoSelInicioXPt, xPt),
+                max(gestoSelInicioYPt, yPt),
+            )
+            _overlays.update { it.copy(gestoSeleccion = GestoSeleccionVivo(pagIdx, modo, rectPt = rect)) }
+        }
+    }
+
+    fun finalizarCapturaSeleccion(xPt: Float, yPt: Float) {
+        val pagIdx = gestoSelPaginaIdx
+        gestoSelPaginaIdx = -1
+        val modo = _ui.value.modoSeleccion
+        val poligono = if (modo == ModoSeleccionUi.LAZO) gestoSelPts.toFloatArray() else FloatArray(0)
+        gestoSelPts.clear()
+        _overlays.update { it.copy(gestoSeleccion = null) }
+        if (pagIdx < 0) return
+
+        val doc = _ui.value.documento ?: return
+        val pagina = doc.paginas.getOrNull(pagIdx) ?: return
+        val indicePag = onConsultarIndicePagina?.invoke(pagIdx)
+        val st = _ui.value
+
+        if (modo == ModoSeleccionUi.TEXTO_PDF) {
+            val dist = hypot(xPt - gestoSelInicioXPt, yPt - gestoSelInicioYPt)
+            val rect = RectanguloPt(
+                min(gestoSelInicioXPt, xPt),
+                min(gestoSelInicioYPt, yPt),
+                max(gestoSelInicioXPt, xPt),
+                max(gestoSelInicioYPt, yPt),
+            )
+            seleccionarTextoPdfEn(pagIdx, gestoSelInicioXPt, gestoSelInicioYPt, xPt, yPt, if (dist > 14f) rect else null)
+            return
+        }
+
+        val nuevaSel = when (modo) {
+            ModoSeleccionUi.LAZO -> MotorSeleccion.seleccionarPorLazo(
+                pagina = pagina,
+                paginaIndice = pagIdx,
+                indicePagina = indicePag,
+                poligonoPt = poligono,
+                capaActiva = st.capaActivaIndice,
+                multicapa = st.seleccionMulticapa,
+            )
+            ModoSeleccionUi.RECTANGULO -> MotorSeleccion.seleccionarPorRectangulo(
+                pagina = pagina,
+                paginaIndice = pagIdx,
+                indicePagina = indicePag,
+                rectPt = RectanguloPt(
+                    min(gestoSelInicioXPt, xPt),
+                    min(gestoSelInicioYPt, yPt),
+                    max(gestoSelInicioXPt, xPt),
+                    max(gestoSelInicioYPt, yPt),
+                ),
+                capaActiva = st.capaActivaIndice,
+                multicapa = st.seleccionMulticapa,
+            )
+            ModoSeleccionUi.OBJETO -> MotorSeleccion.seleccionarObjetoEnPunto(
+                pagina = pagina,
+                paginaIndice = pagIdx,
+                xPt = xPt,
+                yPt = yPt,
+                toleranciaPt = 10f,
+                capaActiva = st.capaActivaIndice,
+                multicapa = st.seleccionMulticapa,
+            )
+            ModoSeleccionUi.TEXTO_PDF -> null
+        }
+
+        _ui.update { it.copy(seleccionActiva = nuevaSel) }
+        _overlays.update { it.copy(seleccionActiva = nuevaSel) }
+    }
+
+    fun cancelarCapturaOGestoPendiente() {
+        cancelarGestoForma()
+        limpiarEstadoArrastreSeleccionSiActivo()
+        gestoSelPaginaIdx = -1
+        gestoSelPts.clear()
+        vspacePaginaIdx = -1
+        _overlays.update {
+            it.copy(
+                gestoSeleccion = null,
+                espacioVertical = null,
+                arrastreSeleccion = null,
+            )
+        }
+    }
+
+    fun deseleccionarSeleccionActiva() {
+        limpiarEstadoArrastreSeleccionSiActivo()
+        if (_ui.value.seleccionActiva != null || _overlays.value.seleccionActiva != null) {
+            _ui.update { it.copy(seleccionActiva = null) }
+            _overlays.update { it.copy(seleccionActiva = null, arrastreSeleccion = null) }
+        }
+    }
+
+    fun recolorearSeleccionActiva(nuevoColorArgb: Int) {
+        val sel = _ui.value.seleccionActiva ?: return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoTransformar(pagina, sel) { el ->
+            MotorSeleccion.recolorearElemento(el, nuevoColorArgb)
+        } ?: return
+        val efecto = hist.ejecutar(doc, cmd)
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
+
+    fun eliminarSeleccionActiva() {
+        val sel = _ui.value.seleccionActiva ?: return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoEliminar(pagina, sel) ?: return
+        deseleccionarSeleccionActiva()
+        val efecto = hist.ejecutar(doc, cmd)
+        aplicarEfectoPostComando(doc, efecto, hist)
+        mostrarAvisoTemporal("Selección eliminada")
+    }
+
+    fun copiarSeleccionActiva(): Boolean {
+        val sel = _ui.value.seleccionActiva ?: return false
+        val doc = _ui.value.documento ?: return false
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return false
+        val copiados = ArrayList<ElementoPagina>(sel.items.size)
+        for (item in sel.items) {
+            val el = pagina.capas.getOrNull(item.capaIndice)?.elementos?.firstOrNull { it.id == item.elementoId }
+            if (el != null) copiados.add(el.copiarProfundo())
+        }
+        if (copiados.isEmpty()) return false
+        portapapelesVectorial.clear()
+        portapapelesVectorial.addAll(copiados)
+        _ui.update { it.copy(tienePortapapelesVectorial = true) }
+        mostrarAvisoTemporal("${copiados.size} elemento(s) copiado(s)")
+        return true
+    }
+
+    fun cortarSeleccionActiva(): Boolean {
+        if (!copiarSeleccionActiva()) return false
+        eliminarSeleccionActiva()
+        return true
+    }
+
+    fun duplicarSeleccionActiva() {
+        if (!copiarSeleccionActiva()) return
+        pegarPortapapelesVectorial(offsetPt = 20f, enPuntero = false)
+    }
+
+    fun pegarPortapapelesVectorial(offsetPt: Float = 20f, enPuntero: Boolean = true): Boolean {
+        if (portapapelesVectorial.isEmpty()) return false
+        val doc = _ui.value.documento ?: return false
+        val hist = historialActual() ?: return false
+        var pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        var dxPt = offsetPt
+        var dyPt = offsetPt
+
+        val ptr = if (enPuntero) ultimoPuntoSobrePapelPt else null
+        if (ptr != null && ptr.first in doc.paginas.indices) {
+            val pagDest = doc.paginas[ptr.first]
+            var cajaOrig: RectanguloPt? = null
+            for (el in portapapelesVectorial) cajaOrig = unirRectsNulable(cajaOrig, el.boundingBox())
+            val cOrig = cajaOrig
+            if (cOrig != null && !cOrig.estaVacio) {
+                val cxOrig = (cOrig.left + cOrig.right) * 0.5f
+                val cyOrig = (cOrig.top + cOrig.bottom) * 0.5f
+                val halfW = cOrig.ancho * 0.5f
+                val halfH = cOrig.alto * 0.5f
+                val targetCx = if (pagDest.width > cOrig.ancho + 8f) {
+                    ptr.second.coerceIn(halfW + 4f, pagDest.width - halfW - 4f)
+                } else {
+                    pagDest.width * 0.5f
+                }
+                val targetCy = if (pagDest.height > cOrig.alto + 8f) {
+                    ptr.third.coerceIn(halfH + 4f, pagDest.height - halfH - 4f)
+                } else {
+                    pagDest.height * 0.5f
+                }
+                pagIdx = ptr.first
+                dxPt = targetCx - cxOrig
+                dyPt = targetCy - cyOrig
+            }
+        }
+
+        val pagina = doc.paginas.getOrNull(pagIdx) ?: return false
+        if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
+        val capaIdx = _ui.value.capaActivaIndice.coerceIn(0, pagina.capas.lastIndex)
+        val clonados = MotorSeleccion.duplicarConNuevosIds(portapapelesVectorial, dxPt, dyPt)
+        val capa = pagina.capas[capaIdx]
+        val antes = capa.elementos.map { it.copiarProfundo() }
+        val despues = ArrayList<ElementoPagina>(antes.size + clonados.size).apply {
+            addAll(antes)
+            addAll(clonados)
+        }
+        var region: RectanguloPt? = null
+        for (el in clonados) region = unirRectsNulable(region, el.boundingBox())
+        val efecto = hist.ejecutar(
+            doc,
+            ComandoDocumento.ModificarMultiplesCapas(
+                paginaIndice = pagIdx,
+                antesPorCapa = mapOf(capaIdx to antes),
+                despuesPorCapa = mapOf(capaIdx to despues),
+                regionSuciaPt = region,
+            ),
+        )
+        aplicarEfectoPostComando(doc, efecto, hist)
+        val nuevaSel = SeleccionActiva(
+            paginaIndice = pagIdx,
+            items = clonados.map { ItemSeleccionado(capaIdx, it.id) },
+            cajaPt = region ?: RectanguloPt.VACIO,
+            multicapa = false,
+        )
+        _ui.update { it.copy(seleccionActiva = nuevaSel) }
+        _overlays.update { it.copy(seleccionActiva = nuevaSel) }
+        mostrarAvisoTemporal("${clonados.size} elemento(s) pegado(s)")
+        return true
+    }
+
+    fun ordenZSeleccionActiva(accion: AccionOrdenZ) {
+        val sel = _ui.value.seleccionActiva ?: return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return
+        val cmd = MotorSeleccion.construirComandoOrdenZ(pagina, sel, accion) ?: return
+        val efecto = hist.ejecutar(doc, cmd)
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
+
+    fun moverSeleccionACapa(deltaCapa: Int) {
+        val sel = _ui.value.seleccionActiva ?: return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(sel.paginaIndice) ?: return
+        if (pagina.capas.size <= 1) return
+        val capaBase = sel.items.firstOrNull()?.capaIndice ?: _ui.value.capaActivaIndice
+        val destino = (capaBase + deltaCapa).coerceIn(0, pagina.capas.lastIndex)
+        if (destino == capaBase) return
+        val par = MotorSeleccion.construirComandoMoverACapa(pagina, sel, destino) ?: return
+        val efecto = hist.ejecutar(doc, par.first)
+        _ui.update { it.copy(seleccionActiva = par.second) }
+        _overlays.update { it.copy(seleccionActiva = par.second) }
+        aplicarEfectoPostComando(doc, efecto, hist, nuevaCapaActiva = destino)
+        val nom = pagina.capas[destino].nombre?.takeIf { it.isNotBlank() } ?: "Capa ${destino + 1}"
+        mostrarAvisoTemporal("Movido a $nom")
+    }
+
+    fun editarTextoDeSeleccionActiva(): Boolean {
+        val sel = _ui.value.seleccionActiva ?: return false
+        if (sel.items.size != 1) return false
+        val item = sel.items[0]
+        val doc = _ui.value.documento ?: return false
+        val el = doc.paginas.getOrNull(sel.paginaIndice)?.capas?.getOrNull(item.capaIndice)
+            ?.elementos?.firstOrNull { it.id == item.elementoId } as? ElementoPagina.Texto ?: return false
+        deseleccionarSeleccionActiva()
+        _ui.update {
+            it.copy(
+                edicionTexto = EstadoEdicionTexto(
+                    paginaIndice = sel.paginaIndice,
+                    capaIndice = item.capaIndice,
+                    xPt = el.x,
+                    yPt = el.y,
+                    texto = el.contenido,
+                    tamanoPt = el.size,
+                    colorArgb = el.colorArgb,
+                    fuente = el.font,
+                    elementoOriginalId = el.id,
+                ),
+            )
+        }
+        return true
+    }
+
+    // --- Espacio Vertical (`F4.4`, reutiliza `MotorEspacioVertical` de `nucleo/`) ---
+
+    fun iniciarEspacioVertical(paginaIndice: Int, yPt: Float) {
+        vspacePaginaIdx = paginaIndice
+        vspaceYCortePt = yPt
+        vspaceInicioYPt = yPt
+        _overlays.update {
+            it.copy(
+                espacioVertical = EstadoEspacioVerticalVivo(
+                    paginaIndice = paginaIndice,
+                    yCortePt = yPt,
+                    deltaYPt = 0f,
+                    soloCapaActiva = _ui.value.soloCapaActivaVSpace,
+                ),
+            )
+        }
+    }
+
+    fun moverEspacioVertical(yPt: Float) {
+        val pagIdx = vspacePaginaIdx
+        if (pagIdx < 0) return
+        val doc = _ui.value.documento ?: return
+        val pagina = doc.paginas.getOrNull(pagIdx) ?: return
+        val capaFiltro = if (_ui.value.soloCapaActivaVSpace) _ui.value.capaActivaIndice else null
+        val delta = MotorEspacioVertical.acotarDeltaY(pagina, vspaceYCortePt, yPt - vspaceInicioYPt, capaFiltro)
+        _overlays.update {
+            it.copy(
+                espacioVertical = EstadoEspacioVerticalVivo(
+                    paginaIndice = pagIdx,
+                    yCortePt = vspaceYCortePt,
+                    deltaYPt = delta,
+                    soloCapaActiva = _ui.value.soloCapaActivaVSpace,
+                ),
+            )
+        }
+    }
+
+    fun finalizarEspacioVertical(yPt: Float) {
+        val pagIdx = vspacePaginaIdx
+        vspacePaginaIdx = -1
+        _overlays.update { it.copy(espacioVertical = null) }
+        if (pagIdx < 0) return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val capaFiltro = if (_ui.value.soloCapaActivaVSpace) _ui.value.capaActivaIndice else null
+        val res = MotorEspacioVertical.construirComando(
+            documento = doc,
+            paginaIndice = pagIdx,
+            yCortePt = vspaceYCortePt,
+            deltaSolicitadoPt = yPt - vspaceInicioYPt,
+            capaFiltro = capaFiltro,
+            empujarDesbordeASiguientePagina = true,
+        ) ?: return
+        val efecto = hist.ejecutar(doc, res.comando)
+        aplicarEfectoPostComando(doc, efecto, hist)
+        val msg = if (res.cantidadDesbordadosASiguientePagina > 0) {
+            "Espacio vertical · ${res.cantidadDesbordadosASiguientePagina} movido(s) a pág. sig."
+        } else {
+            "Espacio vertical aplicado"
+        }
+        mostrarAvisoTemporal(msg)
+    }
+
+    // --- Cuadros de texto `<text>` y texto PDF (`F4.6`) ---
+
+    fun iniciarCuadroTextoEnPaginaActual(colores: ColoresPapelCalmo) {
+        val st = _ui.value
+        val doc = st.documento ?: return
+        val pagIdx = (st.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val pag = doc.paginas[pagIdx]
+        val ptr = ultimoPuntoSobrePapelPt
+        val xPt = if (ptr != null && ptr.first == pagIdx) ptr.second.coerceIn(24f, pag.width - 120f) else pag.width * 0.22f
+        val yPt = if (ptr != null && ptr.first == pagIdx) ptr.third.coerceIn(24f, pag.height - 60f) else pag.height * 0.24f
+        cerrarPopovers()
+        abrirOEditarTextoEn(pagIdx, xPt, yPt, colores)
+    }
+
+    fun abrirOEditarTextoEn(paginaIndice: Int, xPt: Float, yPt: Float, colores: ColoresPapelCalmo) {
+        val doc = _ui.value.documento ?: return
+        val pagina = doc.paginas.getOrNull(paginaIndice) ?: return
+        if (pagina.capas.isEmpty()) pagina.asegurarCapaActiva()
+        val capaIdx = _ui.value.capaActivaIndice.coerceIn(0, pagina.capas.lastIndex)
+
+        for (cIdx in pagina.capas.indices.reversed()) {
+            val capa = pagina.capas[cIdx]
+            if (!capa.visible) continue
+            val existente = capa.elementos.lastOrNull { el ->
+                el is ElementoPagina.Texto && el.boundingBox().expandido(10f).contiene(xPt, yPt)
+            } as? ElementoPagina.Texto
+            if (existente != null) {
+                _ui.update {
+                    it.copy(
+                        edicionTexto = EstadoEdicionTexto(
+                            paginaIndice = paginaIndice,
+                            capaIndice = cIdx,
+                            xPt = existente.x,
+                            yPt = existente.y,
+                            texto = existente.contenido,
+                            tamanoPt = existente.size,
+                            colorArgb = existente.colorArgb,
+                            fuente = existente.font,
+                            elementoOriginalId = existente.id,
+                        ),
+                    )
+                }
+                return
+            }
+        }
+
+        val color = _ui.value.aConfiguracionTrazo(colores).colorArgb
+        _ui.update {
+            it.copy(
+                edicionTexto = EstadoEdicionTexto(
+                    paginaIndice = paginaIndice,
+                    capaIndice = capaIdx,
+                    xPt = xPt,
+                    yPt = yPt,
+                    texto = "",
+                    tamanoPt = 14f,
+                    colorArgb = if (_ui.value.herramientaActiva == HerramientaEditor.HIGHLIGHTER) ConstantesXopp.COLOR_TINTA_NEGRA_ARGB else color,
+                    fuente = "Sans",
+                    elementoOriginalId = null,
+                ),
+            )
+        }
+    }
+
+    fun actualizarBorradorTexto(transform: (EstadoEdicionTexto) -> EstadoEdicionTexto) {
+        _ui.update { st -> st.edicionTexto?.let { st.copy(edicionTexto = transform(it)) } ?: st }
+    }
+
+    fun confirmarEdicionTexto() {
+        val ed = _ui.value.edicionTexto ?: return
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagina = doc.paginas.getOrNull(ed.paginaIndice) ?: return
+        val capa = pagina.capas.getOrNull(ed.capaIndice) ?: pagina.asegurarCapaActiva()
+        val contenido = ed.texto.trimEnd()
+        _ui.update { st ->
+            st.copy(
+                edicionTexto = null,
+                herramientaActiva = if (st.herramientaActiva == HerramientaEditor.TEXTO) HerramientaEditor.NINGUNA else st.herramientaActiva,
+            )
+        }
+
+        if (ed.elementoOriginalId != null) {
+            val idx = capa.elementos.indexOfFirst { it.id == ed.elementoOriginalId }
+            val anterior = if (idx >= 0) capa.elementos[idx] else null
+            if (anterior is ElementoPagina.Texto) {
+                val cmd = if (contenido.isBlank()) {
+                    ComandoDocumento.EliminarElemento(ed.paginaIndice, ed.capaIndice, anterior, idx)
+                } else {
+                    val nuevo = ElementoPagina.Texto(
+                        x = ed.xPt,
+                        y = ed.yPt,
+                        font = ed.fuente,
+                        size = ed.tamanoPt.coerceIn(6f, 96f),
+                        colorArgb = ed.colorArgb,
+                        contenido = contenido,
+                        id = anterior.id,
+                    )
+                    ComandoDocumento.ReemplazarElemento(ed.paginaIndice, ed.capaIndice, anterior, nuevo)
+                }
+                val efecto = hist.ejecutar(doc, cmd)
+                aplicarEfectoPostComando(doc, efecto, hist)
+            }
+        } else if (contenido.isNotBlank()) {
+            val nuevo = ElementoPagina.Texto(
+                x = ed.xPt,
+                y = ed.yPt,
+                font = ed.fuente,
+                size = ed.tamanoPt.coerceIn(6f, 96f),
+                colorArgb = ed.colorArgb,
+                contenido = contenido,
+            )
+            val efecto = hist.ejecutar(doc, ComandoDocumento.AgregarElemento(ed.paginaIndice, ed.capaIndice, nuevo))
+            aplicarEfectoPostComando(doc, efecto, hist)
+        }
+    }
+
+    fun cancelarEdicionTexto() {
+        _ui.update { st ->
+            st.copy(
+                edicionTexto = null,
+                herramientaActiva = if (st.herramientaActiva == HerramientaEditor.TEXTO) HerramientaEditor.NINGUNA else st.herramientaActiva,
+            )
+        }
+    }
+
+    fun archivoPdfActual(): File? {
+        val st = _ui.value
+        val doc = st.documento ?: return null
+        val xopp = st.archivoXopp ?: return null
+        val pag = doc.paginas.getOrNull((st.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex))
+        val fondoPdf = pag?.fondo as? FondoPagina.Pdf
+        if (fondoPdf != null) {
+            CodecXopp.resolverArchivoPdfAdjunto(xopp, fondoPdf)?.takeIf { it.isFile }?.let { return it }
+        }
+        val bg = repositorio.journal.rutas(doc.docId).archivoBgPdf
+        return bg.takeIf { it.isFile }
+    }
+
+    private fun seleccionarTextoPdfEn(
+        paginaIndice: Int,
+        iniX: Float,
+        iniY: Float,
+        finX: Float,
+        finY: Float,
+        rectOpt: RectanguloPt?,
+    ) {
+        val doc = _ui.value.documento ?: return
+        val pagina = doc.paginas.getOrNull(paginaIndice) ?: return
+        val fondoPdf = pagina.fondo as? FondoPagina.Pdf ?: run {
+            mostrarAvisoTemporal("Esta página no tiene PDF base")
+            return
+        }
+        val xopp = _ui.value.archivoXopp ?: return
+        val pdfFile = CodecXopp.resolverArchivoPdfAdjunto(xopp, fondoPdf)?.takeIf { it.isFile }
+            ?: repositorio.journal.rutas(doc.docId).archivoBgPdf.takeIf { it.isFile }
+            ?: run {
+                mostrarAvisoTemporal("No se encontró el archivo PDF adjunto")
+                return
+            }
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val glifos = ExtractorTextoPdf.extraerGlifosPagina(app, pdfFile, fondoPdf.pageNo, pagina.width, pagina.height)
+                if (rectOpt != null) {
+                    ExtractorTextoPdf.seleccionarEnRectangulo(glifos, rectOpt)
+                } else {
+                    ExtractorTextoPdf.seleccionarLineal(glifos, iniX, iniY, finX, finY)
+                }
+            }
+            if (res.texto.isBlank() || res.rectangulosPt.isEmpty()) {
+                mostrarAvisoTemporal("Sin texto seleccionable en esa zona")
+                deseleccionarTextoPdf()
+            } else {
+                val sel = SeleccionTextoPdfActiva(paginaIndice, res.texto, res.rectangulosPt)
+                _ui.update { it.copy(seleccionTextoPdf = sel) }
+                _overlays.update { it.copy(seleccionTextoPdf = sel) }
+            }
+        }
+    }
+
+    fun deseleccionarTextoPdf() {
+        if (_ui.value.seleccionTextoPdf != null || _overlays.value.seleccionTextoPdf != null) {
+            _ui.update { it.copy(seleccionTextoPdf = null) }
+            _overlays.update { it.copy(seleccionTextoPdf = null) }
+        }
+    }
+
+    fun copiarTextoPdfSeleccionado() {
+        val sel = _ui.value.seleccionTextoPdf ?: return
+        onCopiarTextoSistema?.invoke(sel.texto)
+        mostrarAvisoTemporal("Texto copiado")
+    }
+
+    fun resaltarTextoPdfSeleccionado() {
+        val sel = _ui.value.seleccionTextoPdf ?: return
+        val st = _ui.value
+        val colorArgb = (st.opacidadResaltador.coerceIn(40, 200) shl 24) or (st.colorResaltadorRgb and 0x00FFFFFF)
+        val trazos = ExtractorTextoPdf.generarTrazosResaltado(sel.rectangulosPt, colorArgb)
+        insertarTrazosAtomicos(sel.paginaIndice, trazos)
+        deseleccionarTextoPdf()
+        mostrarAvisoTemporal("Texto resaltado")
+    }
+
+    fun subrayarTextoPdfSeleccionado(colores: ColoresPapelCalmo) {
+        val sel = _ui.value.seleccionTextoPdf ?: return
+        val colorArgb = _ui.value.aConfiguracionTrazo(colores).colorArgb
+        val trazos = ExtractorTextoPdf.generarTrazosSubrayado(sel.rectangulosPt, colorArgb)
+        insertarTrazosAtomicos(sel.paginaIndice, trazos)
+        deseleccionarTextoPdf()
+        mostrarAvisoTemporal("Texto subrayado")
     }
 
     // --- Capas reales del documento (con Undo/Redo vía HistorialComandos) ---
@@ -1024,12 +2874,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun agregarNuevaCapa() {
+        agregarCapaEn(arriba = true)
+    }
+
+    fun agregarCapaEn(arriba: Boolean) {
         val doc = _ui.value.documento ?: return
         val hist = historialActual() ?: return
         val pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
         val pagina = doc.paginas[pagIdx]
-        val nuevoIdx = pagina.capas.size
-        val nombre = "Capa ${nuevoIdx + 1}"
+        val activa = _ui.value.capaActivaIndice.coerceIn(0, pagina.capas.lastIndex.coerceAtLeast(0))
+        val nuevoIdx = if (arriba) (activa + 1).coerceAtMost(pagina.capas.size) else activa
+        val nombre = "Capa ${pagina.capas.size + 1}"
 
         val efecto = hist.ejecutar(
             doc,
@@ -1038,26 +2893,118 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         aplicarEfectoPostComando(doc, efecto, hist, nuevaCapaActiva = nuevoIdx)
     }
 
-    fun alternarVisibilidadCapa(indice: Int) {
+    fun renombrarCapa(indice: Int, nuevoNombre: String) {
+        val limpio = nuevoNombre.trim()
         val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
         val pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
         val pagina = doc.paginas[pagIdx]
         val capa = pagina.capas.getOrNull(indice) ?: return
-        capa.visible = !capa.visible
-        doc.modificadoUtc = System.currentTimeMillis()
-        onRefrescarPaginaLienzo?.invoke(pagIdx)
-
-        val idDoc = doc.docId
-        val nombre = capa.nombre
-        val visible = capa.visible
-        persistirOperacionesJournal(
-            idDoc,
-            listOf(OperacionJournal.ActualizarCapa(pagIdx, indice, nombre, visible)),
+        val nomFinal = limpio.ifBlank { "Capa ${indice + 1}" }
+        if (nomFinal == capa.nombre) return
+        val efecto = hist.ejecutar(
+            doc,
+            ComandoDocumento.ActualizarCapa(pagIdx, indice, capa.nombre, capa.visible, nomFinal, capa.visible),
         )
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
 
-        _ui.update {
-            it.copy(capasPagina = construirCapasUi(pagina, it.capaActivaIndice))
+    fun fusionarCapaAbajo(indice: Int) {
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val pagina = doc.paginas[pagIdx]
+        if (indice <= 0 || indice !in pagina.capas.indices) return
+        val superior = pagina.capas[indice].copiarProfundo()
+        val inferiorAntes = pagina.capas[indice - 1].elementos.map { it.copiarProfundo() }
+        val efecto = hist.ejecutar(
+            doc,
+            ComandoDocumento.FusionarCapaAbajo(pagIdx, indice, superior, inferiorAntes),
+        )
+        aplicarEfectoPostComando(doc, efecto, hist, nuevaCapaActiva = indice - 1)
+    }
+
+    fun eliminarCapa(indice: Int) {
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val pagina = doc.paginas[pagIdx]
+        if (pagina.capas.size <= 1 || indice !in pagina.capas.indices) {
+            mostrarAvisoTemporal("Debe quedar al menos una capa")
+            return
         }
+        val copia = pagina.capas[indice].copiarProfundo()
+        val efecto = hist.ejecutar(doc, ComandoDocumento.EliminarCapa(pagIdx, indice, copia))
+        val nuevaActiva = (indice - 1).coerceAtLeast(0)
+        aplicarEfectoPostComando(doc, efecto, hist, nuevaCapaActiva = nuevaActiva)
+    }
+
+    fun alternarOcultarFondo() {
+        val nuevo = !_ui.value.ocultarFondo
+        _ui.update { it.copy(ocultarFondo = nuevo) }
+        _overlays.update { it.copy(ocultarFondo = nuevo) }
+    }
+
+    fun alternarRecolorearPdfNoche() {
+        val nuevo = !_ui.value.recolorearPdfNoche
+        Envio.prefs(app).edit().putBoolean(PREF_RECOLOREAR_PDF_NOCHE, nuevo).apply()
+        _ui.update { it.copy(recolorearPdfNoche = nuevo) }
+        _overlays.update { it.copy(recolorearPdfNoche = nuevo) }
+    }
+
+    fun alternarVisibilidadCapa(indice: Int) {
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        val pagIdx = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        val pagina = doc.paginas[pagIdx]
+        val capa = pagina.capas.getOrNull(indice) ?: return
+        val efecto = hist.ejecutar(
+            doc,
+            ComandoDocumento.ActualizarCapa(pagIdx, indice, capa.nombre, capa.visible, capa.nombre, !capa.visible),
+        )
+        aplicarEfectoPostComando(doc, efecto, hist)
+    }
+
+    // --- Panel de páginas, reordenamiento y navegación anotada (`F4.5`) ---
+
+    fun abrirPanelPaginas() {
+        _ui.update { it.copy(popoverAbierto = PopoverEditor.NINGUNO, mostrarPanelPaginas = true) }
+    }
+
+    fun cerrarPanelPaginas() {
+        _ui.update { it.copy(mostrarPanelPaginas = false) }
+    }
+
+    fun establecerModoDisposicionPaginas(modo: ModoDisposicionPaginas) {
+        _ui.update { it.copy(modoDisposicionPaginas = modo) }
+        onCambiarDisposicionLienzo?.invoke(modo)
+    }
+
+    fun reordenarPagina(origen: Int, destino: Int) {
+        val doc = _ui.value.documento ?: return
+        val hist = historialActual() ?: return
+        if (origen !in doc.paginas.indices) return
+        val destVal = destino.coerceIn(0, doc.paginas.lastIndex)
+        if (origen == destVal) return
+        deseleccionarSeleccionActiva()
+        deseleccionarImagen()
+        val efecto = hist.ejecutar(doc, ComandoDocumento.ReordenarPagina(origen, destVal))
+        aplicarEfectoPostComando(doc, efecto, hist, navegarAPagina = destVal)
+    }
+
+    fun irAPaginaAnotada(direccion: Int) {
+        val doc = _ui.value.documento ?: return
+        val actual = (_ui.value.paginaActual - 1).coerceIn(0, doc.paginas.lastIndex)
+        var i = actual + direccion
+        while (i in doc.paginas.indices) {
+            val tieneAnotaciones = doc.paginas[i].capas.any { it.elementos.isNotEmpty() }
+            if (tieneAnotaciones) {
+                onIrAPaginaLienzo?.invoke(i)
+                return
+            }
+            i += direccion
+        }
+        mostrarAvisoTemporal(if (direccion > 0) "No hay más páginas anotadas" else "No hay páginas anotadas anteriores")
     }
 
     // --- Gestión y configuración de páginas (`F3.6`) ---
@@ -1189,6 +3136,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (referencia == null) return Pagina()
         val fondoBase = when (val f = referencia.fondo) {
             is FondoPagina.Solido -> f.copiarProfundo()
+            is FondoPagina.Pdf -> FondoPagina.Solido(
+                estilo = EstiloFondoSolido.GRAPH,
+                config = ConstantesXopp.CONFIG_CUADRICULA_BORDE_NEGRITA_5,
+            )
             else -> FondoPagina.Solido(estilo = EstiloFondoSolido.PLAIN)
         }
         return Pagina(
@@ -1344,16 +3295,50 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val doc = _ui.value.documento ?: return
         val hist = historialActual() ?: return
 
+        val stAuto = _ui.value
+        if (stAuto.herramientaActiva == HerramientaEditor.SHAPES && stAuto.formaActiva == ModoForma.AUTO_FORMAS) {
+            val resAuto = MotorFormas.reconocerForma(
+                puntosCrudos = trazo.puntos,
+                tool = trazo.tool,
+                colorArgb = trazo.colorArgb,
+                anchoBasePt = trazo.anchoBase,
+                estiloLinea = trazo.estiloLinea,
+                rellenoAlpha = if (stAuto.rellenoFormaActivo) 64 else trazo.rellenoAlpha,
+                imanCuadricula = stAuto.imanCuadricula,
+                imanAngulos = stAuto.imanAngulos,
+            )
+            if (resAuto.tipo != TipoFormaReconocida.NINGUNA && resAuto.trazos.isNotEmpty()) {
+                doc.paginas.getOrNull(paginaIndice)?.capas?.getOrNull(capaIndice)?.elementos
+                    ?.removeAll { it.id == trazo.id }
+                onReindexarPaginaLienzo?.invoke(paginaIndice)
+                aplicarAutoFormaDesdeLienzo(paginaIndice, capaIndice, resAuto)
+                onRefrescarPaginaLienzo?.invoke(paginaIndice)
+                return
+            }
+        }
+
+        val trazoFinal = if (controladorAudio.reloj.grabando) {
+            val etiquetado = controladorAudio.reloj.etiquetarTrazo(trazo)
+            val lista = doc.paginas.getOrNull(paginaIndice)?.capas?.getOrNull(capaIndice)?.elementos
+            if (lista != null) {
+                val idx = lista.indexOfFirst { it.id == trazo.id }
+                if (idx >= 0) lista[idx] = etiquetado
+            }
+            etiquetado
+        } else {
+            trazo
+        }
+
         hist.registrarAplicado(
             ComandoDocumento.AgregarElemento(
                 paginaIndice = paginaIndice,
                 capaIndice = capaIndice,
-                elemento = trazo,
+                elemento = trazoFinal,
             )
         )
         persistirOperacionesJournal(
             doc.docId,
-            listOf(OperacionJournal.AgregarElemento(paginaIndice, capaIndice, trazo)),
+            listOf(OperacionJournal.AgregarElemento(paginaIndice, capaIndice, trazoFinal)),
         )
 
         // emptyLastPageAppend: al escribir en el 30% inferior de la última página, añadir nueva hoja automáticamente
@@ -1404,6 +3389,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun deshacer() {
         val doc = _ui.value.documento ?: return
         val hist = historialActual() ?: return
+        deseleccionarSeleccionActiva()
         val efecto = hist.deshacer(doc) ?: return
         aplicarEfectoPostComando(doc, efecto, hist)
     }
@@ -1411,6 +3397,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun rehacer() {
         val doc = _ui.value.documento ?: return
         val hist = historialActual() ?: return
+        deseleccionarSeleccionActiva()
         val efecto = hist.rehacer(doc) ?: return
         aplicarEfectoPostComando(doc, efecto, hist)
     }
@@ -1441,6 +3428,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             persistirOperacionesJournal(doc.docId, efecto.operacionesJournal)
         }
         refrescarEstadoHistorialYCapas(doc, hist, nuevaCapaActiva, navegarAPagina)
+        refrescarAudiosDelDocumento(doc)
     }
 
     private fun persistirOperacionesJournal(docId: String, ops: List<OperacionJournal>) {
@@ -1573,6 +3561,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        jobTickerAudio?.cancel()
+        controladorAudio.close()
         jobCompactacionLarga?.cancel()
         escritorJournal.vaciarTodosSincrono(forzarDisco = false)
         val st = _ui.value
@@ -1738,6 +3728,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val todosEntregados: Boolean,
     )
 
+    private fun unirRectsNulable(a: RectanguloPt?, b: RectanguloPt): RectanguloPt =
+        if (a == null) b else RectanguloPt(
+            left = min(a.left, b.left),
+            top = min(a.top, b.top),
+            right = max(a.right, b.right),
+            bottom = max(a.bottom, b.bottom),
+        )
+
     private fun mostrarAvisoTemporal(texto: String) {
         _ui.update { it.copy(avisoTransitorio = texto) }
         viewModelScope.launch {
@@ -1841,10 +3839,83 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         const val PREF_AUTO_AGREGAR_PAGINA_FINAL = "editor_auto_agregar_pagina_final"
+        const val PREF_RECOLOREAR_PDF_NOCHE = "editor_recolorear_pdf_noche"
         const val UMBRAL_AUTO_PAGINA_FINAL = 0.70f
         private const val MAX_LADO_IMAGEN_PX = 2400
         private const val UMBRAL_COMPACTACION_SESION_LARGA = 200
         private const val INACTIVIDAD_COMPACTACION_MS = 3_500L
+
+        /**
+         * Lógica pura JVM del botón **Reglas** (`F5.A1`, paridad 1:1 con herramientas y Windows):
+         * - Con regla activa y popover abierto (2.º toque) → quita la regla y cierra el popover.
+         * - En cualquier otro caso → alterna `PopoverEditor.RULES` conservando el instrumento.
+         */
+        fun resolverSiguienteEstadoReglas(
+            instrumentoActual: InstrumentoActivo,
+            popoverActual: PopoverEditor,
+        ): Pair<InstrumentoActivo, PopoverEditor> {
+            return if (instrumentoActual != InstrumentoActivo.NINGUNO && popoverActual == PopoverEditor.RULES) {
+                InstrumentoActivo.NINGUNO to PopoverEditor.NINGUNO
+            } else {
+                val nuevoPop = if (popoverActual == PopoverEditor.RULES) PopoverEditor.NINGUNO else PopoverEditor.RULES
+                instrumentoActual to nuevoPop
+            }
+        }
+
+        /**
+         * Hit-test puro JVM de la caja de selección alineado exactamente en `dp` con `VistaLienzo.kt`
+         * (`sT - 26f * densidad` para `ROTAR`, radio de esquinas acotado para cuadros de texto pequeños
+         * y prioridad cómoda al interior `CUERPO` para mover con lápiz sin rotar/escalar por error, `F5.A3`).
+         */
+        fun calcularZonaSeleccion(
+            cajaPt: RectanguloPt,
+            xPt: Float,
+            yPt: Float,
+            escalaPxPorPt: Float,
+            densidad: Float = 1.8f,
+        ): ZonaManijaSeleccion {
+            val esc = escalaPxPorPt.coerceAtLeast(0.25f)
+            val dens = densidad.coerceAtLeast(0.75f)
+            val sL = cajaPt.left * esc
+            val sT = cajaPt.top * esc
+            val sR = cajaPt.right * esc
+            val sB = cajaPt.bottom * esc
+            val px = xPt * esc
+            val py = yPt * esc
+            val anchoPx = (sR - sL).coerceAtLeast(1f)
+            val altoPx = (sB - sT).coerceAtLeast(1f)
+
+            // 1. Manija superior circular `↻` (dibujada en `sT - 26dp`): jamás puede invadir el borde/interior
+            val rotX = (sL + sR) * 0.5f
+            val rotY = sT - 26f * dens
+            val radioRotarPx = 18f * dens
+            if (py < sT - 4f * dens && hypot(px - rotX, py - rotY) <= radioRotarPx) {
+                return ZonaManijaSeleccion.ROTAR
+            }
+
+            // 2. En cajas muy estrechas (ej. cuadro de texto de 1 línea), reservar el núcleo interior para mover (`CUERPO`)
+            if (min(anchoPx, altoPx) < 34f * dens) {
+                val margenX = anchoPx * 0.22f
+                val margenY = altoPx * 0.20f
+                if (px in (sL + margenX)..(sR - margenX) && py in (sT + margenY)..(sB - margenY)) {
+                    return ZonaManijaSeleccion.CUERPO
+                }
+            }
+
+            // 3. Esquinas de escala (acotadas al tamaño de la caja para no tragarse el centro)
+            val radioEsquinaPx = min(16f * dens, max(7f * dens, min(anchoPx, altoPx) * 0.28f))
+            if (hypot(px - sL, py - sT) <= radioEsquinaPx) return ZonaManijaSeleccion.ESQUINA_NO
+            if (hypot(px - sR, py - sT) <= radioEsquinaPx) return ZonaManijaSeleccion.ESQUINA_NE
+            if (hypot(px - sL, py - sB) <= radioEsquinaPx) return ZonaManijaSeleccion.ESQUINA_SO
+            if (hypot(px - sR, py - sB) <= radioEsquinaPx) return ZonaManijaSeleccion.ESQUINA_SE
+
+            // 4. Cuerpo interior con ligero acolchado exterior (`8dp`)
+            val padPx = 8f * dens
+            if (px in (sL - padPx)..(sR + padPx) && py in (sT - padPx)..(sB + padPx)) {
+                return ZonaManijaSeleccion.CUERPO
+            }
+            return ZonaManijaSeleccion.NINGUNA
+        }
 
         /**
          * Calcula un rectángulo centrado sobre la página `(anchoPagPt × altoPagPt)` conservando

@@ -391,6 +391,7 @@ fun PantallaEditorDesktop(
             onAlternarOcultarFondo = vm::alternarOcultarFondo,
             onAlternarRecolorearPdfNoche = vm::alternarRecolorearPdfNoche,
             onEditandoNombreCapaCambio = { vm.editandoNombreCapa = it },
+            onIrAMarcadorAudio = { vm.irAMarcadorAudio(it) },
             onCambiarModo = onCambiarModo,
             onAlternarTema = onAlternarTema,
         )
@@ -507,7 +508,7 @@ fun PantallaEditorDesktop(
                     estilo = TipografiaPapelCalmo.badge10(c.muted),
                     maxLines = 1,
                     modifier = Modifier
-                        .widthIn(max = 128.dp)
+                        .widthIn(max = 210.dp)
                         .padding(end = 4.dp),
                 )
             }
@@ -1166,8 +1167,9 @@ private fun OverlayTextoDesktop(
 }
 
 /**
- * Cápsula flotante «Papel Calmo» para reproducir los clips `.m4a` sincronizados desde la tablet
- * o Xournal++ 1.3.8 directamente en Apuntes Windows (`F5.A10`, 0 Material 3).
+ * Cápsula flotante «Papel Calmo» minimalista que aparece únicamente mientras un clip `.m4a` está
+ * reproduciéndose o en pausa (`F5.A12`). En reposo el lienzo queda 100 % limpio: los audios se
+ * reproducen directo desde su ficha sobre la hoja o se ubican desde el Índice de Audios superior.
  */
 @Composable
 private fun BoxScope.BarraAudioDesktop(
@@ -1176,7 +1178,7 @@ private fun BoxScope.BarraAudioDesktop(
     barraFijada: Boolean,
     hazeState: HazeState,
 ) {
-    val visible = audio.clips.isNotEmpty() || audio.archivoReproduciendo != null
+    val visible = audio.archivoReproduciendo != null
     if (!visible) {
         DisposableEffect(Unit) {
             vm.registrarZonaUi("barra_audio", null)
@@ -1191,156 +1193,46 @@ private fun BoxScope.BarraAudioDesktop(
         onDispose { vm.registrarZonaUi("barra_audio", null) }
     }
 
-    Column(
+    Row(
         modifier = Modifier
             .align(Alignment.TopCenter)
             .padding(top = topPad)
-            .onGloballyPositioned { vm.registrarZonaUi("barra_audio", it.boundsInWindow()) },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .height(40.dp)
+            .onGloballyPositioned { vm.registrarZonaUi("barra_audio", it.boundsInWindow()) }
+            .appleGlass(hazeState = hazeState, shape = CircleShape, elevacion = 10.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .height(42.dp)
-                .appleGlass(hazeState = hazeState, shape = CircleShape, elevacion = 10.dp)
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (audio.archivoReproduciendo != null) {
-                val posTxt = com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.posicionMs)
-                val durTxt = if (audio.duracionMs > 0L) {
-                    " / ${com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.duracionMs)}"
-                } else {
-                    ""
-                }
-                TextoCalmo(
-                    texto = "$posTxt$durTxt",
-                    estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
-                )
-                Box(Modifier.width(1.dp).height(14.dp).background(c.border))
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { vm.pausarOReanudarAudio() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                ) {
-                    TextoCalmo(
-                        texto = if (audio.reproduciendo) "❚❚ Pausa" else "▶ Reanudar",
-                        estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold),
-                    )
-                }
-                if (audio.clips.size > 1) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { vm.alternarListaClipsAudio() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) {
-                        TextoCalmo(
-                            texto = "Clips (${audio.clips.size})",
-                            estilo = TipografiaPapelCalmo.cuerpo12(
-                                if (audio.mostrarListaClips) c.accent else c.ink,
-                                FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { vm.detenerAudio() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                ) {
-                    TextoCalmo("Cerrar", TipografiaPapelCalmo.cuerpo12(c.muted, FontWeight.Medium))
-                }
-            } else {
-                val primero = audio.clips.firstOrNull()
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            if (primero != null) vm.reproducirOPausarAudio(primero.archivo)
-                        }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                ) {
-                    TextoCalmo(
-                        texto = if (audio.clips.size == 1) "▶ ${primero?.etiqueta ?: "Audio"}" else "▶ Audio (${audio.clips.size})",
-                        estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold),
-                    )
-                }
-                if (audio.clips.isNotEmpty()) {
-                    Box(Modifier.width(1.dp).height(14.dp).background(c.border))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { vm.alternarListaClipsAudio() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                    ) {
-                        TextoCalmo(
-                            texto = "Clips (${audio.clips.size})",
-                            estilo = TipografiaPapelCalmo.cuerpo12(
-                                if (audio.mostrarListaClips) c.accent else c.ink,
-                                FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
-            }
+        val posTxt = com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.posicionMs)
+        val durTxt = if (audio.duracionMs > 0L) {
+            " / ${com.conexion.apuntes.motor.UtilAudioXopp.formatearTiempoMs(audio.duracionMs)}"
+        } else {
+            ""
         }
-
-        if (audio.mostrarListaClips && audio.clips.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 250.dp, max = 320.dp)
-                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(18.dp), elevacion = 12.dp)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (clip in audio.clips) {
-                    val esActual = audio.archivoReproduciendo.equals(clip.archivo, ignoreCase = true)
-                    val icono = if (esActual && audio.reproduciendo) "❚❚" else "▶"
-                    val sufPag = clip.paginaIndice?.let { " · p.${it + 1}" } ?: ""
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (esActual) c.accentSoft else Color.Transparent)
-                            .clickable { vm.reproducirOPausarAudio(clip.archivo) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(if (esActual) c.accent else c.accentSoft),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TextoCalmo(
-                                texto = icono,
-                                estilo = TipografiaPapelCalmo.badge10(
-                                    if (esActual) Color.White else c.accent,
-                                    FontWeight.SemiBold,
-                                ),
-                            )
-                        }
-                        TextoCalmo(
-                            texto = "${clip.etiqueta}$sufPag",
-                            estilo = TipografiaPapelCalmo.cuerpo12(
-                                if (esActual) c.accent else c.ink,
-                                if (esActual) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (!clip.disponibleEnDisco) {
-                            TextoCalmo("Drive…", TipografiaPapelCalmo.badge10(c.muted))
-                        }
-                    }
-                }
-            }
+        TextoCalmo(
+            texto = "$posTxt$durTxt",
+            estilo = TipografiaPapelCalmo.cuerpo12(c.ink, FontWeight.SemiBold),
+        )
+        Box(Modifier.width(1.dp).height(14.dp).background(c.border))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable { vm.pausarOReanudarAudio() }
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        ) {
+            TextoCalmo(
+                texto = if (audio.reproduciendo) "❚❚ Pausa" else "▶ Reanudar",
+                estilo = TipografiaPapelCalmo.cuerpo12(c.accent, FontWeight.SemiBold),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable { vm.detenerAudio() }
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        ) {
+            TextoCalmo("Cerrar", TipografiaPapelCalmo.cuerpo12(c.muted, FontWeight.Medium))
         }
     }
 }

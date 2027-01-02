@@ -107,6 +107,7 @@ enum class PopoverEditor {
     NINGUNO,
     TABS,
     LAYERS,
+    AUDIOS,
     SYNC,
     PEN,
     HIGHLIGHTER,
@@ -419,6 +420,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var onDeseleccionarImagenLienzo: (() -> Unit)? = null
     var onOcultarElementosEnTeselas: ((paginaIndice: Int, ids: Set<Long>, regionInicialPt: RectanguloPt?) -> Unit)? = null
     var onActualizarArrastreSeleccionLienzo: ((ArrastreSeleccionVivo?) -> Unit)? = null
+    var onIrAPuntoEnPaginaLienzo: ((paginaIndice: Int, xPt: Float, yPt: Float) -> Unit)? = null
 
     init {
         controladorAudio.alTerminarReproduccion = {
@@ -698,6 +700,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                 avisoTransitorio = "Actualizado desde Drive",
                             )
                         }
+                        refrescarAudiosDelDocumento(docNuevo)
                     }
                 }
             }
@@ -1716,8 +1719,46 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         return reproducirOPausarAudioArchivo(fn, trazo.audioTs ?: 0L)
     }
 
+    /**
+     * Navega desde el Índice de Audios a la página y posición exacta de [nombreArchivo] y activa
+     * un parpadeo luminoso sutil sobre su ficha para ubicarla y darle Play desde la hoja (`F5.A12`).
+     */
+    fun irAMarcadorAudio(nombreArchivo: String): Boolean {
+        cerrarPopovers()
+        val m = _overlays.value.marcadoresAudio.firstOrNull {
+            it.archivo.equals(nombreArchivo, ignoreCase = true)
+        }
+        if (m == null) {
+            return reproducirOPausarAudioArchivo(nombreArchivo)
+        }
+        onIrAPuntoEnPaginaLienzo?.invoke(m.paginaIndice, m.xPt, m.yPt)
+        _overlays.update {
+            it.copy(
+                resalteAudioArchivo = m.archivo,
+                resalteAudioElementoId = m.elementoId,
+                resalteAudioInicioMs = SystemClock.uptimeMillis(),
+            )
+        }
+        return true
+    }
+
+    fun limpiarResalteAudio() {
+        if (_overlays.value.resalteAudioArchivo != null) {
+            _overlays.update {
+                it.copy(
+                    resalteAudioArchivo = null,
+                    resalteAudioElementoId = null,
+                    resalteAudioInicioMs = 0L,
+                )
+            }
+        }
+    }
+
     /** Reproduce o alterna pausa/reanudación directa de un archivo `.m4a` del cuaderno (`F5.A4`). */
     fun reproducirOPausarAudioArchivo(nombreArchivo: String, tsMs: Long = 0L): Boolean {
+        if (_overlays.value.resalteAudioArchivo.equals(nombreArchivo, ignoreCase = true)) {
+            limpiarResalteAudio()
+        }
         val repActual = controladorAudio.estadoReproduccion()
         if (repActual.archivo == nombreArchivo && tsMs == 0L) {
             pausarOReanudarReproduccionAudio()
@@ -3630,6 +3671,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val stActual = _ui.value
         val doc = stActual.documento ?: return
         if (stActual.estadoSync == EstadoIndicadorSync.SINCRONIZANDO) return
+        // Finalizar grabación en curso antes de sincronizar para que el .m4a quede cerrado y completo (`F5.A11`)
+        if (controladorAudio.reloj.grabando) {
+            detenerGrabacionAudio()
+        }
 
         val docId = doc.docId
         val pagActual = stActual.paginaActual

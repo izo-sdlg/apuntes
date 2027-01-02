@@ -123,6 +123,7 @@ enum class PopoverEditorDesktop {
     NINGUNO,
     DOCUMENTOS,
     CAPAS,
+    AUDIOS,
     BOLIGRAFO,
     RESALTADOR,
     BORRADOR,
@@ -323,29 +324,46 @@ class EditorDesktopViewModel(
     private val puntosLaserLock = Any()
     private val puntosLaserActivos = ArrayList<PuntoLaser>(64)
 
+    @Volatile
+    private var resalteAudioArchivo: String? = null
+    @Volatile
+    private var resalteAudioElementoId: Long? = null
+    @Volatile
+    private var resalteAudioInicioMs: Long = 0L
+
     fun obtenerOverlaysAvanzados(): OverlaysAvanzadosLienzo {
         val ptsLaser = synchronized(puntosLaserLock) {
             if (puntosLaserActivos.isEmpty()) emptyList() else ArrayList(puntosLaserActivos)
         }
         val audioSt = _ui.value.audio
+        val ahora = ahoraMonotonicoMs()
+        val archResalte = resalteAudioArchivo
+        val intensidadResalte = if (archResalte != null) {
+            UtilAudioXopp.intensidadPulsoResalte(ahora - resalteAudioInicioMs)
+        } else {
+            0f
+        }
         return OverlaysAvanzadosLienzo(
             formaViva = vistaPreviaForma,
             gestoSeleccion = gestoSeleccionVivo,
             seleccionActiva = seleccionActiva,
             espacioVertical = espacioVerticalVivo,
             puntosLaser = ptsLaser,
-            ahoraLaserMs = ahoraMonotonicoMs(),
+            ahoraLaserMs = ahora,
             marcadoresAudio = marcadoresAudioActivos,
             archivoAudioReproduciendo = audioSt.archivoReproduciendo,
             audioReproduciendoActivo = audioSt.reproduciendo,
+            resalteAudioArchivo = if (intensidadResalte > 0.005f) archResalte else null,
+            resalteAudioElementoId = if (intensidadResalte > 0.005f) resalteAudioElementoId else null,
+            resalteAudioIntensidad = intensidadResalte,
             ocultarFondo = ocultarFondo,
             recolorearPdfNoche = recolorearPdfNoche,
         )
     }
 
-    /** Mantiene sincronizados los puntos del puntero láser (`fadeOut = 550 ms`). */
+    /** Mantiene sincronizados el puntero láser (`fadeOut = 550 ms`) y el parpadeo sutil de audio (`F5.A12`). */
     fun avanzarEfectosLaser(ahoraMs: Long) {
-        val habia = synchronized(puntosLaserLock) {
+        val habiaLaser = synchronized(puntosLaserLock) {
             if (puntosLaserActivos.isEmpty()) {
                 false
             } else {
@@ -353,7 +371,16 @@ class EditorDesktopViewModel(
                 true
             }
         }
-        if (habia) solicitarRepintado()
+        var habiaResalteAudio = false
+        if (resalteAudioArchivo != null) {
+            habiaResalteAudio = true
+            val transcurrido = ahoraMs - resalteAudioInicioMs
+            if (transcurrido < 0L || transcurrido >= UtilAudioXopp.DURACION_RESALTE_AUDIO_MS) {
+                resalteAudioArchivo = null
+                resalteAudioElementoId = null
+            }
+        }
+        if (habiaLaser || habiaResalteAudio) solicitarRepintado()
     }
 
     @Volatile
@@ -630,13 +657,12 @@ class EditorDesktopViewModel(
             return true
         }
 
-        // --- 0. Estado neutro (sin herramienta activa): permitir clic en fichas de audio o «Punta quieta» ---
-        if (!usarBorrador && (st.herramienta == HerramientaEditorDesktop.NINGUNA || st.herramienta == HerramientaEditorDesktop.MANO)) {
-            if (intentarTocarMarcadorAudio(xPx, yPx)) {
-                toqueNeutroPuntaQuieta = false
-                return true
-            }
+        // --- 0. Ficha/píldora de audio clicable en 1 toque con lápiz (1:1 con mouse y Android, `F5.A11`) ---
+        if (!usarBorrador && intentarTocarMarcadorAudio(xPx, yPx)) {
+            toqueNeutroPuntaQuieta = false
+            return false
         }
+        // Estado neutro (sin herramienta activa): permitir «Punta quieta» sin manchar la hoja
         if (!usarBorrador && st.herramienta == HerramientaEditorDesktop.NINGUNA) {
             toqueNeutroPuntaQuieta = true
             return true
@@ -1648,6 +1674,9 @@ class EditorDesktopViewModel(
             if (hitTestSeleccionActiva(xPx, yPx) == ZonaManijaSeleccion.NINGUNA) {
                 deseleccionarSeleccionActiva()
             }
+            return
+        }
+        if (intentarTocarMarcadorAudio(xPx, yPx)) {
             return
         }
         if (!intentarSeleccionarImagenEn(xPx, yPx) && imagenSeleccionada != null) {
@@ -3362,17 +3391,40 @@ class EditorDesktopViewModel(
         }
     }
 
-    // --- Audio sincronizado en Windows (`F5.A10`, compatible 1:1 con Android y Xournal++ 1.3.8) ---
+    // --- Audio sincronizado en Windows (`F5.A10` / `F5.A11`, compatible 1:1 con Android y Xournal++ 1.3.8) ---
 
     private fun carpetaAudiosDePestana(p: PestanaDocumentoDesktop): File? {
         p.archivoDestino?.parentFile?.takeIf { it.isDirectory }?.let { return it }
         return journal.rutas(p.documento.docId).directorio.takeIf { it.isDirectory }
     }
 
+    private fun resolverArchivoAudioDePestana(p: PestanaDocumentoDesktop, nombreArchivo: String): File? {
+        val carpeta = carpetaAudiosDePestana(p)
+        return UtilAudioXopp.resolverArchivoAudioEnCarpeta(carpeta, nombreArchivo)
+            ?: UtilAudioXopp.buscarArchivoAudioEnArbol(vigilanteDriveActivo?.raizClases, nombreArchivo)
+    }
+
+    /** Refresca en vivo la disponibilidad en disco de clips `.m4a` al llegar desde Drive o el archivador (`F5.A11`). */
+    fun refrescarAudiosActivos() {
+        val p = pestanasAbiertas.getOrNull(indicePestanaActiva) ?: return
+        val (marcadores, clips) = extraerAudiosDePestana(p)
+        if (marcadores != marcadoresAudioActivos || clips != _ui.value.audio.clips) {
+            marcadoresAudioActivos = marcadores
+            _ui.update { st ->
+                st.copy(
+                    audio = st.audio.copy(
+                        clips = clips,
+                        mostrarListaClips = if (clips.isEmpty()) false else st.audio.mostrarListaClips,
+                    ),
+                )
+            }
+            solicitarRepintado()
+        }
+    }
+
     private fun extraerAudiosDePestana(
         p: PestanaDocumentoDesktop,
     ): Pair<List<MarcadorAudioEnHojaDesktop>, List<ClipAudioDesktopUi>> {
-        val carpeta = carpetaAudiosDePestana(p)
         val marcadoresCrudos = UtilAudioXopp.extraerMarcadoresDeDocumento(p.documento)
         val archivosEnDoc = UtilAudioXopp.archivosAudioReferenciados(p.documento)
         if (marcadoresCrudos.isEmpty() && archivosEnDoc.isEmpty()) {
@@ -3387,11 +3439,16 @@ class EditorDesktopViewModel(
             }
         }
 
+        val disponibilidadPorArchivo = HashMap<String, Boolean>()
+        for (nombre in indicePorArchivo.keys) {
+            disponibilidadPorArchivo[nombre] = resolverArchivoAudioDePestana(p, nombre) != null
+        }
+
         val paginaPorArchivo = HashMap<String, Int>()
         val marcadoresUi = marcadoresCrudos.map { m ->
             paginaPorArchivo.putIfAbsent(m.archivo, m.paginaIndice)
             val num = indicePorArchivo[m.archivo] ?: 1
-            val disponible = UtilAudioXopp.resolverArchivoAudioEnCarpeta(carpeta, m.archivo) != null
+            val disponible = disponibilidadPorArchivo[m.archivo] ?: false
             val baseNombre = UtilAudioXopp.etiquetaLegibleArchivo(m.archivo, num)
             val etiq = if (m.tsMs > 0L) "$baseNombre · ${UtilAudioXopp.formatearTiempoMs(m.tsMs)}" else baseNombre
             MarcadorAudioEnHojaDesktop(
@@ -3412,7 +3469,7 @@ class EditorDesktopViewModel(
                 archivo = archivo,
                 etiqueta = UtilAudioXopp.etiquetaLegibleArchivo(archivo, num),
                 paginaIndice = paginaPorArchivo[archivo],
-                disponibleEnDisco = UtilAudioXopp.resolverArchivoAudioEnCarpeta(carpeta, archivo) != null,
+                disponibleEnDisco = disponibilidadPorArchivo[archivo] ?: false,
             )
         }
         return marcadoresUi to clipsUi
@@ -3450,16 +3507,63 @@ class EditorDesktopViewModel(
         return true
     }
 
+    /**
+     * Navega desde el Índice de Audios a la página y ubicación exacta donde está anclado [nombreArchivo]
+     * y activa un parpadeo luminoso sutil sobre esa ficha para verla y darle Play desde la hoja (`F5.A12`).
+     */
+    fun irAMarcadorAudio(nombreArchivo: String): Boolean {
+        refrescarAudiosActivos()
+        cerrarPopovers()
+        val m = marcadoresAudioActivos.firstOrNull { it.archivo.equals(nombreArchivo, ignoreCase = true) }
+        if (m == null) {
+            return reproducirOPausarAudio(nombreArchivo)
+        }
+        val p = pestanaActiva
+        val marco = p.layout.marcos.getOrNull(m.paginaIndice)
+        if (marco != null) {
+            p.paginaActual = m.paginaIndice
+            val pxPorPt = p.camara.pxPorPt
+            val docXPt = marco.leftPt + m.xPt + 48f
+            val docYPt = marco.topPt + m.yPt
+            p.camara.offsetYPx = viewportAltoPx * 0.45f - docYPt * pxPorPt
+            val docAnchoPx = p.layout.anchoMaxPt * pxPorPt
+            if (docAnchoPx > viewportAnchoPx) {
+                p.camara.offsetXPx = viewportAnchoPx * 0.5f - docXPt * pxPorPt
+            } else {
+                p.camara.centrarHorizontal(p.layout, viewportAnchoPx)
+            }
+            p.camara.acotarScroll(p.layout, viewportAnchoPx, viewportAltoPx)
+            actualizarPaginaVisibleActual()
+        }
+        resalteAudioArchivo = m.archivo
+        resalteAudioElementoId = m.elementoId
+        resalteAudioInicioMs = ahoraMonotonicoMs()
+        sincronizarUi()
+        solicitarRepintado()
+        return true
+    }
+
     fun reproducirOPausarAudio(nombreArchivo: String, tsMs: Long = 0L): Boolean {
+        refrescarAudiosActivos()
+        if (resalteAudioArchivo.equals(nombreArchivo, ignoreCase = true)) {
+            resalteAudioArchivo = null
+            resalteAudioElementoId = null
+        }
         val actual = controladorAudio.estado()
         if (actual.archivo.equals(nombreArchivo, ignoreCase = true) && tsMs == 0L) {
             return pausarOReanudarAudio()
         }
         val carpeta = carpetaAudiosDePestana(pestanaActiva)
-        val ok = controladorAudio.reproducirDesde(carpeta, nombreArchivo, tsMs)
+        val ok = controladorAudio.reproducirDesde(
+            carpetaXopp = carpeta,
+            nombreArchivo = nombreArchivo,
+            tsMs = tsMs,
+            carpetaRespaldoArbol = vigilanteDriveActivo?.raizClases,
+        )
         if (ok) {
             _ui.update { st ->
                 st.copy(
+                    mensajeEstado = null,
                     audio = st.audio.copy(
                         archivoReproduciendo = nombreArchivo,
                         reproduciendo = true,
@@ -3512,6 +3616,7 @@ class EditorDesktopViewModel(
     private fun actualizarEstadoReproduccionAudio(stAudio: EstadoReproduccionAudioDesktop) {
         _ui.update { st ->
             st.copy(
+                mensajeEstado = stAudio.ultimoError?.let { "Audio: $it" } ?: st.mensajeEstado,
                 audio = st.audio.copy(
                     archivoReproduciendo = stAudio.archivo,
                     reproduciendo = stAudio.reproduciendo,

@@ -739,11 +739,33 @@ fun LienzoDesktop(
                                 for (m in marcadoresPag) {
                                     val repEste = overlays.audioReproduciendoActivo &&
                                         overlays.archivoAudioReproduciendo.equals(m.archivo, ignoreCase = true)
+                                    val esResaltado = overlays.resalteAudioIntensidad > 0.005f &&
+                                        (
+                                            (overlays.resalteAudioElementoId != null && overlays.resalteAudioElementoId == m.elementoId) ||
+                                                (overlays.resalteAudioElementoId == null && overlays.resalteAudioArchivo.equals(m.archivo, ignoreCase = true))
+                                            )
+                                    val pulso = if (esResaltado) overlays.resalteAudioIntensidad else 0f
                                     val textoPill = m.etiqueta.ifBlank { "Audio" }
                                     val wTxt = fnt.measureTextWidth(textoPill)
                                     val anchoPill = max(128.dp.toPx(), wTxt + 54.dp.toPx())
                                     val ax = pLeftPx + m.xPt * pxPorPt - 6.dp.toPx()
                                     val ay = pTopPx + m.yPt * pxPorPt - altoPill * 0.5f
+
+                                    // Halo sutil pulsante al ubicar desde el Índice de Audios (`F5.A12`)
+                                    if (pulso > 0.005f) {
+                                        val exp = (2.dp.toPx() + 7.dp.toPx() * pulso)
+                                        val rrHalo = RRect.makeLTRB(
+                                            ax - exp,
+                                            ay - exp,
+                                            ax + anchoPill + exp,
+                                            ay + altoPill + exp,
+                                            radioPill + exp,
+                                        )
+                                        val alphaHalo = ((pulso * 0.55f) * 255f).toInt().coerceIn(0, 255)
+                                        pStroke.strokeWidth = 2.4.dp.toPx()
+                                        pStroke.color = (alphaHalo shl 24) or (accentArgb and 0x00FFFFFF)
+                                        skia.drawRRect(rrHalo, pStroke)
+                                    }
 
                                     pFill.color = sombraPillArgb
                                     skia.drawRRect(
@@ -757,10 +779,15 @@ fun LienzoDesktop(
                                     if (repEste) {
                                         pFill.color = fondoActivoArgb
                                         skia.drawRRect(rr, pFill)
+                                    } else if (pulso > 0.005f) {
+                                        val alphaTint = ((pulso * 0.22f) * 255f).toInt().coerceIn(0, 255)
+                                        pFill.color = (alphaTint shl 24) or (accentArgb and 0x00FFFFFF)
+                                        skia.drawRRect(rr, pFill)
                                     }
 
+                                    pStroke.strokeWidth = (1.4f + 0.9f * pulso).dp.toPx()
                                     pStroke.color = when {
-                                        repEste -> accentArgb
+                                        repEste || pulso > 0.15f -> accentArgb
                                         m.disponibleEnDisco -> (accentArgb and 0x00FFFFFF) or 0x7A000000
                                         else -> (textoMutedArgb and 0x00FFFFFF) or 0x66000000
                                     }

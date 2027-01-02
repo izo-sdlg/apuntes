@@ -101,6 +101,7 @@ fun IslasSuperioresDesktop(
     onAlternarOcultarFondo: () -> Unit,
     onAlternarRecolorearPdfNoche: () -> Unit,
     onEditandoNombreCapaCambio: (Boolean) -> Unit,
+    onIrAMarcadorAudio: (String) -> Unit,
     onCambiarModo: (PreferenciaModoDispositivo) -> Unit,
     onAlternarTema: () -> Unit,
     modifier: Modifier = Modifier,
@@ -385,6 +386,16 @@ fun IslasSuperioresDesktop(
                 fondo = if (ui.popoverAbierto == PopoverEditorDesktop.CAPAS) c.accentSoft else Color.Transparent,
                 onClick = { onAlternarPopover(PopoverEditorDesktop.CAPAS) },
             )
+            if (ui.audio.clips.isNotEmpty()) {
+                val audiosAbierto = ui.popoverAbierto == PopoverEditorDesktop.AUDIOS
+                val audioActivo = audiosAbierto || ui.audio.reproduciendo
+                BotonIslaCircular(
+                    icono = IconosPapelCalmo.Audio,
+                    tint = if (audioActivo) c.accent else c.ink,
+                    fondo = if (audiosAbierto) c.accentSoft else Color.Transparent,
+                    onClick = { onAlternarPopover(PopoverEditorDesktop.AUDIOS) },
+                )
+            }
             DivisorIsla()
 
             // Selector rápido de modo Auto / 2-en-1 / Escritorio
@@ -428,6 +439,85 @@ fun IslasSuperioresDesktop(
                         .clip(CircleShape)
                         .background(if (ui.cambiosSinGuardar) c.naranjaCola else c.verdePunto),
                 )
+            }
+        }
+
+        // Popover Índice de Audios (`F5.A12`, `width = 256dp`, `radius = 20dp`, Apple Glass 26dp)
+        AnimatedVisibility(
+            visible = ui.popoverAbierto == PopoverEditorDesktop.AUDIOS && ui.audio.clips.isNotEmpty(),
+            enter = menuIn(transformOrigin = TransformOrigin(1f, 0f)),
+            exit = menuOut(transformOrigin = TransformOrigin(1f, 0f)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 68.dp, end = 16.dp),
+        ) {
+            DisposableEffect(Unit) {
+                onDispose { onRegistrarZonaUi("pop_audios", null) }
+            }
+            Column(
+                modifier = Modifier
+                    .width(256.dp)
+                    .onGloballyPositioned { onRegistrarZonaUi("pop_audios", it.boundsInWindow()) }
+                    .appleGlass(hazeState = hazeState, shape = RoundedCornerShape(20.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoCalmo("AUDIOS", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                    TextoCalmo("${ui.audio.clips.size}", TipografiaPapelCalmo.badge10(c.muted))
+                }
+                for (clip in ui.audio.clips) {
+                    val esActual = ui.audio.archivoReproduciendo.equals(clip.archivo, ignoreCase = true)
+                    val icono = if (esActual && ui.audio.reproduciendo) "❚❚" else "▶"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (esActual) c.accentSoft else c.rowHover)
+                            .clickable { onIrAMarcadorAudio(clip.archivo) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (esActual) c.accent else c.accentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextoCalmo(
+                                texto = icono,
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    if (esActual) Color.White else c.accent,
+                                    FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                        TextoCalmo(
+                            texto = clip.etiqueta,
+                            estilo = TipografiaPapelCalmo.subtitulo11(
+                                if (esActual) c.accent else c.ink,
+                                if (esActual) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                        )
+                        val meta = when {
+                            !clip.disponibleEnDisco -> "Drive…"
+                            clip.paginaIndice != null -> "pág. ${clip.paginaIndice + 1}"
+                            else -> ""
+                        }
+                        if (meta.isNotEmpty()) {
+                            TextoCalmo(meta, TipografiaPapelCalmo.badge10(c.muted))
+                        }
+                    }
+                }
             }
         }
 

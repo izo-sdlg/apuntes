@@ -568,4 +568,115 @@ class ArchivadorBandejasTest {
             }
         }
     }
+
+    @Test
+    fun f5A11ArchivadorEmparejaAudioPorReferenciaXmlInclusoConDocIdDistintoYMateriaOculta() {
+        val (cfg, _, buzonDrive) = crearConfig(archivar = true)
+
+        // Escenario real de v1.1.1: el .xopp ya vive en Clases/Calc/2027-01/ con otro docId
+        // (generado al escanear Drive) y referencia `audio_1798804121729.m4a` en su XML.
+        val dirCalcMes = File(cfg.apuntes, "Calc/2027-01").apply { mkdirs() }
+        val xoppExistente = File(dirCalcMes, "2027-01-01_Apunte 31 dic.xopp")
+        val pag = com.conexion.apuntes.documento.Pagina.crear(com.conexion.apuntes.documento.TamanoHojaPreset.A4)
+        pag.capas[0].elementos.add(
+            com.conexion.apuntes.documento.ElementoPagina.Trazo(
+                tool = com.conexion.apuntes.documento.HerramientaTrazo.PEN,
+                colorArgb = 0xFF007AFF.toInt(),
+                anchoBase = 2.26f,
+                puntos = floatArrayOf(327.8f, 191.9f, 327.9f, 192.0f),
+                audioFn = "audio_1798804121729.m4a",
+                audioTs = 0L,
+            ),
+        )
+        com.conexion.apuntes.documento.CodecXopp.escribirArchivo(
+            com.conexion.apuntes.documento.Documento(
+                docId = "doc_win_escaneado",
+                titulo = "Apunte 31 dic",
+                paginas = mutableListOf(pag),
+            ),
+            xoppExistente,
+        )
+
+        // Llega el .m4a a la raíz de Apuntes-tableta con doc_id de la tablet (distinto) y materia "" (Sin clasificar)
+        val bytesAudio = byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte())
+        File(buzonDrive, "audio_1798804121729.m4a").writeBytes(bytesAudio)
+        File(buzonDrive, "audio_1798804121729.m4a.conexion.json").writeText(
+            """{"doc_id":"doc_tablet_otro","rol":"audio:audio_1798804121729.m4a","titulo":"Apunte 31 dic","materia":"","modificado":"2027-01-01T07:35:00Z","archivo":"audio_1798804121729.m4a"}""",
+            StandardCharsets.UTF_8,
+        )
+
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            ArchivadorBandejas(
+                proveedorConfig = { cfg },
+                baseDatos = bd,
+                esperaEstableMs = 0L,
+                proveedorMateriasOcultas = { setOf("calc", "calculo ii") },
+                nombreEquipo = "PC-AUDIO-XML",
+            ).use { arch ->
+                val res = arch.archivarAhora()
+                assertEquals(1, res.archivadas)
+                val audioEnCalc = File(dirCalcMes, "audio_1798804121729.m4a")
+                assertTrue("Debe archivarse junto al .xopp en Clases/Calc/2027-01/", audioEnCalc.isFile)
+                assertArrayEquals(bytesAudio, audioEnCalc.readBytes())
+                assertFalse(
+                    "No debe extraviarse en Clases/Sin clasificar/",
+                    File(cfg.apuntes, "Sin clasificar").walkTopDown().any { it.name == "audio_1798804121729.m4a" },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun f5A11ArchivadorEmparejaTituloConDosPuntosYEvitaResucitarGeneral() {
+        val (cfg, _, buzonDrive) = crearConfig(archivar = true)
+        val dirCalcMes = File(cfg.apuntes, "Calc/2027-01").apply { mkdirs() }
+        val xoppExistente = File(dirCalcMes, "2027-01-01_Apunte 31 dic · 19 01.xopp").apply {
+            writeBytes(crearXoppValidoBytes("Apunte 31 dic · 19:01", conPdfFondo = false))
+        }
+
+        BaseDatosDesktop(cfg.baseDatosLocal).use { bd ->
+            // Nota existente en SQLite con `:` en el título (como crea Android por defecto)
+            bd.upsertNota(
+                NotaIndexada(
+                    docId = "doc_win_colon",
+                    ruta = xoppExistente.absolutePath,
+                    rutaXopp = xoppExistente.absolutePath,
+                    titulo = "Apunte 31 dic · 19:01",
+                    materia = "Calc",
+                    fecha = "2027-01-01",
+                    tipo = "xopp",
+                    bytes = xoppExistente.length(),
+                    huella = VigilanteDrive.sha256Archivo(xoppExistente),
+                    sha256Base = VigilanteDrive.sha256Archivo(xoppExistente),
+                ),
+            )
+
+            // Llega desde Apuntes-tableta/General/ con espacio `19 01` y doc_id de la tablet
+            val dirGen = File(buzonDrive, "General").apply { mkdirs() }
+            File(dirGen, "Apunte 31 dic · 19 01.xopp").writeBytes(
+                crearXoppValidoBytes("Apunte 31 dic · 19:01 actualizado", conPdfFondo = false),
+            )
+            File(dirGen, "Apunte 31 dic · 19 01.xopp.conexion.json").writeText(
+                """{"doc_id":"doc_tablet_colon","rol":"xopp","titulo":"Apunte 31 dic · 19 01","materia":"General","modificado":"2027-01-01T13:05:00Z","archivo":"Apunte 31 dic · 19 01.xopp"}""",
+                StandardCharsets.UTF_8,
+            )
+
+            ArchivadorBandejas(
+                proveedorConfig = { cfg },
+                baseDatos = bd,
+                esperaEstableMs = 0L,
+                proveedorMateriasOcultas = { setOf("calc", "calculo ii") },
+                nombreEquipo = "PC-COLON",
+            ).use { arch ->
+                val res = arch.archivarAhora()
+                assertEquals(1, res.archivadas)
+                assertEquals("Debe actualizar en sitio sin crear nota duplicada", 1, bd.todas().size)
+                assertFalse(
+                    "No debe crear carpeta fantasma Clases/General/",
+                    File(cfg.apuntes, "General").exists(),
+                )
+                assertTrue(xoppExistente.isFile)
+            }
+        }
+    }
 }

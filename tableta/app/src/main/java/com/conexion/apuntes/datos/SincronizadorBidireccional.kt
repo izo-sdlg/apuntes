@@ -157,6 +157,7 @@ class SincronizadorBidireccional(
         if (locales.isEmpty()) return ResultadoSyncBidireccional()
 
         var descargados = 0
+        var subidos = 0
         var reconciliados = 0
         var conflictos = 0
         val actualizados = LinkedHashSet<String>()
@@ -210,6 +211,14 @@ class SincronizadorBidireccional(
                             reconciliados++
                             actualizados.add(reg.docId)
                         }
+                        // F5.A11: Aunque el .xopp ya coincida por MD5, verificar y subir/bajar los
+                        // archivos de audio `.m4a` referenciados que falten en Drive o en la tableta.
+                        val (subAud, descAud) = repositorio.reconciliarAudiosLocalesConDrive(reg, pareja)
+                        if (subAud > 0) subidos += subAud
+                        if (descAud > 0) {
+                            descargados += descAud
+                            actualizados.add(reg.docId)
+                        }
                     }
                 }
 
@@ -228,6 +237,13 @@ class SincronizadorBidireccional(
                             descargados++
                             actualizados.add(reg.docId)
                             if (pareja.huella.isNotBlank()) guardarHashBaseDrive(reg.docId, pareja.huella)
+                        }
+                    } else if (!tieneJournal) {
+                        val (subAud, descAud) = repositorio.reconciliarAudiosLocalesConDrive(reg, pareja)
+                        if (subAud > 0) subidos += subAud
+                        if (descAud > 0) {
+                            descargados += descAud
+                            actualizados.add(reg.docId)
                         }
                     }
                 }
@@ -269,6 +285,7 @@ class SincronizadorBidireccional(
 
         return ResultadoSyncBidireccional(
             descargados = descargados,
+            subidos = subidos,
             reconciliados = reconciliados,
             conflictosResguardados = conflictos,
             docIdsActualizados = actualizados,
@@ -294,6 +311,7 @@ class SincronizadorBidireccional(
         val locales = repositorio.bd.listarTodos()
         val detectados = LinkedHashSet<String>()
         var descargados = 0
+        var subidos = 0
         var reconciliados = 0
         var conflictos = 0
         val actualizados = LinkedHashSet<String>()
@@ -374,6 +392,7 @@ class SincronizadorBidireccional(
         docIdsEditadosEnPcPendientes = detectados
         return ResultadoSyncBidireccional(
             descargados = descargados,
+            subidos = subidos,
             reconciliados = reconciliados,
             conflictosResguardados = conflictos,
             docIdsActualizados = actualizados,

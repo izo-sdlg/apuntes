@@ -9,6 +9,7 @@ import com.conexion.apuntes.documento.HerramientaTrazo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -393,5 +394,162 @@ class EditorDesktopViewModelTest {
         } finally {
             vm.guardarEstadoAlCerrar()
         }
+    }
+
+    @Test
+    fun f5A11RefrescaAudioEnVivoAlLlegarADiscoYReproduceConWorkerWindows() {
+        val dirApp = tempFolder.newFolder("apuntes_win_f5a11")
+        val dirNota = tempFolder.newFolder("nota_audio_vivo")
+        val nombreAudio = "audio_1798804121729.wav"
+        val xoppFile = File(dirNota, "Clase_Vivo.xopp")
+
+        val pag = com.conexion.apuntes.documento.Pagina.crear(com.conexion.apuntes.documento.TamanoHojaPreset.A4)
+        pag.capas[0].elementos.add(
+            ElementoPagina.Trazo(
+                tool = HerramientaTrazo.PEN,
+                colorArgb = 0xFF007AFF.toInt(),
+                anchoBase = 2.26f,
+                puntos = floatArrayOf(100f, 140f, 100.1f, 140.1f),
+                audioFn = nombreAudio,
+                audioTs = 0L,
+            ),
+        )
+        CodecXopp.escribirArchivo(
+            com.conexion.apuntes.documento.Documento(
+                docId = "doc_win_audio_vivo",
+                titulo = "Clase Vivo",
+                paginas = mutableListOf(pag),
+            ),
+            xoppFile,
+        )
+
+        val vm = EditorDesktopViewModel(directorioDatosApp = dirApp)
+        try {
+            vm.actualizarViewport(1280f, 820f, 1.0f)
+            vm.abrirArchivoXopp(xoppFile)
+            assertEquals(1, vm.ui.value.audio.clips.size)
+            assertFalse("Antes de llegar el archivo debe marcarse como no disponible", vm.ui.value.audio.clips[0].disponibleEnDisco)
+            assertFalse(vm.marcadoresAudioActivos[0].disponibleEnDisco)
+
+            // Escribir un WAV PCM válido de 300 ms en silencio (0 dB ruido) y notificar llegada en vivo
+            val wav = File(dirNota, nombreAudio)
+            escribirWavSilencioso(wav, duracionMs = 300)
+            vm.refrescarAudiosActivos()
+
+            assertTrue("Al llegar el archivo a disco debe activarse al instante", vm.ui.value.audio.clips[0].disponibleEnDisco)
+            assertTrue(vm.marcadoresAudioActivos[0].disponibleEnDisco)
+
+            // Probar worker real PowerShell STA en Windows (sin Task::Run sobre ScriptBlock)
+            val esWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+            if (esWin) {
+                assertTrue("Debe iniciar reproducción nativa Windows", vm.reproducirOPausarAudio(nombreAudio))
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (System.currentTimeMillis() < deadline && vm.ui.value.audio.duracionMs <= 0L) {
+                    Thread.sleep(60L)
+                }
+                assertTrue(
+                    "El worker MediaPlayer debe reportar la duración real (> 0 ms), recibido=${vm.ui.value.audio.duracionMs}",
+                    vm.ui.value.audio.duracionMs > 0L,
+                )
+                vm.detenerAudio()
+            }
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
+
+    @Test
+    fun f5A12IndiceAudioNavegaYCentraCamaraYActivaResalteSutilSinReproducir() {
+        val dirApp = tempFolder.newFolder("apuntes_win_f5a12")
+        val dirNota = tempFolder.newFolder("nota_indice_audio")
+        val nombreAudio = "audio_1798855184783.m4a"
+        File(dirNota, nombreAudio).writeBytes(byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()))
+        val xoppFile = File(dirNota, "Clase_Indice.xopp")
+
+        val pag1 = com.conexion.apuntes.documento.Pagina.crear(com.conexion.apuntes.documento.TamanoHojaPreset.A4)
+        val pag2 = com.conexion.apuntes.documento.Pagina.crear(com.conexion.apuntes.documento.TamanoHojaPreset.A4)
+        pag2.capas[0].elementos.add(
+            ElementoPagina.Trazo(
+                tool = HerramientaTrazo.PEN,
+                colorArgb = 0xFF007AFF.toInt(),
+                anchoBase = 2.26f,
+                puntos = floatArrayOf(310f, 420f, 310.1f, 420.1f),
+                audioFn = nombreAudio,
+                audioTs = 0L,
+            ),
+        )
+        CodecXopp.escribirArchivo(
+            com.conexion.apuntes.documento.Documento(
+                docId = "doc_win_indice_audio",
+                titulo = "Clase Indice",
+                paginas = mutableListOf(pag1, pag2),
+            ),
+            xoppFile,
+        )
+
+        var relojMs = 1_000L
+        val vm = EditorDesktopViewModel(
+            directorioDatosApp = dirApp,
+            relojMonotonicoMs = { relojMs },
+        )
+        try {
+            vm.actualizarViewport(1280f, 820f, 1.0f)
+            vm.abrirArchivoXopp(xoppFile)
+            assertEquals("Al abrir debe comenzar en página 0", 0, vm.ui.value.paginaActual)
+            assertNull("En reposo no debe haber audio reproduciéndose", vm.ui.value.audio.archivoReproduciendo)
+
+            // Abrir el popover del Índice de Audios y seleccionar Audio 1 (anclado en página 2)
+            vm.alternarPopover(PopoverEditorDesktop.AUDIOS)
+            assertEquals(PopoverEditorDesktop.AUDIOS, vm.ui.value.popoverAbierto)
+
+            assertTrue(vm.irAMarcadorAudio(nombreAudio))
+            assertEquals("Debe cerrar el popover del índice", PopoverEditorDesktop.NINGUNO, vm.ui.value.popoverAbierto)
+            assertEquals("Debe llevar a la página 2 (índice 1) donde está Audio 1", 1, vm.ui.value.paginaActual)
+            assertNull("No debe reproducir automáticamente; el usuario le dará Play en la hoja", vm.ui.value.audio.archivoReproduciendo)
+
+            // Verificar pulso sutil en el primer pico (~366 ms) y extinción tras DURACION_RESALTE_AUDIO_MS
+            relojMs = 1_000L + (com.conexion.apuntes.motor.UtilAudioXopp.DURACION_RESALTE_AUDIO_MS / 6L)
+            vm.avanzarEfectosLaser(relojMs)
+            val ovPico = vm.obtenerOverlaysAvanzados()
+            assertEquals(nombreAudio, ovPico.resalteAudioArchivo)
+            assertTrue("Intensidad de pulso debe ser > 0.9 en el pico (${ovPico.resalteAudioIntensidad})", ovPico.resalteAudioIntensidad > 0.9f)
+
+            relojMs = 1_000L + com.conexion.apuntes.motor.UtilAudioXopp.DURACION_RESALTE_AUDIO_MS + 50L
+            vm.avanzarEfectosLaser(relojMs)
+            val ovFin = vm.obtenerOverlaysAvanzados()
+            assertNull("El parpadeo debe limpiarse automáticamente al terminar", ovFin.resalteAudioArchivo)
+            assertEquals(0f, ovFin.resalteAudioIntensidad, 0.0001f)
+        } finally {
+            vm.guardarEstadoAlCerrar()
+        }
+    }
+
+    private fun escribirWavSilencioso(destino: File, duracionMs: Int) {
+        val sampleRate = 8000
+        val numSamples = (sampleRate * duracionMs) / 1000
+        val dataSize = numSamples * 2
+        val byteRate = sampleRate * 2
+        val out = java.io.ByteArrayOutputStream(44 + dataSize)
+        fun writeLE32(v: Int) {
+            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
+            out.write((v shr 16) and 0xFF); out.write((v shr 24) and 0xFF)
+        }
+        fun writeLE16(v: Int) {
+            out.write(v and 0xFF); out.write((v shr 8) and 0xFF)
+        }
+        out.write("RIFF".toByteArray())
+        writeLE32(36 + dataSize)
+        out.write("WAVEfmt ".toByteArray())
+        writeLE32(16)
+        writeLE16(1) // PCM
+        writeLE16(1) // mono
+        writeLE32(sampleRate)
+        writeLE32(byteRate)
+        writeLE16(2) // blockAlign
+        writeLE16(16) // bitsPerSample
+        out.write("data".toByteArray())
+        writeLE32(dataSize)
+        out.write(ByteArray(dataSize))
+        destino.writeBytes(out.toByteArray())
     }
 }

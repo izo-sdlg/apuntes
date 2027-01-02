@@ -141,6 +141,9 @@ data class OverlaysAvanzadosLienzo(
     val marcadoresAudio: List<MarcadorAudioEnHoja> = emptyList(),
     val archivoAudioReproduciendo: String? = null,
     val audioReproduciendoActivo: Boolean = false,
+    val resalteAudioArchivo: String? = null,
+    val resalteAudioElementoId: Long? = null,
+    val resalteAudioInicioMs: Long = 0L,
     val ocultarFondo: Boolean = false,
     val recolorearPdfNoche: Boolean = true,
 )

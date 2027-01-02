@@ -491,6 +491,58 @@ public final class Envio {
         return "audio_subido_" + docId + "_" + nombreAudio + "_" + bytes;
     }
 
+    /** Indica si este clip `.m4a` exacto ya fue entregado con éxito a Drive (`F5.A11`). */
+    public static boolean yaFueSubidoAudio(Context c, String docId, String nombreAudio, long bytes) {
+        if (c == null || docId == null || docId.trim().isEmpty()
+                || nombreAudio == null || nombreAudio.trim().isEmpty() || bytes <= 0L) {
+            return false;
+        }
+        return prefs(c).getBoolean(claveAudioSubido(docId, nombreAudio.trim(), bytes), false);
+    }
+
+    /** Indica si ya existe una ficha pendiente en cola local para este clip `.m4a` (`F5.A11`). */
+    public static boolean tieneAudioPendienteEnCola(Context c, String docId, String nombreAudio) {
+        if (c == null || docId == null || docId.trim().isEmpty()
+                || nombreAudio == null || nombreAudio.trim().isEmpty()) {
+            return false;
+        }
+        String rolEsperado = ROL_AUDIO + ":" + nombreAudio.trim();
+        synchronized (LOCK_COLA) {
+            for (File ficha : fichas(c)) {
+                try {
+                    JSONObject d = leerFicha(ficha);
+                    if (docId.equals(d.optString("doc_id")) && rolEsperado.equals(d.optString("rol"))) {
+                        return true;
+                    }
+                } catch (Exception ignorada) {
+                    // Ignorar ficha ilegible.
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Limpia marcas previas de audio ya subido para forzar re-subida si falta en Drive (`F5.A11`). */
+    public static void limpiarMarcaAudioSubido(Context c, String docId, String nombreAudio) {
+        if (c == null || docId == null || docId.trim().isEmpty()
+                || nombreAudio == null || nombreAudio.trim().isEmpty()) {
+            return;
+        }
+        String prefijo = "audio_subido_" + docId + "_" + nombreAudio.trim() + "_";
+        SharedPreferences p = prefs(c);
+        SharedPreferences.Editor ed = p.edit();
+        boolean cambio = false;
+        for (String k : p.getAll().keySet()) {
+            if (k.startsWith(prefijo)) {
+                ed.remove(k);
+                cambio = true;
+            }
+        }
+        if (cambio) {
+            ed.apply();
+        }
+    }
+
     /**
      * Encola los archivos de audio (`.m4a`, etc.) referenciados por el cuaderno [docId] que aún
      * no han sido entregados a los destinos configurados (`F5.A10`). Se envían después del `.xopp`
@@ -503,6 +555,19 @@ public final class Envio {
             String materiaCorta,
             String modificadoIso,
             List<File> archivosAudio
+    ) throws IOException {
+        return encolarAudiosCuaderno(
+                c, docId, nombreBase, materiaCorta, modificadoIso, archivosAudio, false);
+    }
+
+    public static int encolarAudiosCuaderno(
+            Context c,
+            String docId,
+            String nombreBase,
+            String materiaCorta,
+            String modificadoIso,
+            List<File> archivosAudio,
+            boolean forzarReenvio
     ) throws IOException {
         if (archivosAudio == null || archivosAudio.isEmpty()) return 0;
         List<String> destinos = destinos(c);
@@ -521,8 +586,11 @@ public final class Envio {
             if (audio == null || !audio.isFile() || audio.length() <= 0L) continue;
             String nombreAudio = audio.getName().trim();
             if (nombreAudio.isEmpty()) continue;
-            if (p.getBoolean(claveAudioSubido(docId, nombreAudio, audio.length()), false)) {
+            if (!forzarReenvio && p.getBoolean(claveAudioSubido(docId, nombreAudio, audio.length()), false)) {
                 continue;
+            }
+            if (forzarReenvio) {
+                limpiarMarcaAudioSubido(c, docId, nombreAudio);
             }
             String rolAudio = ROL_AUDIO + ":" + nombreAudio;
             String sufijoId = nombreAudio.replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -729,6 +797,10 @@ public final class Envio {
                             entregar(c, destino, archivo, nombre, materia, docId, rol, titulo, modificado);
                             r.entregas++;
                             r.entregados.add(nombreDestino(destino));
+                            try {
+                                android.util.Log.i("ApuntesDrive", "Entregado " + nombre + " (" + rol + ", " + archivo.length() + " B) -> " + destino);
+                            } catch (Throwable ignorada) {
+                            }
                             if (DRIVE.equals(destino)) {
                                 driveEntregadoEnEstaFicha = true;
                                 if (!docId.isEmpty()) {
@@ -736,6 +808,10 @@ public final class Envio {
                                 }
                             }
                         } catch (IOException e) {
+                            try {
+                                android.util.Log.w("ApuntesDrive", "Fallo entrega " + nombre + " (" + rol + ") -> " + destino + ": " + e.getMessage());
+                            } catch (Throwable ignorada) {
+                            }
                             if (!DRIVE.equals(destino)) {
                                 // Cortocircuito: si la PC local no responde en esta red, no repetir
                                 // el timeout por cada archivo pendiente del mismo barrido.
@@ -872,7 +948,7 @@ public final class Envio {
         if (host.isEmpty()) {
             throw new IOException("sin dirección configurada");
         }
-        subirAPc(c, host, archivo, nombre, materia, docId, rol, modificado);
+        subirAPc(c, host, archivo, nombre, materia, docId, rol, modificado, titulo);
     }
 
     private static String leerDriveIdDeCatalogo(Context c, String docId, String rol) {
@@ -913,9 +989,10 @@ public final class Envio {
             String materia,
             String docId,
             String rol,
-            String modificado
+            String modificado,
+            String titulo
     ) throws IOException {
-        subirAPcConClave(clave(c), host, archivo, nombre, materia, docId, rol, modificado);
+        subirAPcConClave(clave(c), host, archivo, nombre, materia, docId, rol, modificado, titulo);
     }
 
     /** Variante pura sin dependencias de Context para pruebas unitarias JVM. */
@@ -928,6 +1005,21 @@ public final class Envio {
             String docId,
             String rol,
             String modificado
+    ) throws IOException {
+        subirAPcConClave(clavePc, host, archivo, nombre, materia, docId, rol, modificado, null);
+    }
+
+    /** Variante pura con cabecera opcional `X-Titulo` (imprescindible para clips `.m4a`, `F5.A11`). */
+    public static void subirAPcConClave(
+            String clavePc,
+            String host,
+            File archivo,
+            String nombre,
+            String materia,
+            String docId,
+            String rol,
+            String modificado,
+            String titulo
     ) throws IOException {
         HttpURLConnection con =
                 (HttpURLConnection) new URL("http://" + host + "/api/subir").openConnection();
@@ -950,6 +1042,9 @@ public final class Envio {
             }
             if (modificado != null && !modificado.isEmpty()) {
                 con.setRequestProperty("X-Modificado", codificar(modificado));
+            }
+            if (titulo != null && !titulo.isEmpty()) {
+                con.setRequestProperty("X-Titulo", codificar(titulo));
             }
             try (InputStream in = new FileInputStream(archivo);
                  OutputStream out = con.getOutputStream()) {

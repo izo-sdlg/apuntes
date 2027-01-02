@@ -451,6 +451,34 @@ public final class Drive {
     }
 
     /**
+     * Comprueba si `(docId, rol)` sigue presente dentro del buzón `Apuntes-tableta/` esperando a
+     * ser archivado por Windows hacia `Apuntes/Clases/` (`F5.A11`).
+     *
+     * @return `Boolean.TRUE` si sigue en el buzón, `Boolean.FALSE` si ya no está en el buzón,
+     *         o `null` si no pudo verificarse por red/autenticación.
+     */
+    public static Boolean existeEnBuzon(Context c, String docId, String rol) {
+        if (c == null || !autorizado(c) || docId == null || docId.isEmpty()
+                || rol == null || rol.isEmpty()) {
+            return null;
+        }
+        try {
+            String raizBuzonId = carpetaPorNombre(c, RAIZ, null);
+            String bearer = token(c);
+            String candidato = fileIdGuardado(c, docId, rol);
+            if (candidato.isEmpty()) {
+                candidato = buscarPorAppProperties(c, docId, rol);
+            }
+            if (candidato.isEmpty()) {
+                return Boolean.FALSE;
+            }
+            return !filtrarSiSigueEnBuzonConToken(c, bearer, candidato, raizBuzonId, "").isEmpty();
+        } catch (Exception ignorada) {
+            return null;
+        }
+    }
+
+    /**
      * Comprueba si [fileId] sigue vivo dentro del buzón `Apuntes-tableta/` (ya sea en su raíz,
      * en [carpetaDestinoId] o en otra subcarpeta de materia conocida del buzón). Si ya fue archivado
      * por Windows hacia `Apuntes/Clases/`, devuelve `""` para no sacarlo de `Clases/` con `removeParents`.
@@ -1832,7 +1860,7 @@ public final class Drive {
                 }
             }
             con.setConnectTimeout(15_000);
-            con.setReadTimeout(120_000);
+            con.setReadTimeout((cuerpo != null && cuerpo.length > 64 * 1024) ? 180_000 : 120_000);
             if (bearerToken != null && !bearerToken.isEmpty()) {
                 con.setRequestProperty("Authorization", "Bearer " + bearerToken);
             }
@@ -1840,7 +1868,15 @@ public final class Drive {
                 con.setDoOutput(true);
                 con.setFixedLengthStreamingMode(cuerpo.length);
                 con.setRequestProperty("Content-Type", tipo);
-                con.getOutputStream().write(cuerpo);
+                try (OutputStream out = con.getOutputStream()) {
+                    int offset = 0;
+                    while (offset < cuerpo.length) {
+                        int chunk = Math.min(32 * 1024, cuerpo.length - offset);
+                        out.write(cuerpo, offset, chunk);
+                        offset += chunk;
+                    }
+                    out.flush();
+                }
             }
             int codigo = con.getResponseCode();
             if (codigo < 200 || codigo >= 300) {

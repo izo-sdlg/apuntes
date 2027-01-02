@@ -574,8 +574,13 @@ class ServidorLocalDesktop(
         val nombre = nombreSeguro(decodificarPorcentajeUtf8(headers.getFirst("X-Nombre").orEmpty()))
         val materia = nombreSeguro(decodificarPorcentajeUtf8(headers.getFirst("X-Materia").orEmpty()))
         val docId = nombreSeguro(decodificarPorcentajeUtf8(headers.getFirst("X-Doc-Id").orEmpty()))
-        val rol = nombreSeguro(decodificarPorcentajeUtf8(headers.getFirst("X-Rol").orEmpty()))
-            .lowercase(Locale.ROOT)
+        val rolCrudo = decodificarPorcentajeUtf8(headers.getFirst("X-Rol").orEmpty()).trim().lowercase(Locale.ROOT)
+        val rol = if (rolCrudo.startsWith("audio:")) {
+            "audio:" + nombreSeguro(rolCrudo.removePrefix("audio:"))
+        } else {
+            nombreSeguro(rolCrudo)
+        }
+        val tituloCabecera = decodificarPorcentajeUtf8(headers.getFirst("X-Titulo").orEmpty()).trim()
         val modificado = decodificarPorcentajeUtf8(headers.getFirst("X-Modificado").orEmpty()).trim()
 
         val largo = headers.getFirst("Content-Length")?.trim()?.toLongOrNull() ?: 0L
@@ -643,7 +648,7 @@ class ServidorLocalDesktop(
                 val metaJson = JsonEscritor.objeto(
                     "doc_id" to docId,
                     "rol" to rol,
-                    "titulo" to quitarExtensionesCuaderno(nombre),
+                    "titulo" to tituloCabecera.ifEmpty { quitarExtensionesCuaderno(nombre) },
                     "materia" to materia,
                     "modificado" to modificado.ifEmpty { ahoraUtcIso() },
                     "archivo" to archivoFinal.name,

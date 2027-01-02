@@ -1044,17 +1044,7 @@ class RepositorioApuntes(private val context: Context) {
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
 
         val tituloEnvio = reg?.titulo?.takeIf { it.isNotBlank() } ?: snapshotDocumento.titulo
-        val materiaCruda = reg?.materiaCorta?.takeIf { it.isNotBlank() } ?: snapshotDocumento.materiaCorta
-        val materiaNombreCruda = reg?.materiaNombre.orEmpty()
-        val materiaEnvio = if (
-            GestorMaterias.estaOculta(app, materiaNombreCruda, materiaCruda) ||
-            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaCruda) ||
-            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaNombreCruda)
-        ) {
-            ""
-        } else {
-            materiaCruda
-        }
+        val materiaEnvio = resolverMateriaEnvio(reg, snapshotDocumento.materiaCorta)
 
         // Sincronizar únicamente el `.xopp` nativo (y `.xopp.bg.pdf` si anota un PDF de fondo),
         // sin generar ni subir un `.pdf` espejo duplicado.
@@ -1115,8 +1105,10 @@ class RepositorioApuntes(private val context: Context) {
             Documento(docId = docId, titulo = reg.titulo, materiaCorta = reg.materiaCorta)
         }
 
+        var docEfectivo = docBase
         if (journal.existeJournal(docId)) {
             val rec = journal.recuperar(docId, docBase, repararEnSitio = true).documento ?: docBase
+            docEfectivo = rec
             compilarCuadernoDesdeSnapshot(
                 snapshotDocumento = rec,
                 paginaActual = reg.paginaActual,
@@ -1127,15 +1119,7 @@ class RepositorioApuntes(private val context: Context) {
         }
 
         val bgPdf = rutas.archivoBgPdf.takeIf { it.isFile }
-        val materiaEnvio = if (
-            GestorMaterias.estaOculta(app, reg.materiaNombre, reg.materiaCorta) ||
-            ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaNombre) ||
-            ManifiestoSincronizacionDrive.esNombreColisionDrive(reg.materiaCorta)
-        ) {
-            ""
-        } else {
-            reg.materiaCorta
-        }
+        val materiaEnvio = resolverMateriaEnvio(reg, reg.materiaCorta)
 
         val ahoraIso = Envio.ahoraIsoUtc()
         Envio.encolarCuaderno(
@@ -1148,7 +1132,7 @@ class RepositorioApuntes(private val context: Context) {
             null,
             bgPdf,
         )
-        val audiosRef = UtilAudioXopp.archivosAudioReferenciados(docBase)
+        val audiosRef = UtilAudioXopp.archivosAudioReferenciados(docEfectivo)
             .mapNotNull { nombreAudio -> UtilAudioXopp.resolverArchivoAudioEnCarpeta(rutas.directorio, nombreAudio) }
         if (audiosRef.isNotEmpty()) {
             Envio.encolarAudiosCuaderno(
@@ -1215,7 +1199,8 @@ class RepositorioApuntes(private val context: Context) {
 
     /**
      * Sincronización puntual de un cuaderno al abrirlo en el Editor: consulta `Apuntes/Clases/`
-     * y descarga al instante cualquier edición más reciente hecha en PC/Laptop antes de trazar.
+     * y descarga al instante cualquier edición más reciente hecha en PC/Laptop antes de trazar,
+     * además de reconciliar clips `.m4a` faltantes en cualquier sentido (`F5.A11`).
      */
     fun sincronizarCuadernoDesdeDriveSiMasReciente(docId: String): Boolean {
         if (!Drive.tieneAccesoLecturaClases(app)) return false
@@ -1224,7 +1209,138 @@ class RepositorioApuntes(private val context: Context) {
             return false
         }
         val notasDrive = consultarNotasDrive() ?: return false
-        return sincronizarActualizacionesDesdeDrive(notasDrive, soloDocId = docId) > 0
+        val actualizadoDoc = sincronizarActualizacionesDesdeDrive(notasDrive, soloDocId = docId) > 0
+        val pareja = buscarParejaDriveParaLocal(reg, notasDrive)
+        var descAudio = 0
+        if (pareja != null) {
+            descAudio = reconciliarAudiosLocalesConDrive(reg, pareja).second
+        }
+        return actualizadoDoc || descAudio > 0
+    }
+
+    /**
+     * Resuelve la subcarpeta de materia segura para subir a Drive / PC (`F5.A11`):
+     * jamás filtra `"General"` ni materias ocultas/colisión cuando el cuaderno está en `Sin clasificar`.
+     */
+    fun resolverMateriaEnvio(reg: RegistroCuaderno?, fallbackMateriaCorta: String): String {
+        val materiaNombre = reg?.materiaNombre.orEmpty()
+        val materiaCruda = if (reg != null) {
+            if (reg.materiaCorta.isBlank() &&
+                (materiaNombre.isBlank() || GestorMaterias.esNombreReservado(materiaNombre))
+            ) {
+                ""
+            } else {
+                reg.materiaCorta
+            }
+        } else {
+            fallbackMateriaCorta
+        }
+        if (materiaCruda.isBlank() ||
+            materiaCruda.equals("General", ignoreCase = true) ||
+            GestorMaterias.esNombreReservado(materiaCruda) ||
+            GestorMaterias.estaOculta(app, materiaNombre, materiaCruda) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaCruda) ||
+            ManifiestoSincronizacionDrive.esNombreColisionDrive(materiaNombre)
+        ) {
+            return ""
+        }
+        return materiaCruda
+    }
+
+    /**
+     * Reconcilia los clips de audio `.m4a` referenciados en el `.xopp` local de [reg] contra los
+     * archivos realmente presentes en la carpeta de [pareja] en Google Drive (`F5.A11`):
+     * - Si un `.m4a` existe en Drive pero falta en la tableta -> lo descarga atómicamente.
+     * - Si un `.m4a` existe en la tableta pero falta en `Apuntes/Clases/` de Drive -> fuerza su
+     *   encolado y subida (respetando un cooldown de 60 s mientras Windows lo archiva).
+     *
+     * @return par `(subidos, descargados)`.
+     */
+    fun reconciliarAudiosLocalesConDrive(
+        reg: RegistroCuaderno,
+        pareja: NotaRemotaPc,
+    ): Pair<Int, Int> {
+        if (!Drive.autorizado(app) || pareja.origen != OrigenNotaRemota.GOOGLE_DRIVE) return 0 to 0
+        val rutas = journal.rutas(reg.docId)
+        if (!rutas.archivoXopp.isFile) return 0 to 0
+        val requeridos = UtilAudioXopp.extraerNombresAudioDeXopp(rutas.archivoXopp)
+        if (requeridos.isEmpty()) return 0 to 0
+
+        val ahoraMs = System.currentTimeMillis()
+        val prefs = Envio.prefs(app)
+        val faltantesEnDrive = ArrayList<File>()
+        var descargados = 0
+
+        for (nombreAudio in requeridos) {
+            val fidEnDrive = pareja.driveAudioFileIds[nombreAudio]
+                ?: pareja.driveAudioFileIds.entries
+                    .firstOrNull { it.key.equals(nombreAudio, ignoreCase = true) }
+                    ?.value
+            val localFile = UtilAudioXopp.resolverArchivoAudioEnCarpeta(rutas.directorio, nombreAudio)
+
+            if (localFile == null && !fidEnDrive.isNullOrBlank()) {
+                val destino = File(rutas.directorio, nombreAudio)
+                try {
+                    rutas.asegurarDirectorio()
+                    Drive.descargarArchivo(app, fidEnDrive, destino)
+                    if (destino.isFile && destino.length() > 0L) {
+                        descargados++
+                    }
+                } catch (_: Throwable) {
+                    destino.delete()
+                }
+            } else if (localFile != null && fidEnDrive.isNullOrBlank()) {
+                if (Envio.tieneAudioPendienteEnCola(app, reg.docId, nombreAudio)) {
+                    continue
+                }
+                val claveCooldown = PREF_AUDIO_REINTENTO_DRIVE + reg.docId + "_" + nombreAudio
+                val ultimoIntento = prefs.getLong(claveCooldown, 0L)
+                val yaSubido = Envio.yaFueSubidoAudio(app, reg.docId, nombreAudio, localFile.length())
+                if (!yaSubido) {
+                    if ((ahoraMs - ultimoIntento) >= COOLDOWN_REINTENTO_AUDIO_MS) {
+                        faltantesEnDrive.add(localFile)
+                    }
+                } else if ((ahoraMs - ultimoIntento) >= COOLDOWN_VERIFICAR_BUZON_AUDIO_MS) {
+                    val rolAudio = "${Envio.ROL_AUDIO}:$nombreAudio"
+                    val enBuzon = Drive.existeEnBuzon(app, reg.docId, rolAudio)
+                    if (enBuzon == false) {
+                        faltantesEnDrive.add(localFile)
+                    } else if (enBuzon == true) {
+                        prefs.edit().putLong(claveCooldown, System.currentTimeMillis()).apply()
+                    }
+                }
+            }
+        }
+
+        var subidos = 0
+        if (faltantesEnDrive.isNotEmpty()) {
+            try {
+                val materiaEnvio = resolverMateriaEnvio(reg, reg.materiaCorta)
+                val encolados = Envio.encolarAudiosCuaderno(
+                    app,
+                    reg.docId,
+                    reg.titulo,
+                    materiaEnvio,
+                    Envio.ahoraIsoUtc(),
+                    faltantesEnDrive,
+                    true,
+                )
+                if (encolados > 0) {
+                    val res = Envio.enviarPendientes(app)
+                    val finMs = System.currentTimeMillis()
+                    val ed = prefs.edit()
+                    for (f in faltantesEnDrive) {
+                        ed.putLong(PREF_AUDIO_REINTENTO_DRIVE + reg.docId + "_" + f.name, finMs)
+                    }
+                    ed.apply()
+                    if (res.entregas > 0 || res.completados > 0) {
+                        subidos = encolados
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return subidos to descargados
     }
 
     /**
@@ -1761,6 +1877,10 @@ class RepositorioApuntes(private val context: Context) {
     }
 
     companion object {
+        private const val PREF_AUDIO_REINTENTO_DRIVE = "audio_reintento_drive_"
+        private const val COOLDOWN_REINTENTO_AUDIO_MS = 120_000L
+        private const val COOLDOWN_VERIFICAR_BUZON_AUDIO_MS = 15 * 60_000L
+
         fun parsearNotasRemotasJson(jsonTexto: String, hostPc: String): List<NotaRemotaPc> {
             val arr = JSONArray(jsonTexto)
             val lista = ArrayList<NotaRemotaPc>(arr.length())
@@ -1873,6 +1993,14 @@ class RepositorioApuntes(private val context: Context) {
             return limpio.ifBlank { titulo.trim() }
         }
 
+        private fun normalizarTituloParaEmparejar(titulo: String): String {
+            val sinFecha = quitarPrefijoFechaTitulo(titulo)
+            val sinProhibidos = sinFecha.replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1F]"), " ")
+            return BaseDatosApuntes.normalizarSinAcentos(sinProhibidos)
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
         /**
          * Empareja un cuaderno local con su archivo `.xopp` correspondiente en `Apuntes/Clases/` de Drive
          * por `docId`, `driveFileId` o `(materia, título sin prefijo YYYY-MM-DD_)`.
@@ -1897,13 +2025,13 @@ class RepositorioApuntes(private val context: Context) {
                 xopps.firstOrNull { it.driveFileId == reg.driveXoppId }?.let { return it }
             }
 
-            val tituloLocal = BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(reg.titulo))
+            val tituloLocal = normalizarTituloParaEmparejar(reg.titulo)
             if (tituloLocal.isBlank()) return null
             val matNombreLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaNombre)
             val matCortaLocal = BaseDatosApuntes.normalizarSinAcentos(reg.materiaCorta)
 
             val porMateriaYTitulo = xopps.filter { n ->
-                val tRem = BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(n.titulo))
+                val tRem = normalizarTituloParaEmparejar(n.titulo)
                 if (tRem != tituloLocal) return@filter false
                 val mRem = BaseDatosApuntes.normalizarSinAcentos(n.materia)
                 materiasEquivalentes(mRem, matNombreLocal) || materiasEquivalentes(mRem, matCortaLocal)
@@ -1914,7 +2042,7 @@ class RepositorioApuntes(private val context: Context) {
 
             // Respaldo seguro: si hay un único .xopp con el mismo título exacto (p.ej. materia renombrada)
             val porTituloUnico = xopps.filter { n ->
-                BaseDatosApuntes.normalizarSinAcentos(quitarPrefijoFechaTitulo(n.titulo)) == tituloLocal
+                normalizarTituloParaEmparejar(n.titulo) == tituloLocal
             }
             return if (porTituloUnico.size == 1) porTituloUnico.first() else null
         }

@@ -1,7 +1,7 @@
-# Plan de Corrección Forense — Fase 5 (`F5.A1`–`F5.A8`)
+# Plan de Corrección Forense — Fase 5 (`F5.A1`–`F5.A12`)
 
 > **Archivo vivo de control para continuidad entre chats.**
-> Base estable de referencia: commit `d10075a` (`izo-sdlg/apuntes`, rama `main`).
+> Base estable de referencia: commit `d372082` (`izo-sdlg/apuntes`, rama `main`).
 > Plan maestro de reglas `R1`–`R6`: [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md).
 > Especificación visual 1:1 («Papel Calmo»): [`diseno/ESPECIFICACION_DISENO.md`](diseno/ESPECIFICACION_DISENO.md).
 
@@ -9,9 +9,9 @@
 
 ## 📍 Punto de Continuación Actual
 
-- **Estado:** `⏳ ESPERANDO PRUEBAS Y APROBACIÓN FINAL DE v1.1.1` (`10 / 10` ítems `F5.A1`–`F5.A10` completados, `200/200` tests en verde, instalados en Honor Pad 9 `PID 3355` + PC local, y publicados en `izo-sdlg/descargas-personales` (`v1.1.1`), Google Drive (`actualizaciones.json`) y `izo-sdlg/apuntes` (`main`)).
-- **Siguiente paso:** Que el usuario instale/pruebe `v1.1.1` en su Laptop 2-en-1 + PC + Honor Pad 9 (incluyendo audios `.m4a` Tablet → Windows y verificación de candado anti-doble archivador), reporte cualquier ajuste restante o apruebe **`🔒 CIERRE OFICIAL FASE 5`** en [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md).
-- **Nota de release:** Publicado **`v1.1.1` (`versionCode = 4`)** con MSI, Portable ZIP y APK Release verificados por SHA-256.
+- **Estado:** `✅ CERRADO OFICIALMENTE (100%)` (`12 / 12` ítems `F5.A1`–`F5.A12` aprobados por el usuario, `207/207` tests en verde, instalados en Honor Pad 9 + PC local y publicados en Google Drive `Apuntes/app/actualizaciones.json`, `izo-sdlg/apuntes` (`main`) e `izo-sdlg/descargas-personales` (`v1.1.3`)).
+- **Cierre oficial:** `🔒 CIERRE OFICIAL FASE 5` marcado `[x]` en [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md) el `2027-01-01`.
+- **Release final:** **`v1.1.3` (`versionCode = 6`)** con MSI, Portable ZIP y APK Release verificados por SHA-256.
 
 ---
 
@@ -29,6 +29,8 @@
 | `F5.A7` | Unit tests de cada corrección + 4 suites en verde (`nucleo` 52/52, `windows` 60/60, `tableta` 81/81 + `lintVitalRelease`, Python 3/3) + instalación y verificación en Honor Pad 9 (`AMABUN5123G09352`, `PID 32289`) | `[x]` | Suites de tests + APK Release en Honor Pad 9 |
 | `F5.A9` | Fichas de audio más grandes y cómodas (`42 dp`, badge vectorial `▶`/`❚❚`, `BarraAudioPapelCalmo` `46 dp`) + migración/normalización de materias ocultas (`Cálculo II`, `Calc`, `Calc (1)`) a `Sin clasificar` en Tablet y PC | `[x]` | `VistaLienzo.kt`, `EditorViewModel.kt`, `PantallaEditor.kt`, `RepositorioApuntes.kt`, `BibliotecaViewModel.kt`, `BibliotecaDesktopViewModel.kt` |
 | `F5.A10` | Sincronización de archivos `.m4a` entre Tablet y Windows + fichas `42 dp` y reproducción nativa de audio en Windows (`PresentationCore MediaPlayer`) | `[x]` | `UtilAudioXopp.kt`, `Envio.java`, `Drive.java`, `RepositorioApuntes.kt`, `ArchivadorBandejas.kt`, `BibliotecaDesktopViewModel.kt`, `ControladorAudioDesktop.kt`, `EditorDesktopViewModel.kt`, `LienzoDesktop.kt`, `PantallaEditorDesktop.kt` |
+| `F5.A11` | Corrección forense integral de audio `.m4a`: reconciliación Drive en `AL_DIA` (con anti-resubida), emparejamiento `.m4a` ↔ `.xopp` por `fn` + normalización `:`/`General` en `ArchivadorBandejas`, vigilancia en vivo `VigilanteDrive` y fix del worker PowerShell STA (`ReadLineAsync` + estado en hashtable) en `ControladorAudioDesktop` | `[x]` | `UtilAudioXopp.kt`, `Envio.java`, `Drive.java`, `RepositorioApuntes.kt`, `SincronizadorBidireccional.kt`, `EditorViewModel.kt`, `ServidorLocalDesktop.kt`, `ArchivadorBandejas.kt`, `VigilanteDrive.kt`, `ControladorAudioDesktop.kt`, `EditorDesktopViewModel.kt`, `PantallaEditorDesktop.kt`, `BibliotecaDesktopViewModel.kt`, `MainDesktop.kt` |
+| `F5.A12` | Quitar cápsula flotante fija `Audio 1 \| Clips` en reposo + botón desplegable «Índice de Audios» en cápsula superior derecha que navega a la página/posición del clip y lo resalta con parpadeo sutil para reproducirlo desde la hoja (Windows + Android) | `[x]` | `UtilAudioXopp.kt`, `IconosPapelCalmo.kt`, `EstadoMotoresAvanzadosDesktop.kt`, `EditorDesktopViewModel.kt`, `IslaDocumentosDesktop.kt`, `PantallaEditorDesktop.kt`, `LienzoDesktop.kt`, `EstadoMotoresAvanzados.kt`, `EditorViewModel.kt`, `PantallaEditor.kt`, `VistaLienzo.kt` |
 
 ---
 

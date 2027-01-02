@@ -154,6 +154,7 @@ class BibliotecaDesktopViewModel(
     iniciarServiciosRedAlCrear: Boolean = false,
     private val onArchivoRemotoActualizado: (File, String) -> Unit = { _, _ -> },
     private val onArchivosEliminados: (Set<File>, Set<String>) -> Unit = { _, _ -> },
+    private val onAudiosActualizados: () -> Unit = {},
     private val onSolicitarCierreParaActualizar: () -> Unit = {},
 ) : Closeable {
 
@@ -232,6 +233,7 @@ class BibliotecaDesktopViewModel(
             onArchivadoCompletado = { resumen ->
                 if (resumen.huboCambios) {
                     refrescar()
+                    onAudiosActualizados()
                 }
             },
         )
@@ -369,6 +371,9 @@ class BibliotecaDesktopViewModel(
             is EventoDrive.ArchivoEliminado -> {
                 onArchivosEliminados(setOf(evento.archivo), emptySet())
                 refrescar()
+            }
+            is EventoDrive.AudioActualizado -> {
+                onAudiosActualizados()
             }
             is EventoDrive.ErrorVigilancia -> {
                 _ui.update { it.copy(escaneando = false, mensajeEstado = evento.mensaje) }

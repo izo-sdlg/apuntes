@@ -3,7 +3,10 @@ package com.conexion.apuntes.motor
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.ElementoPagina
 import java.io.File
+import java.io.FileInputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 
 /**
  * Datos puros JVM de un marcador/ficha de audio sobre la hoja (compartido 1:1 entre
@@ -25,6 +28,25 @@ data class MarcadorAudioDocumento(
 object UtilAudioXopp {
 
     private val EXTENSIONES_AUDIO = setOf("m4a", "mp3", "wav", "aac", "ogg", "opus")
+    private val REGEX_ATTR_FN = Regex("""\bfn\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    /** Duración total del parpadeo/pulso sutil al ubicar un clip desde el Índice de Audios (`F5.A12`). */
+    const val DURACION_RESALTE_AUDIO_MS = 2_200L
+
+    /**
+     * Intensidad normalizada `[0f..1f]` de 3 pulsos sinusoidales suaves (arranca y termina en `0f`)
+     * para resaltar sutilmente una ficha de audio sobre la hoja sin resultar estridente (`F5.A12`).
+     */
+    fun intensidadPulsoResalte(
+        transcurridoMs: Long,
+        duracionMs: Long = DURACION_RESALTE_AUDIO_MS,
+    ): Float {
+        if (duracionMs <= 0L || transcurridoMs < 0L || transcurridoMs >= duracionMs) return 0f
+        val t = transcurridoMs.toDouble() / duracionMs.toDouble()
+        val onda = 0.5 - 0.5 * kotlin.math.cos(t * 3.0 * 2.0 * kotlin.math.PI)
+        val envolvente = if (t < 0.72) 1.0 else ((1.0 - t) / 0.28).coerceIn(0.0, 1.0)
+        return (onda * envolvente).toFloat().coerceIn(0f, 1f)
+    }
 
     fun esArchivoAudioSoportado(nombre: String): Boolean {
         val ext = nombre.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -32,13 +54,19 @@ object UtilAudioXopp {
     }
 
     /**
-     * Identifica un trazo ancla de ficha de audio creado por Apuntes (transparente y sin impacto visual
-     * en PDF/Xournal++, pero con atributos oficiales `fn` y `ts` de Xournal++ 1.3.8).
+     * Identifica un trazo ancla de ficha de audio creado por Apuntes (`F5.A4` / `F5.A11`):
+     * acepta tanto el ancla minimalista de Android (`ts == 0`, `<= 2.5 pt`, `<= 4` coords)
+     * como el ancla transparente (`colorArgb == 0`, `anchoBase <= 0.25f`).
      */
-    fun esTrazoAnclaAudio(trazo: ElementoPagina.Trazo): Boolean =
-        !trazo.audioFn.isNullOrBlank() &&
-            trazo.colorArgb == 0x00000000 &&
-            trazo.anchoBase <= 0.25f
+    fun esTrazoAnclaAudio(trazo: ElementoPagina.Trazo): Boolean {
+        if (trazo.audioFn.isNullOrBlank()) return false
+        if (trazo.colorArgb == 0x00000000 && trazo.anchoBase <= 0.25f) return true
+        val bb = trazo.boundingBox()
+        return (trazo.audioTs ?: 0L) == 0L &&
+            bb.ancho <= 2.5f &&
+            bb.alto <= 2.5f &&
+            trazo.puntos.size <= 4
+    }
 
     /**
      * Extrae todos los marcadores de audio visibles en [documento]:
@@ -97,16 +125,50 @@ object UtilAudioXopp {
                 for (el in capa.elementos) {
                     if (el is ElementoPagina.Trazo) {
                         val fn = el.audioFn?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                        // Filtrar posibles rutas inseguras y conservar solo el nombre de archivo base
-                        val limpio = fn.substringAfterLast('/').substringAfterLast('\\').trim()
-                        if (limpio.isNotEmpty() && !limpio.contains("..")) {
-                            vistos.add(limpio)
-                        }
+                        val limpio = limpiarNombreArchivoAudio(fn) ?: continue
+                        vistos.add(limpio)
                     }
                 }
             }
         }
         return vistos.toList()
+    }
+
+    /**
+     * Escaneo rápido GZIP/XML (sin materializar miles de trazos en memoria) de todos los nombres
+     * `fn="..."` referenciados en [archivoXopp] (`F5.A11`).
+     */
+    fun extraerNombresAudioDeXopp(archivoXopp: File?): List<String> {
+        if (archivoXopp == null || !archivoXopp.isFile || archivoXopp.length() <= 0L) return emptyList()
+        return try {
+            val xml = GZIPInputStream(FileInputStream(archivoXopp)).use { gzi ->
+                gzi.readBytes().toString(StandardCharsets.UTF_8)
+            }
+            if (!xml.contains("fn=", ignoreCase = true)) return emptyList()
+            val vistos = LinkedHashSet<String>()
+            for (m in REGEX_ATTR_FN.findAll(xml)) {
+                val limpio = limpiarNombreArchivoAudio(m.groupValues[1]) ?: continue
+                if (esArchivoAudioSoportado(limpio)) {
+                    vistos.add(limpio)
+                }
+            }
+            vistos.toList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    /** Comprueba rápidamente si [archivoXopp] referencia [nombreAudio] en algún atributo `fn="..."`. */
+    fun xoppReferenciaAudio(archivoXopp: File?, nombreAudio: String): Boolean {
+        val objetivo = limpiarNombreArchivoAudio(nombreAudio) ?: return false
+        return extraerNombresAudioDeXopp(archivoXopp).any { it.equals(objetivo, ignoreCase = true) }
+    }
+
+    fun limpiarNombreArchivoAudio(crudo: String?): String? {
+        if (crudo.isNullOrBlank()) return null
+        val limpio = crudo.trim().substringAfterLast('/').substringAfterLast('\\').trim()
+        if (limpio.isEmpty() || limpio.contains("..")) return null
+        return limpio
     }
 
     fun etiquetaLegibleArchivo(nombreArchivo: String, indiceUnoBased: Int): String {
@@ -134,8 +196,7 @@ object UtilAudioXopp {
     /** Resuelve de forma segura un nombre de archivo de audio dentro de [carpetaBase] (anti path-traversal). */
     fun resolverArchivoAudioEnCarpeta(carpetaBase: File?, nombreArchivo: String): File? {
         if (carpetaBase == null || !carpetaBase.isDirectory) return null
-        val limpio = nombreArchivo.trim().substringAfterLast('/').substringAfterLast('\\')
-        if (limpio.isEmpty() || limpio.contains("..")) return null
+        val limpio = limpiarNombreArchivoAudio(nombreArchivo) ?: return null
         val directo = File(carpetaBase, limpio)
         if (directo.isFile && directo.length() > 0L) {
             return try {
@@ -147,5 +208,28 @@ object UtilAudioXopp {
         // Coincidencia insensible a mayúsculas (útil en Windows/Drive)
         return carpetaBase.listFiles()
             ?.firstOrNull { it.isFile && it.length() > 0L && it.name.equals(limpio, ignoreCase = true) }
+    }
+
+    /**
+     * Búsqueda de respaldo segura dentro de un árbol de carpetas (ej. `Apuntes/Clases/`) por si un
+     * archivo `.m4a` quedó en una subcarpeta hermana antes de reubicarse junto a su `.xopp` (`F5.A11`).
+     */
+    fun buscarArchivoAudioEnArbol(raiz: File?, nombreArchivo: String, profundidadMax: Int = 4): File? {
+        if (raiz == null || !raiz.isDirectory) return null
+        val limpio = limpiarNombreArchivoAudio(nombreArchivo) ?: return null
+        return try {
+            raiz.walkTopDown()
+                .maxDepth(profundidadMax.coerceIn(1, 6))
+                .firstOrNull { it.isFile && it.length() > 0L && it.name.equals(limpio, ignoreCase = true) }
+                ?.let { f ->
+                    try {
+                        f.canonicalFile
+                    } catch (_: Throwable) {
+                        f
+                    }
+                }
+        } catch (_: Throwable) {
+            null
+        }
     }
 }

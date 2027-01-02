@@ -6,6 +6,7 @@ import com.conexion.apuntes.documento.CodecXopp
 import com.conexion.apuntes.documento.Documento
 import com.conexion.apuntes.documento.FondoPagina
 import com.conexion.apuntes.documento.GeneradorIds
+import com.conexion.apuntes.motor.UtilAudioXopp
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -56,6 +57,8 @@ sealed class EventoDrive {
     ) : EventoDrive()
 
     data class ArchivoEliminado(val archivo: File) : EventoDrive()
+
+    data class AudioActualizado(val archivo: File) : EventoDrive()
 
     data class EscaneoInicialCompletado(val totalIndexados: Int) : EventoDrive()
 
@@ -300,16 +303,16 @@ class VigilanteDrive(
 
                     if (kind == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(rutaCompleta)) {
                         registrarArbolRecursivo(rutaCompleta, ws)
-                        // Indexar todo el subárbol recién creado (ej. Materia/2026-12/nota.xopp sincronizado por Drive)
+                        // Indexar todo el subárbol recién creado (ej. Materia/2026-12/nota.xopp o .m4a sincronizado por Drive)
                         archivo.walkTopDown()
-                            .filter { it.isFile && esArchivoSincronizable(it) }
+                            .filter { it.isFile && (esArchivoSincronizable(it) || esArchivoAudioEnClases(it)) }
                             .forEach { hijo ->
                                 programarDebounceArchivo(hijo, eliminado = false)
                             }
                         continue
                     }
 
-                    if (!esArchivoSincronizable(archivo)) continue
+                    if (!esArchivoSincronizable(archivo) && !esArchivoAudioEnClases(archivo)) continue
                     programarDebounceArchivo(
                         archivo = archivo,
                         eliminado = (kind == StandardWatchEventKinds.ENTRY_DELETE),
@@ -363,6 +366,15 @@ class VigilanteDrive(
 
     private fun procesarCambioEstabilizado(archivo: File, fueEventoEliminado: Boolean) {
         val claveNorm = rutaNormalizada(archivo)
+        if (esArchivoAudioEnClases(archivo)) {
+            if (fueEventoEliminado || !archivo.isFile) {
+                estadoArchivosObservados.remove(claveNorm)
+            } else if (archivo.length() > 0L) {
+                estadoArchivosObservados[claveNorm] = EstadoStatArchivo(archivo, archivo.length(), archivo.lastModified())
+            }
+            onEvento(EventoDrive.AudioActualizado(archivo))
+            return
+        }
         if (fueEventoEliminado || !archivo.isFile) {
             if (!archivo.exists()) {
                 estadoArchivosObservados.remove(claveNorm)
@@ -416,7 +428,22 @@ class VigilanteDrive(
                 }
                 return@forEach
             }
-            if (!entry.isFile || !esArchivoSincronizable(entry)) return@forEach
+            if (!entry.isFile) return@forEach
+            if (esArchivoAudioEnClases(entry)) {
+                val claveAud = rutaNormalizada(entry)
+                vistosEnEstaPasada.add(claveAud)
+                val lenAud = entry.length()
+                val mtimeAud = entry.lastModified()
+                if (lenAud <= 0L) return@forEach
+                val prevAud = estadoArchivosObservados[claveAud]
+                if (prevAud == null || prevAud.bytes != lenAud || prevAud.lastModified != mtimeAud) {
+                    estadoArchivosObservados[claveAud] = EstadoStatArchivo(entry, lenAud, mtimeAud)
+                    cambios++
+                    onEvento(EventoDrive.AudioActualizado(entry))
+                }
+                return@forEach
+            }
+            if (!esArchivoSincronizable(entry)) return@forEach
 
             val clave = rutaNormalizada(entry)
             vistosEnEstaPasada.add(clave)
@@ -459,6 +486,11 @@ class VigilanteDrive(
         }
         for ((clave, archivoElim) in eliminados) {
             estadoArchivosObservados.remove(clave)
+            if (esArchivoAudioEnClases(archivoElim)) {
+                cambios++
+                onEvento(EventoDrive.AudioActualizado(archivoElim))
+                continue
+            }
             val esPdf = archivoElim.name.endsWith(".pdf", ignoreCase = true) &&
                 !archivoElim.name.endsWith(".xopp.bg.pdf", ignoreCase = true)
             val xoppHermanoExiste = esPdf &&
@@ -485,7 +517,17 @@ class VigilanteDrive(
                 if (ws != null) registrarDirectorio(entry.toPath(), ws)
                 return@forEach
             }
-            if (!entry.isFile || !esArchivoSincronizable(entry)) return@forEach
+            if (!entry.isFile) return@forEach
+            if (esArchivoAudioEnClases(entry)) {
+                val claveAud = rutaNormalizada(entry)
+                vistos.add(claveAud)
+                val lenAud = entry.length()
+                if (lenAud > 0L) {
+                    estadoArchivosObservados[claveAud] = EstadoStatArchivo(entry, lenAud, entry.lastModified())
+                }
+                return@forEach
+            }
+            if (!esArchivoSincronizable(entry)) return@forEach
             val clave = rutaNormalizada(entry)
             vistos.add(clave)
             try {
@@ -1085,6 +1127,14 @@ class VigilanteDrive(
                     "PC"
                 }
             return limpiarNombreArchivo(env).take(24).ifBlank { "PC" }
+        }
+
+        internal fun esArchivoAudioEnClases(archivo: File): Boolean {
+            val nombre = archivo.name
+            if (nombre.isBlank() || nombre.startsWith(".") || nombre.startsWith("~$")) return false
+            val low = nombre.lowercase(Locale.ROOT)
+            if (low.endsWith(".conexion.json") || EXTENSIONES_IGNORADAS.any { low.endsWith(it) }) return false
+            return UtilAudioXopp.esArchivoAudioSoportado(low)
         }
 
         internal fun esArchivoSincronizable(archivo: File): Boolean {

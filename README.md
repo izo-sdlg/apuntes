@@ -55,7 +55,7 @@ sincronizado mediante **Google Drive**.
 |---|---|
 | `nucleo/` | Biblioteca compartida Kotlin JVM pura (0 dependencias `android.*`): modelo `.xopp` v4, serializador/parser, motor de trazos, `MotorFormas`, `MotorSeleccion`, `MotorEspacioVertical`, `MotorReglas` e historial Undo/Redo. |
 | `windows/` | App nativa de escritorio (Compose Multiplatform Desktop + Skia + PDFBox + SQLite FTS5), puente nativo C++ JNI (`windows/native/apuntes_winink.cpp` → `apuntes_winink.dll`) y scripts de empaquetado Release (`windows/scripts/`). |
-| `tableta/` | App nativa Android (Kotlin + Jetpack Compose, **100 % sistema visual «Papel Calmo» sin Material 3**) compartiendo `nucleo/` mediante `includeBuild("../nucleo")`. Paridad completa `.xopp` v4 (`v1.1.0`). |
+| `tableta/` | App nativa Android (Kotlin + Jetpack Compose, **100 % sistema visual «Papel Calmo» sin Material 3**) compartiendo `nucleo/` mediante `includeBuild("../nucleo")`. Paridad completa `.xopp` v4 (`v1.1.3`). |
 | `diseno/` | Especificación visual 1:1 «Papel Calmo» (`ESPECIFICACION_DISENO.md` y maqueta interactiva `maqueta_papel_calmo.html`). |
 | `conexion/` | Utilidades Python **CLI headless** (sin interfaz Tkinter, retirada al consolidar `Apuntes.exe`). |
 
@@ -68,12 +68,12 @@ sincronizado mediante **Google Drive**.
 Tienes dos distribuciones autocontenidas (incluyen su propio runtime JRE mínimo
 `jlink` y `apuntes_winink.dll`; **no requieren Java ni Python**):
 
-1. **Instalador Windows (`Apuntes-1.1.0.msi`) — Recomendado**
+1. **Instalador Windows (`Apuntes-1.1.3.msi`) — Recomendado**
    - Instala por usuario (sin requerir privilegios de administrador).
    - Crea accesos directos en Menú Inicio y Escritorio con el icono oficial
      «Papel Calmo».
    - Asocia la extensión `.xopp` para abrir cuadernos directamente con doble clic.
-2. **Paquete Portable (`Apuntes-1.1.0-Windows-Portable.zip`)**
+2. **Paquete Portable (`Apuntes-1.1.3-Windows-Portable.zip`)**
    - Descomprime la carpeta en una ruta local **fuera de Google Drive** (por
      ejemplo `%LOCALAPPDATA%\Apuntes\app` o `Documentos\Apuntes`).
    - Copia `conexion.toml.example` como `conexion.toml` si deseas fijar materias

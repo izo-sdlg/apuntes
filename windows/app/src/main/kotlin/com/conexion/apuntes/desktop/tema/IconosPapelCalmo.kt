@@ -374,6 +374,18 @@ object IconosPapelCalmo {
             "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6",
         )
     }
+
+    val Audio: ImageVector by lazy {
+        construir(
+            "audio",
+            1.8f,
+            "M4 10v4",
+            "M8 7v10",
+            "M12 4v16",
+            "M16 7v10",
+            "M20 10v4",
+        )
+    }
 }
 
 /**

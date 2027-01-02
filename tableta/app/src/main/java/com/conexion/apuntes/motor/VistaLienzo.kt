@@ -608,6 +608,7 @@ class VistaLienzo @JvmOverloads constructor(
     var alMoverArrastreSeleccion: ((sx: Float, sy: Float) -> Unit)? = null
     var alFinalizarArrastreSeleccion: (() -> Unit)? = null
     var alExpirarPuntosLaser: (() -> Unit)? = null
+    var alExpirarResalteAudio: (() -> Unit)? = null
 
     /**
      * Arrastre de selección en vivo a 120 Hz (`F5.A3`): se asigna directamente desde el hilo UI
@@ -1066,6 +1067,28 @@ class VistaLienzo @JvmOverloads constructor(
             camara.copy(scrollY = marco.topPt * escala - margenSuperiorPx)
         }
         camara = acotarCamara(candidato)
+        notificarCambioCamaraSiAplica(forzar = true)
+        vistaTeselada.postInvalidateOnAnimation()
+    }
+
+    /**
+     * Centra la cámara exactamente sobre `(xPt, yPt)` de [paginaIndice] (usado por el Índice de
+     * Audios `F5.A12` para llevar al usuario a la ficha sobre la hoja y mostrar el parpadeo sutil).
+     */
+    fun irAPuntoEnPagina(paginaIndice: Int, xPt: Float, yPt: Float) {
+        val marco = layoutDoc.marcos.getOrNull(paginaIndice) ?: return
+        overScroller.forceFinished(true)
+        val escala = camara.pxPorPt
+        val docXPt = marco.leftPt + xPt + 48f
+        val docYPt = marco.topPt + yPt
+        val targetScrollY = docYPt * escala - height * 0.45f
+        val docAnchoPx = layoutDoc.anchoMaximoPt * escala
+        val targetScrollX = if (docAnchoPx + margenHorizontalPx * 2f > width) {
+            docXPt * escala - width * 0.5f
+        } else {
+            camara.scrollX
+        }
+        camara = acotarCamara(camara.copy(scrollX = targetScrollX, scrollY = targetScrollY))
         notificarCambioCamaraSiAplica(forzar = true)
         vistaTeselada.postInvalidateOnAnimation()
     }
@@ -2135,6 +2158,15 @@ class VistaLienzo @JvmOverloads constructor(
             val densidad = resources.displayMetrics.density
             val ahoraLaserMs = SystemClock.uptimeMillis()
             var hayLaserVivo = false
+            val resalteGlobalAudio = if (overlaysAvanzados.resalteAudioArchivo != null) {
+                com.conexion.apuntes.motor.UtilAudioXopp.intensidadPulsoResalte(
+                    ahoraLaserMs - overlaysAvanzados.resalteAudioInicioMs,
+                )
+            } else {
+                0f
+            }
+            val hayResalteAudioVivo = overlaysAvanzados.resalteAudioArchivo != null &&
+                (ahoraLaserMs - overlaysAvanzados.resalteAudioInicioMs) in 0L until com.conexion.apuntes.motor.UtilAudioXopp.DURACION_RESALTE_AUDIO_MS
 
             paintBorde.color = colorBordeArgb
             paintBorde.strokeWidth = max(1f, 0.5f * densidad)
@@ -2567,6 +2599,12 @@ class VistaLienzo @JvmOverloads constructor(
                     for (m in ov.marcadoresAudio) {
                         if (m.paginaIndice != marco.indice) continue
                         val reproduciendoEste = ov.audioReproduciendoActivo && ov.archivoAudioReproduciendo == m.archivo
+                        val esResaltado = resalteGlobalAudio > 0.005f &&
+                            (
+                                (ov.resalteAudioElementoId != null && ov.resalteAudioElementoId == m.elementoId) ||
+                                    (ov.resalteAudioElementoId == null && ov.resalteAudioArchivo.equals(m.archivo, ignoreCase = true))
+                                )
+                        val pulso = if (esResaltado) resalteGlobalAudio else 0f
                         val textoPill = m.etiqueta.ifBlank { "Audio" }
 
                         paintTextoTemp.reset()
@@ -2578,6 +2616,19 @@ class VistaLienzo @JvmOverloads constructor(
 
                         val ax = leftPx + m.xPt * escala - 6f * densidad
                         val ay = topPx + m.yPt * escala - altoPill * 0.5f
+
+                        // Halo sutil pulsante al ubicar desde el Índice de Audios (`F5.A12`)
+                        if (pulso > 0.005f) {
+                            val exp = (2f + 7f * pulso) * densidad
+                            rectTileDstPx.set(ax - exp, ay - exp, ax + anchoPill + exp, ay + altoPill + exp)
+                            paintStrokeTemp.reset()
+                            paintStrokeTemp.isAntiAlias = true
+                            paintStrokeTemp.style = Paint.Style.STROKE
+                            paintStrokeTemp.strokeWidth = 2.4f * densidad
+                            val alphaHalo = ((pulso * 0.55f) * 255f).toInt().coerceIn(0, 255)
+                            paintStrokeTemp.color = (alphaHalo shl 24) or (accentArgb and 0x00FFFFFF)
+                            canvas.drawRoundRect(rectTileDstPx, radioPill + exp, radioPill + exp, paintStrokeTemp)
+                        }
 
                         // Sombra suave Papel Calmo
                         rectTileDstPx.set(ax, ay + 2f * densidad, ax + anchoPill, ay + altoPill + 2f * densidad)
@@ -2594,13 +2645,17 @@ class VistaLienzo @JvmOverloads constructor(
                         if (reproduciendoEste) {
                             paintFillTemp.color = fondoActivoArgb
                             canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintFillTemp)
+                        } else if (pulso > 0.005f) {
+                            val alphaTint = ((pulso * 0.22f) * 255f).toInt().coerceIn(0, 255)
+                            paintFillTemp.color = (alphaTint shl 24) or (accentArgb and 0x00FFFFFF)
+                            canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintFillTemp)
                         }
 
                         paintStrokeTemp.reset()
                         paintStrokeTemp.isAntiAlias = true
                         paintStrokeTemp.style = Paint.Style.STROKE
-                        paintStrokeTemp.strokeWidth = 1.4f * densidad
-                        paintStrokeTemp.color = if (reproduciendoEste) accentArgb else (accentArgb and 0x00FFFFFF) or 0x7A000000
+                        paintStrokeTemp.strokeWidth = (1.4f + 0.9f * pulso) * densidad
+                        paintStrokeTemp.color = if (reproduciendoEste || pulso > 0.15f) accentArgb else (accentArgb and 0x00FFFFFF) or 0x7A000000
                         canvas.drawRoundRect(rectTileDstPx, radioPill, radioPill, paintStrokeTemp)
 
                         // Círculo izquierdo de reproducción/pausa con icono vectorial nítido
@@ -2771,10 +2826,15 @@ class VistaLienzo @JvmOverloads constructor(
                 canvas.drawCircle(cursorBorradorXPx, cursorBorradorYPx, cursorBorradorRadioPx, paintStrokeTemp)
             }
 
-            if (hayLaserVivo) {
+            if (hayLaserVivo || hayResalteAudioVivo) {
                 postInvalidateOnAnimation()
-            } else if (overlaysAvanzados.puntosLaser.isNotEmpty()) {
-                post { alExpirarPuntosLaser?.invoke() }
+            } else {
+                if (overlaysAvanzados.puntosLaser.isNotEmpty()) {
+                    post { alExpirarPuntosLaser?.invoke() }
+                }
+                if (overlaysAvanzados.resalteAudioArchivo != null) {
+                    post { alExpirarResalteAudio?.invoke() }
+                }
             }
         }
 

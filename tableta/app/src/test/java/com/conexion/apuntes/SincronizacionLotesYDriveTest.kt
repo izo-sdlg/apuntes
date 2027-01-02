@@ -641,6 +641,46 @@ class SincronizacionLotesYDriveTest {
         }
     }
 
+    @Test
+    fun f5A11SubirAPcEnviaCabeceraTituloYRolAudioIntacto() {
+        var recibidoNombre = ""
+        var recibidoRol = ""
+        var recibidoTitulo = ""
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/api/subir") { ex ->
+            recibidoNombre = URLDecoder.decode(ex.requestHeaders.getFirst("X-Nombre").orEmpty(), "UTF-8")
+            recibidoRol = URLDecoder.decode(ex.requestHeaders.getFirst("X-Rol").orEmpty(), "UTF-8")
+            recibidoTitulo = URLDecoder.decode(ex.requestHeaders.getFirst("X-Titulo").orEmpty(), "UTF-8")
+            ex.requestBody.readBytes()
+            val resp = """{"ok":true}""".toByteArray(StandardCharsets.UTF_8)
+            ex.sendResponseHeaders(200, resp.size.toLong())
+            ex.responseBody.use { it.write(resp) }
+        }
+        srv.start()
+        val tmpAudio = java.io.File.createTempFile("audio_1798804121729_", ".m4a").apply {
+            writeBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112))
+        }
+        try {
+            Envio.subirAPcConClave(
+                "clave-prueba",
+                "127.0.0.1:${srv.address.port}",
+                tmpAudio,
+                "audio_1798804121729.m4a",
+                "",
+                "doc_audio_lan",
+                "audio:audio_1798804121729.m4a",
+                "2027-01-01T07:35:00Z",
+                "Apunte 31 dic · 19:01",
+            )
+            assertEquals("audio_1798804121729.m4a", recibidoNombre)
+            assertEquals("audio:audio_1798804121729.m4a", recibidoRol)
+            assertEquals("Apunte 31 dic · 19:01", recibidoTitulo)
+        } finally {
+            tmpAudio.delete()
+            srv.stop(0)
+        }
+    }
+
     private fun extraerJsonMultipart(cuerpo: String): JSONObject {
         val inicio = cuerpo.indexOf('{')
         var nivel = 0

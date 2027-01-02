@@ -354,6 +354,9 @@ fun PantallaEditor(
         viewModel.onIrAPaginaLienzo = { pagIdx ->
             vistaLienzoRef?.irAPagina(pagIdx)
         }
+        viewModel.onIrAPuntoEnPaginaLienzo = { pagIdx, xPt, yPt ->
+            vistaLienzoRef?.irAPuntoEnPagina(pagIdx, xPt, yPt)
+        }
         viewModel.onCopiarTextoSistema = { texto ->
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -375,6 +378,7 @@ fun PantallaEditor(
             viewModel.onConsultarIndicePagina = null
             viewModel.onCambiarDisposicionLienzo = null
             viewModel.onIrAPaginaLienzo = null
+            viewModel.onIrAPuntoEnPaginaLienzo = null
             viewModel.onCopiarTextoSistema = null
             gestorEntradaRef?.liberar()
             gestorEntradaRef = null
@@ -463,6 +467,9 @@ fun PantallaEditor(
                         }
                         lienzo.alExpirarPuntosLaser = {
                             viewModel.limpiarPuntosLaserExpirados()
+                        }
+                        lienzo.alExpirarResalteAudio = {
+                            viewModel.limpiarResalteAudio()
                         }
                         lienzo.overlaysAvanzados = overlays
                         lienzo.establecerImanesInstrumentos(
@@ -1041,6 +1048,8 @@ fun PantallaEditor(
             onDeshacer = { viewModel.deshacer() },
             onRehacer = { viewModel.rehacer() },
             onAlternarCapas = { viewModel.alternarPopover(PopoverEditor.LAYERS) },
+            onAlternarAudios = { viewModel.alternarPopover(PopoverEditor.AUDIOS) },
+            onIrAMarcadorAudio = { viewModel.irAMarcadorAudio(it) },
             onAlternarSync = { viewModel.alternarPopover(PopoverEditor.SYNC) },
             onAgregarCapaArriba = { viewModel.agregarCapaEn(arriba = true) },
             onAgregarCapaAbajo = { viewModel.agregarCapaEn(arriba = false) },
@@ -1428,6 +1437,8 @@ private fun CapsulaSuperiorDerechaApple(
     onDeshacer: () -> Unit,
     onRehacer: () -> Unit,
     onAlternarCapas: () -> Unit,
+    onAlternarAudios: () -> Unit,
+    onIrAMarcadorAudio: (String) -> Unit,
     onAlternarSync: () -> Unit,
     onAgregarCapaArriba: () -> Unit,
     onAgregarCapaAbajo: () -> Unit,
@@ -1445,6 +1456,7 @@ private fun CapsulaSuperiorDerechaApple(
 ) {
     val c = LocalPapelCalmo.current
     val layersAbierto = estado.popoverAbierto == PopoverEditor.LAYERS
+    val audiosAbierto = estado.popoverAbierto == PopoverEditor.AUDIOS
     val syncAbierto = estado.popoverAbierto == PopoverEditor.SYNC
 
     val colorPuntoSync = when (estado.estadoSync) {
@@ -1535,6 +1547,30 @@ private fun CapsulaSuperiorDerechaApple(
                 )
             }
 
+            if (estado.audio.clips.isNotEmpty()) {
+                val interAudios = remember { MutableInteractionSource() }
+                val audioActivo = audiosAbierto || estado.audio.reproduciendo
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .applePressScale(interAudios)
+                        .clip(CircleShape)
+                        .background(if (audiosAbierto) c.accentSoft else Color.Transparent)
+                        .clickable(
+                            interactionSource = interAudios,
+                            indication = null,
+                            onClick = onAlternarAudios,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconoCalmo(
+                        icono = IconosPapelCalmo.Audio,
+                        tint = if (audioActivo) c.accent else c.ink,
+                        tamano = 18.dp,
+                    )
+                }
+            }
+
             val interSync = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
@@ -1555,6 +1591,85 @@ private fun CapsulaSuperiorDerechaApple(
                         .clip(CircleShape)
                         .background(colorPuntoSync),
                 )
+            }
+        }
+
+        // Popover Índice de Audios (`F5.A12`, width = 256dp, radius = 20dp, Apple Glass 26dp)
+        AnimatedVisibility(
+            visible = audiosAbierto && estado.audio.clips.isNotEmpty(),
+            enter = menuIn(170, TransformOrigin(1f, 0f)),
+            exit = menuOut(120, TransformOrigin(1f, 0f)),
+            modifier = Modifier.padding(top = 68.dp, end = 16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(256.dp)
+                    .appleGlass(hazeState, RoundedCornerShape(20.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextoCalmo("AUDIOS", TipografiaPapelCalmo.etiquetaSeccion10(c.muted))
+                    TextoCalmo("${estado.audio.clips.size}", TipografiaPapelCalmo.badge10(c.muted))
+                }
+                for (clip in estado.audio.clips) {
+                    val esActual = estado.audio.archivoReproduciendo == clip.archivo
+                    val icono = if (esActual && estado.audio.reproduciendo) "❚❚" else "▶"
+                    val meta = buildString {
+                        clip.paginaIndice?.let { append("pág. ${it + 1}") }
+                        if (clip.duracionMs > 0L) {
+                            if (isNotEmpty()) append(" · ")
+                            append(formatearTiempoAudio(clip.duracionMs))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (esActual) c.accentSoft else c.rowHover)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onIrAMarcadorAudio(clip.archivo) },
+                            )
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (esActual) c.accent else c.accentSoft),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TextoCalmo(
+                                texto = icono,
+                                estilo = TipografiaPapelCalmo.badge10(
+                                    if (esActual) Color.White else c.accent,
+                                    FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                        TextoCalmo(
+                            texto = clip.etiqueta,
+                            estilo = TipografiaPapelCalmo.subtitulo11(
+                                if (esActual) c.accent else c.ink,
+                                if (esActual) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                        )
+                        if (meta.isNotEmpty()) {
+                            TextoCalmo(meta, TipografiaPapelCalmo.badge10(c.muted))
+                        }
+                    }
+                }
             }
         }
 

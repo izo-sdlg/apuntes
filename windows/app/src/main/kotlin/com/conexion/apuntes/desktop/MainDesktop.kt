@@ -265,6 +265,11 @@ fun main(args: Array<String>) {
                         }
                     }
                 },
+                onAudiosActualizados = {
+                    SwingUtilities.invokeLater {
+                        editorVm.refrescarAudiosActivos()
+                    }
+                },
                 onSolicitarCierreParaActualizar = {
                     SwingUtilities.invokeLater {
                         puenteWinInk.desinstalar()

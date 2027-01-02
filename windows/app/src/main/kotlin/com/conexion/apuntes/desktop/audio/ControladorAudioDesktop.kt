@@ -11,19 +11,23 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
 
-/** Estado actual de reproducción de audio en Apuntes Windows (`F5.A10`). */
+/** Estado actual de reproducción de audio en Apuntes Windows (`F5.A10` / `F5.A11`). */
 data class EstadoReproduccionAudioDesktop(
     val archivo: String? = null,
     val reproduciendo: Boolean = false,
     val posicionMs: Long = 0L,
     val duracionMs: Long = 0L,
+    val ultimoError: String? = null,
 )
 
 /**
- * Reproductor nativo de clips `.m4a` / `.mp3` / `.wav` para Apuntes Windows (`F5.A10`):
+ * Reproductor nativo de clips `.m4a` / `.mp3` / `.wav` para Apuntes Windows (`F5.A10` / `F5.A11`):
  * - Usa `System.Windows.Media.MediaPlayer` (`PresentationCore` / Windows Media Foundation,
  *   presente en todo Windows 10/11 sin dependencias externas) en un worker PowerShell STA
  *   oculto iniciado bajo demanda (0 coste si el usuario no reproduce audio).
+ * - Lectura de comandos 100 % compatible con Windows PowerShell 5.1 mediante `StreamReader.ReadLineAsync()`
+ *   dirigido desde `DispatcherTimer` en el propio hilo STA (sin `Task::Run` sobre ScriptBlocks) y
+ *   estado en hashtable mutable (`$st`) inmune a problemas de ámbito en closures PowerShell.
  * - Transfiere rutas en UTF-8 Base64 para soportar tildes (`Cálculo II`), espacios y `·`.
  */
 class ControladorAudioDesktop(
@@ -48,8 +52,19 @@ class ControladorAudioDesktop(
         carpetaXopp: File?,
         nombreArchivo: String,
         tsMs: Long = 0L,
+        carpetaRespaldoArbol: File? = null,
     ): Boolean {
-        val archivo = UtilAudioXopp.resolverArchivoAudioEnCarpeta(carpetaXopp, nombreArchivo) ?: return false
+        val archivo = UtilAudioXopp.resolverArchivoAudioEnCarpeta(carpetaXopp, nombreArchivo)
+            ?: UtilAudioXopp.buscarArchivoAudioEnArbol(carpetaRespaldoArbol, nombreArchivo)
+            ?: return false
+        return reproducirArchivo(archivo, tsMs)
+    }
+
+    fun reproducirArchivo(
+        archivo: File,
+        tsMs: Long = 0L,
+    ): Boolean {
+        if (!archivo.isFile || archivo.length() <= 0L) return false
         synchronized(lock) {
             if (cerrado) return false
             if (!esWindows()) return false
@@ -70,6 +85,7 @@ class ControladorAudioDesktop(
                 archivo = archivo.name,
                 reproduciendo = true,
                 posicionMs = tsSeguro,
+                ultimoError = null,
             )
         }
         notificarEstado(estadoActual)
@@ -80,9 +96,17 @@ class ControladorAudioDesktop(
         val nuevoEstado: EstadoReproduccionAudioDesktop
         synchronized(lock) {
             if (cerrado || estadoActual.archivo == null) return false
-            val cmd = if (estadoActual.reproduciendo) "PAUSE" else "RESUME"
+            val reanudando = !estadoActual.reproduciendo
+            val cmd = if (reanudando) "RESUME" else "PAUSE"
             if (!enviarComandoLocked(cmd)) return false
-            estadoActual = estadoActual.copy(reproduciendo = !estadoActual.reproduciendo)
+            val rebobinar = reanudando &&
+                estadoActual.duracionMs > 0L &&
+                estadoActual.posicionMs >= estadoActual.duracionMs - 150L
+            estadoActual = estadoActual.copy(
+                reproduciendo = reanudando,
+                posicionMs = if (rebobinar) 0L else estadoActual.posicionMs,
+                ultimoError = null,
+            )
             nuevoEstado = estadoActual
         }
         notificarEstado(nuevoEstado)
@@ -146,6 +170,8 @@ class ControladorAudioDesktop(
                 "-WindowStyle",
                 "Hidden",
                 "-STA",
+                "-InputFormat",
+                "None",
                 "-EncodedCommand",
                 scriptB64,
             )
@@ -185,8 +211,21 @@ class ControladorAudioDesktop(
             BufferedReader(InputStreamReader(proc.inputStream, StandardCharsets.UTF_8)).use { br ->
                 while (true) {
                     val linea = br.readLine() ?: break
-                    val partes = linea.trim().split(' ')
-                    if (partes.isEmpty()) continue
+                    val limpia = linea.trim()
+                    if (limpia.isEmpty()) continue
+                    if (limpia.startsWith("ERROR ")) {
+                        val msg = limpia.removePrefix("ERROR ").trim().ifEmpty { "Error de reproducción" }
+                        val actualizado = synchronized(lock) {
+                            estadoActual = estadoActual.copy(
+                                reproduciendo = false,
+                                ultimoError = msg,
+                            )
+                            estadoActual
+                        }
+                        notificarEstado(actualizado)
+                        continue
+                    }
+                    val partes = limpia.split(' ')
                     when (partes[0]) {
                         "STATE" -> {
                             val rep = partes.getOrNull(1) == "1"
@@ -200,6 +239,7 @@ class ControladorAudioDesktop(
                                         reproduciendo = rep,
                                         posicionMs = pos,
                                         duracionMs = if (dur > 0L) dur else estadoActual.duracionMs,
+                                        ultimoError = null,
                                     )
                                     estadoActual
                                 }
@@ -217,6 +257,7 @@ class ControladorAudioDesktop(
                                         reproduciendo = false,
                                         posicionMs = durFinal,
                                         duracionMs = durFinal,
+                                        ultimoError = null,
                                     )
                                     estadoActual
                                 }
@@ -255,53 +296,73 @@ class ControladorAudioDesktop(
             System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("win")
 
         internal val SCRIPT_WORKER_PS = """
+            ${'$'}ProgressPreference = 'SilentlyContinue'
             Add-Type -AssemblyName PresentationCore
             Add-Type -AssemblyName WindowsBase
-            ${'$'}queue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-            ${'$'}eofFlag = [ref]${'$'}false
-            ${'$'}readerTask = [System.Threading.Tasks.Task]::Run([Action]{
-                try {
-                    while (${'$'}null -ne (${'$'}line = [Console]::In.ReadLine())) {
-                        ${'$'}queue.Enqueue(${'$'}line)
-                    }
-                } catch {}
-                ${'$'}queue.Enqueue('QUIT')
-            })
+
+            ${'$'}stdin = [Console]::OpenStandardInput()
+            ${'$'}sr = [System.IO.StreamReader]::new(${'$'}stdin, [System.Text.Encoding]::UTF8)
 
             ${'$'}player = [System.Windows.Media.MediaPlayer]::new()
-            ${'$'}playing = ${'$'}false
-            ${'$'}pendingSeekMs = -1L
-            ${'$'}currentPath = ''
-            ${'$'}lastEmitTick = [Environment]::TickCount
+            ${'$'}player.Volume = 1.0
+            ${'$'}st = @{
+                playing = ${'$'}false
+                ended = ${'$'}false
+                pendingSeekMs = -1L
+                currentPath = ''
+                lastEmitTick = [Environment]::TickCount
+                readTask = ${'$'}sr.ReadLineAsync()
+            }
 
             ${'$'}player.Add_MediaOpened({
-                if (${'$'}pendingSeekMs -ge 0) {
-                    try { ${'$'}player.Position = [TimeSpan]::FromMilliseconds(${'$'}pendingSeekMs) } catch {}
-                    ${'$'}pendingSeekMs = -1L
+                if (${'$'}st.pendingSeekMs -ge 0) {
+                    try { ${'$'}player.Position = [TimeSpan]::FromMilliseconds(${'$'}st.pendingSeekMs) } catch {}
+                    ${'$'}st.pendingSeekMs = -1L
                 }
                 ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                 ${'$'}pos = [long]${'$'}player.Position.TotalMilliseconds
-                [Console]::Out.WriteLine("STATE $(if (${'$'}playing) { 1 } else { 0 }) ${'$'}pos ${'$'}dur")
+                ${'$'}fl = if (${'$'}st.playing) { 1 } else { 0 }
+                [Console]::Out.WriteLine("STATE ${'$'}fl ${'$'}pos ${'$'}dur")
                 [Console]::Out.Flush()
             })
 
             ${'$'}player.Add_MediaEnded({
-                ${'$'}playing = ${'$'}false
+                ${'$'}st.playing = ${'$'}false
+                ${'$'}st.ended = ${'$'}true
                 ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                 [Console]::Out.WriteLine("ENDED ${'$'}dur")
                 [Console]::Out.Flush()
             })
 
+            ${'$'}player.Add_MediaFailed({
+                param(${'$'}s, ${'$'}e)
+                ${'$'}st.playing = ${'$'}false
+                ${'$'}st.ended = ${'$'}false
+                ${'$'}msg = if (${'$'}e -and ${'$'}e.ErrorException) { ${'$'}e.ErrorException.Message } else { 'MediaFailed' }
+                [Console]::Out.WriteLine("ERROR ${'$'}msg")
+                [Console]::Out.Flush()
+            })
+
             ${'$'}dispatcher = [System.Windows.Threading.Dispatcher]::CurrentDispatcher
             ${'$'}timer = [System.Windows.Threading.DispatcherTimer]::new()
-            ${'$'}timer.Interval = [TimeSpan]::FromMilliseconds(40)
+            ${'$'}timer.Interval = [TimeSpan]::FromMilliseconds(35)
             ${'$'}timer.Add_Tick({
-                ${'$'}cmd = ${'$'}null
-                while (${'$'}queue.TryDequeue([ref]${'$'}cmd)) {
+                while (${'$'}null -ne ${'$'}st.readTask -and ${'$'}st.readTask.IsCompleted) {
+                    ${'$'}cmd = ${'$'}null
+                    try { ${'$'}cmd = ${'$'}st.readTask.GetAwaiter().GetResult() } catch { ${'$'}cmd = ${'$'}null }
+                    if (${'$'}null -eq ${'$'}cmd) {
+                        ${'$'}st.readTask = ${'$'}null
+                        try { ${'$'}player.Stop(); ${'$'}player.Close() } catch {}
+                        ${'$'}timer.Stop()
+                        ${'$'}dispatcher.BeginInvokeShutdown([System.Windows.Threading.DispatcherPriority]::Background) | Out-Null
+                        return
+                    }
+                    ${'$'}st.readTask = ${'$'}sr.ReadLineAsync()
                     if ([string]::IsNullOrWhiteSpace(${'$'}cmd)) { continue }
-                    ${'$'}parts = ${'$'}cmd.Trim().Split(' ', 3)
+                    ${'$'}parts = ${'$'}cmd.Trim().Split([char[]]@(' '), 3)
                     ${'$'}op = ${'$'}parts[0]
                     if (${'$'}op -eq 'QUIT') {
+                        ${'$'}st.readTask = ${'$'}null
                         try { ${'$'}player.Stop(); ${'$'}player.Close() } catch {}
                         ${'$'}timer.Stop()
                         ${'$'}dispatcher.BeginInvokeShutdown([System.Windows.Threading.DispatcherPriority]::Background) | Out-Null
@@ -311,49 +372,63 @@ class ControladorAudioDesktop(
                         [long]::TryParse(${'$'}parts[1], [ref]${'$'}ts) | Out-Null
                         ${'$'}path = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(${'$'}parts[2]))
                         try {
-                            if (${'$'}currentPath -ne ${'$'}path) {
+                            if (${'$'}st.currentPath -ne ${'$'}path) {
                                 ${'$'}player.Open([Uri]::new(${'$'}path))
-                                ${'$'}currentPath = ${'$'}path
-                                ${'$'}pendingSeekMs = ${'$'}ts
+                                ${'$'}st.currentPath = ${'$'}path
+                                ${'$'}st.pendingSeekMs = ${'$'}ts
                             } else {
                                 ${'$'}player.Position = [TimeSpan]::FromMilliseconds(${'$'}ts)
-                                ${'$'}pendingSeekMs = -1L
+                                ${'$'}st.pendingSeekMs = -1L
                             }
                             ${'$'}player.Play()
-                            ${'$'}playing = ${'$'}true
+                            ${'$'}st.playing = ${'$'}true
+                            ${'$'}st.ended = ${'$'}false
+                            ${'$'}st.lastEmitTick = [Environment]::TickCount
                             ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                             [Console]::Out.WriteLine("STATE 1 ${'$'}ts ${'$'}dur")
                             [Console]::Out.Flush()
                         } catch {
-                            ${'$'}playing = ${'$'}false
-                            [Console]::Out.WriteLine("STATE 0 0 0")
+                            ${'$'}st.playing = ${'$'}false
+                            ${'$'}errMsg = if (${'$'}_ -and ${'$'}_.Exception) { ${'$'}_.Exception.Message } else { 'Error al abrir audio' }
+                            [Console]::Out.WriteLine("ERROR ${'$'}errMsg")
                             [Console]::Out.Flush()
                         }
                     } elseif (${'$'}op -eq 'PAUSE') {
                         try { ${'$'}player.Pause() } catch {}
-                        ${'$'}playing = ${'$'}false
+                        ${'$'}st.playing = ${'$'}false
                         ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                         ${'$'}pos = [long]${'$'}player.Position.TotalMilliseconds
                         [Console]::Out.WriteLine("STATE 0 ${'$'}pos ${'$'}dur")
                         [Console]::Out.Flush()
                     } elseif (${'$'}op -eq 'RESUME') {
-                        try { ${'$'}player.Play(); ${'$'}playing = ${'$'}true } catch {}
+                        try {
+                            ${'$'}durNow = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
+                            ${'$'}posNow = [long]${'$'}player.Position.TotalMilliseconds
+                            if (${'$'}st.ended -or (${'$'}durNow -gt 0 -and ${'$'}posNow -ge (${'$'}durNow - 120))) {
+                                ${'$'}player.Position = [TimeSpan]::Zero
+                            }
+                            ${'$'}player.Play()
+                            ${'$'}st.playing = ${'$'}true
+                            ${'$'}st.ended = ${'$'}false
+                            ${'$'}st.lastEmitTick = [Environment]::TickCount
+                        } catch {}
                         ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                         ${'$'}pos = [long]${'$'}player.Position.TotalMilliseconds
                         [Console]::Out.WriteLine("STATE 1 ${'$'}pos ${'$'}dur")
                         [Console]::Out.Flush()
                     } elseif (${'$'}op -eq 'STOP') {
                         try { ${'$'}player.Stop(); ${'$'}player.Close() } catch {}
-                        ${'$'}playing = ${'$'}false
-                        ${'$'}currentPath = ''
+                        ${'$'}st.playing = ${'$'}false
+                        ${'$'}st.ended = ${'$'}false
+                        ${'$'}st.currentPath = ''
                         [Console]::Out.WriteLine("STATE 0 0 0")
                         [Console]::Out.Flush()
                     }
                 }
-                if (${'$'}playing) {
+                if (${'$'}st.playing) {
                     ${'$'}nowTick = [Environment]::TickCount
-                    if ((${'$'}nowTick - ${'$'}lastEmitTick) -ge 250) {
-                        ${'$'}lastEmitTick = ${'$'}nowTick
+                    if ((${'$'}nowTick - ${'$'}st.lastEmitTick) -ge 200) {
+                        ${'$'}st.lastEmitTick = ${'$'}nowTick
                         ${'$'}dur = if (${'$'}player.NaturalDuration.HasTimeSpan) { [long]${'$'}player.NaturalDuration.TimeSpan.TotalMilliseconds } else { 0L }
                         ${'$'}pos = [long]${'$'}player.Position.TotalMilliseconds
                         [Console]::Out.WriteLine("STATE 1 ${'$'}pos ${'$'}dur")

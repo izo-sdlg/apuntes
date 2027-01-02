@@ -299,6 +299,12 @@ class ArchivadorBandejas(
         if (sinColision.isBlank() || GestorMateriasPuro.esNombreReservado(sinColision)) {
             return "Sin clasificar"
         }
+        val esGeneralExplicita = cfg.materiasAlias.any { (k, v) ->
+            k.equals("general", ignoreCase = true) || v.equals("general", ignoreCase = true)
+        }
+        if (sinColision.equals("General", ignoreCase = true) && !esGeneralExplicita) {
+            return "Sin clasificar"
+        }
         val ocultas = ManifiestoSincronizacionDrive.expandirOcultasConAliases(
             cfg.materiasOcultas + proveedorMateriasOcultas(),
         )
@@ -356,7 +362,8 @@ class ArchivadorBandejas(
                     continue
                 }
 
-                // Ignorar `.xopp.bg.pdf` o audios `.m4a` sueltos sin manifiesto (nunca indexar audio como nota)
+                // Ignorar `.xopp.bg.pdf` sin manifiesto; para audios `.m4a` sueltos sin manifiesto,
+                // buscar si algún `.xopp` en `Clases/` ya los referencia por `fn="..."` (`F5.A11`).
                 if (esBgPdf(ruta) || UtilAudioXopp.esArchivoAudioSoportado(ruta.name)) {
                     if (esBgPdf(ruta)) {
                         val xoppHermano = File(ruta.parentFile, ruta.name.dropLast(7))
@@ -364,7 +371,14 @@ class ArchivadorBandejas(
                             omitidas++
                         }
                     } else {
-                        omitidas++
+                        val carpetasRef = buscarCarpetasDeXoppQueReferencianAudio(cfg, ruta.name)
+                        if (carpetasRef.isNotEmpty()) {
+                            val nombreLimpio = UtilAudioXopp.limpiarNombreArchivoAudio(ruta.name) ?: ruta.name
+                            archivarAudioEnCarpetasDestino(ruta, nombreLimpio, carpetasRef)
+                            archivadas++
+                        } else {
+                            omitidas++
+                        }
                     }
                     continue
                 }
@@ -505,17 +519,31 @@ class ArchivadorBandejas(
 
         val manifiestoArchivo = rutaManifiestoDe(ruta)
 
-        // --- CASO AUDIO (`F5.A10`): archivar `.m4a` junto al `.xopp` conservando su nombre exacto (`fn`) ---
+        // --- CASO AUDIO (`F5.A10` / `F5.A11`): archivar `.m4a` junto al `.xopp` exacto conservando `fn` ---
         if (esAudio) {
-            val nombreAudio = meta.archivo.trim().ifBlank { ruta.name }
-                .substringAfterLast('/').substringAfterLast('\\')
-                .ifBlank { ruta.name }
-            val dirDestinoAudio = previa?.let { resolverArchivoExistente(it.rutaXopp, cfg.raiz)?.parentFile }
+            val nombreAudio = UtilAudioXopp.limpiarNombreArchivoAudio(meta.archivo.trim().ifBlank { ruta.name })
+                ?: ruta.name
+            val carpetasPorRefXml = buscarCarpetasDeXoppQueReferencianAudio(cfg, nombreAudio)
+            val carpetaPrevia = previa?.let { resolverArchivoExistente(it.rutaXopp, cfg.raiz)?.parentFile }
                 ?.takeIf { it.isDirectory }
-                ?: carpetaDest
-            dirDestinoAudio.mkdirs()
-            val destinoAudio = File(dirDestinoAudio, nombreAudio)
-            moverReemplazandoSeguro(ruta, destinoAudio)
+            val destinosAudio = LinkedHashSet<File>().apply {
+                addAll(carpetasPorRefXml)
+                if (isEmpty() && carpetaPrevia != null) add(carpetaPrevia)
+            }
+
+            if (destinosAudio.isEmpty()) {
+                // Si llegó antes que el `.xopp` del mismo lote, esperar a la siguiente vuelta para emparejarlo
+                val hayXoppHermanoEnBandeja = ruta.parentFile?.listFiles()?.any {
+                    it.isFile && it.name.endsWith(".xopp", ignoreCase = true)
+                } == true
+                val edadMs = relojMs() - ruta.lastModified()
+                if (hayXoppHermanoEnBandeja || edadMs in 0L..8_000L) {
+                    return false
+                }
+                destinosAudio.add(carpetaDest)
+            }
+
+            archivarAudioEnCarpetasDestino(ruta, nombreAudio, destinosAudio.toList())
             manifiestoArchivo.delete()
             return true
         }
@@ -784,6 +812,70 @@ class ArchivadorBandejas(
     }
 
     /**
+     * Localiza todas las carpetas de `Clases/` que contienen un `.xopp` cuya definición XML
+     * referencia exactamente [nombreAudio] en un atributo `fn="..."` (`F5.A11`).
+     * Inmune a cambios de materia (`Calc` → `Sin clasificar`), renombrados y `doc_id` distintos.
+     */
+    private fun buscarCarpetasDeXoppQueReferencianAudio(
+        cfg: ConfigConexionDesktop,
+        nombreAudio: String,
+    ): List<File> {
+        val objetivo = UtilAudioXopp.limpiarNombreArchivoAudio(nombreAudio) ?: return emptyList()
+        val xopps = LinkedHashMap<String, File>()
+        for (n in baseDatos.todas()) {
+            if (n.rutaXopp.isBlank()) continue
+            val f = resolverArchivoExistente(n.rutaXopp, cfg.raiz) ?: continue
+            if (f.isFile && f.name.endsWith(".xopp", ignoreCase = true)) {
+                val key = try { f.canonicalPath.lowercase(Locale.ROOT) } catch (_: Throwable) { f.absolutePath.lowercase(Locale.ROOT) }
+                xopps.putIfAbsent(key, f)
+            }
+        }
+        if (cfg.apuntes.isDirectory) {
+            try {
+                cfg.apuntes.walkTopDown().maxDepth(4).forEach { f ->
+                    if (f.isFile && f.name.endsWith(".xopp", ignoreCase = true)) {
+                        val key = try { f.canonicalPath.lowercase(Locale.ROOT) } catch (_: Throwable) { f.absolutePath.lowercase(Locale.ROOT) }
+                        xopps.putIfAbsent(key, f)
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val carpetas = LinkedHashMap<String, File>()
+        for (fXopp in xopps.values) {
+            val dir = fXopp.parentFile ?: continue
+            if (!dir.isDirectory) continue
+            if (UtilAudioXopp.xoppReferenciaAudio(fXopp, objetivo)) {
+                val kDir = try { dir.canonicalPath.lowercase(Locale.ROOT) } catch (_: Throwable) { dir.absolutePath.lowercase(Locale.ROOT) }
+                carpetas.putIfAbsent(kDir, dir)
+            }
+        }
+        return carpetas.values.toList()
+    }
+
+    @Throws(IOException::class)
+    private fun archivarAudioEnCarpetasDestino(
+        origen: File,
+        nombreAudio: String,
+        carpetasDestino: List<File>,
+    ) {
+        if (carpetasDestino.isEmpty()) return
+        val principalDir = carpetasDestino.first().apply { mkdirs() }
+        val principalDest = File(principalDir, nombreAudio)
+        moverReemplazandoSeguro(origen, principalDest)
+        for (i in 1 until carpetasDestino.size) {
+            val extraDir = carpetasDestino[i].apply { mkdirs() }
+            val extraDest = File(extraDir, nombreAudio)
+            if (!mismoArchivoCanonico(principalDest, extraDest)) {
+                try {
+                    Files.copy(principalDest.toPath(), extraDest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /**
      * Busca si ya existe un cuaderno `.xopp` en `Clases/` con el mismo título limpio y una materia
      * equivalente (exacta, alias o prefijo como `Arqui` ↔ `Arquitectura de Computadores`) para
      * actualizar en sitio en la misma carpeta y evitar separar `.xopp`/`.pdf` en dos carpetas.
@@ -798,21 +890,32 @@ class ArchivadorBandejas(
         if (tObj.isBlank()) return null
         val mCan = normalizarClaveSync(materiaCanonica)
         val mRaw = normalizarClaveSync(materiaCruda)
-        return baseDatos.todas().firstOrNull { n ->
-            if (n.rutaXopp.isBlank()) return@firstOrNull false
-            val fXopp = resolverArchivoExistente(n.rutaXopp, cfg.raiz) ?: return@firstOrNull false
-            if (!fXopp.isFile) return@firstOrNull false
+        val candidatasTitulo = baseDatos.todas().filter { n ->
+            if (n.rutaXopp.isBlank()) return@filter false
+            val fXopp = resolverArchivoExistente(n.rutaXopp, cfg.raiz) ?: return@filter false
+            if (!fXopp.isFile) return@filter false
             val tN = normalizarClaveSync(VigilanteDrive.limpiarPrefijoFechaArchivo(n.titulo.ifBlank { fXopp.nameWithoutExtension }))
-            if (tN != tObj) return@firstOrNull false
+            tN == tObj
+        }
+        candidatasTitulo.firstOrNull { n ->
             val mN = normalizarClaveSync(n.materia)
             materiasEquivalentesSync(mN, mCan) || (mRaw.isNotBlank() && materiasEquivalentesSync(mN, mRaw))
+        }?.let { return it }
+
+        // Respaldo seguro (`F5.A11`): si la nota vive en una materia ya ocultada (ej. Calc -> Sin clasificar)
+        // y existe un único `.xopp` no-conflicto con ese título exacto en `Clases/`, emparejarlo en sitio.
+        val sinConflicto = candidatasTitulo.filterNot { n ->
+            n.estadoSync.equals("conflicto", ignoreCase = true) ||
+                n.rutaXopp.contains("(conflicto ", ignoreCase = true)
         }
+        return if (sinConflicto.size == 1) sinConflicto.first() else null
     }
 
     private fun normalizarClaveSync(s: String): String {
         val sinAcentos = Normalizer.normalize(s.trim(), Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "")
-        return sinAcentos.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+        val sinProhibidos = sinAcentos.replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1F]"), " ")
+        return sinProhibidos.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
     }
 
     private fun materiasEquivalentesSync(a: String, b: String): Boolean {

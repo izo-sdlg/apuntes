@@ -20,6 +20,18 @@ sincronizado mediante **Google Drive**.
 
 ---
 
+## Descargas (`v1.1.3`)
+
+Los instaladores oficiales listos para usar están publicados en **[GitHub Releases de este repositorio](https://github.com/izo-sdlg/apuntes/releases/latest)**:
+
+| Plataforma | Archivo | Notas |
+|---|---|---|
+| **Windows 10/11 (x64) — Instalador** | `Apuntes-1.1.3.msi` | Recomendado. Autocontenido (sin Java ni Python), crea accesos directos y asocia `.xopp`. |
+| **Windows 10/11 (x64) — Portable** | `Apuntes-1.1.3-Windows-Portable.zip` | Descomprimir fuera de Google Drive y ejecutar `Apuntes.exe`. |
+| **Android 7.0+ (Tablets y teléfonos)** | `Apuntes-1.1.3-Android.apk` | Compatible con cualquier lápiz activo estándar y escritura táctil opcional. |
+
+---
+
 ## 1. Arquitectura de los 3 Dispositivos
 
 ```text

@@ -79,7 +79,7 @@ R6. REPORTE DE PROGRESO EN CADA TURNO:
 
 - **Estado del proyecto:** `✅ PROYECTO COMPLETADO AL 100%` *(Fases Pre + 1–5 y 12/12 modificaciones adicionales `F5.A1`–`F5.A12` cerradas oficialmente con aprobación explícita del usuario)*.
 - **Release final de producción:** **`v1.1.3` (`versionCode = 6`)** — `nucleo` (`55/55`), `windows` (`66/66`), `tableta` (`83/83` + `lintVitalRelease`), Python (`3/3`) = **`207/207` tests en verde**, `0` imports `androidx.compose.material3`, 100 % «Papel Calmo» (`appleGlass` `26dp`), API 24+.
-- **Distribución:** Instalado en Honor Pad 9 (`AMABUN5123G09352`) y PC local; publicado en Google Drive (`Apuntes/app/actualizaciones.json`), `izo-sdlg/apuntes` (`main`) e `izo-sdlg/descargas-personales` (`v1.1.3`).
+- **Distribución:** Instalado en Honor Pad 9 (`AMABUN5123G09352`) y PC local; publicado en Google Drive (`Apuntes/app/actualizaciones.json`) y GitHub Releases público de `izo-sdlg/apuntes` (`v1.1.3`).
 - **Estado del hardware:** Honor Pad 9 (`HEY2-W09`, Android 14 / API 34, 2560×1600 @ 288 dpi, serial ADB `AMABUN5123G09352`) + **Honor Choice Pencil físico** emparejado y calibrado.
 - **Última actualización:** `2027-01-01` (**`🔒 CIERRE OFICIAL FASE 5 Y PROYECTO (100%)`** — release **`v1.1.3`**).
 
@@ -655,5 +655,5 @@ com.conexion.apuntes/
 ### Puerta de Salida — Gate Fase 5 (100% Obligatorio)
 - [x] `G5.1` Ciclo bidireccional completo verificado sin pérdida ni duplicados (Tableta ↔ PC ↔ Drive ↔ Xournal++ 1.3.8).
 - [x] `G5.2` Auditoría de fidelidad visual 1:1 (`diseno/ESPECIFICACION_DISENO.md`) al 100% en Día y Noche (`0` imports Material 3, `appleGlass` `26dp` blur, 8 iconos exactos en cápsula principal).
-- [x] `G5.3` `Apuntes.apk` y `Apuntes.exe` (`v1.1.3`, `versionCode = 6`) finales instalados y publicados en Drive (`actualizaciones.json`) y GitHub Releases (`izo-sdlg/descargas-personales`).
+- [x] `G5.3` `Apuntes.apk` y `Apuntes.exe` (`v1.1.3`, `versionCode = 6`) finales instalados y publicados en Drive (`actualizaciones.json`) y GitHub Releases público (`izo-sdlg/apuntes`, tag `v1.1.3`).
 - [x] 🔒 **CIERRE OFICIAL FASE 5 Y PROYECTO APROBADO POR EL USUARIO** (`2027-01-01`) *(Fase 5 → `✅ COMPLETADA (100%)`, Proyecto terminado al 100%).*

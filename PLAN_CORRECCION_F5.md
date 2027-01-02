@@ -9,7 +9,7 @@
 
 ## 📍 Punto de Continuación Actual
 
-- **Estado:** `✅ CERRADO OFICIALMENTE (100%)` (`12 / 12` ítems `F5.A1`–`F5.A12` aprobados por el usuario, `207/207` tests en verde, instalados en Honor Pad 9 + PC local y publicados en Google Drive `Apuntes/app/actualizaciones.json`, `izo-sdlg/apuntes` (`main`) e `izo-sdlg/descargas-personales` (`v1.1.3`)).
+- **Estado:** `✅ CERRADO OFICIALMENTE (100%)` (`12 / 12` ítems `F5.A1`–`F5.A12` aprobados por el usuario, `207/207` tests en verde, instalados en Honor Pad 9 + PC local y publicados en Google Drive `Apuntes/app/actualizaciones.json` y GitHub Releases público de `izo-sdlg/apuntes` `v1.1.3`).
 - **Cierre oficial:** `🔒 CIERRE OFICIAL FASE 5` marcado `[x]` en [`PLAN_EJECUCION.md`](PLAN_EJECUCION.md) el `2027-01-01`.
 - **Release final:** **`v1.1.3` (`versionCode = 6`)** con MSI, Portable ZIP y APK Release verificados por SHA-256.
 
